@@ -183,6 +183,43 @@ def test_overflowing_union_preserves_narrow_window_and_original_counts(database,
     assert not result[1]["items"][0]["technical"].search_complete
 
 
+def test_reprocess_is_excluded_from_shared_rows_and_reference(database, monkeypatch):
+    import scripts.steps_read_reference as reference
+
+    session, store = database[2:]
+    first_day = END - timedelta(days=30)
+    for day in (first_day, END):
+        saved = acquire(session, store, 17, day=day,
+                        at=completion_boundary(day) + timedelta(hours=1), receipt=True)
+        for index in range(3):
+            acquire(session, store, 100 + index, day=day,
+                    at=completion_boundary(day), kind="garmin_reprocess")
+    for module in (completed_steps_read, reference):
+        monkeypatch.setattr(module, "MAX_PROVENANCE", 2)
+        monkeypatch.setattr(module, "MAX_CANDIDATES", 2)
+    windows = ((END, END), (first_day, first_day))
+    statements = []
+
+    def capture(_connection, _cursor, sql, *_args):
+        statements.append(sql)
+
+    event.listen(database[1], "before_cursor_execute", capture)
+    try:
+        actual = completed_steps_read.read_completed_steps_windows(
+            session, payload_store=store, source_id=saved.source.id,
+            windows=windows, evaluated_at=NOW)
+    finally:
+        event.remove(database[1], "before_cursor_execute", capture)
+    assert sum("FROM garmin_payload_observations" in sql for sql in statements) == 1
+    expected = [read_completed_steps_window_reference(
+        session, payload_store=store, source_id=saved.source.id,
+        start_date=start, end_date=end, evaluated_at=NOW) for start, end in windows]
+    assert actual == expected
+    assert all(result.search_complete and result.cells[0].value == 17 for result in actual)
+    assert [result.provenance_examined for result in actual] == [1, 2]
+    assert [result.candidates_examined for result in actual] == [1, 2]
+
+
 def test_unlocatable_google_interval_outside_union_still_withholds_both(database):
     from sqlalchemy import select
 
