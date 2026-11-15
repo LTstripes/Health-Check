@@ -2,7 +2,11 @@
 
 import importlib
 import json
+import os
+import shutil
+import stat
 import sys
+import tempfile
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -52,9 +56,44 @@ def baseline_readers():
 
 
 @pytest.fixture(scope="module")
-def owner_shape(tmp_path_factory):
-    root = tmp_path_factory.mktemp("shape") / "profile"
-    return root, generate_owner_shape(root, scale=.005)
+def owner_shape():
+    directory = Path(tempfile.mkdtemp(prefix="hc-owner-shape-"))
+
+    def remove_readonly(function, path, error):
+        if not isinstance(error, PermissionError):
+            raise error
+        os.chmod(path, stat.S_IWRITE | stat.S_IREAD)
+        function(path)
+
+    try:
+        root = directory / "profile"
+        yield root, generate_owner_shape(root, scale=.005)
+    finally:
+        shutil.rmtree(directory, onexc=remove_readonly)
+
+
+@pytest.mark.parametrize("case", ["existing", "outside", "temp-root"])
+def test_owner_shape_rejects_unsafe_root(tmp_path, monkeypatch, case):
+    temp_root = tmp_path / "temp"
+    temp_root.mkdir()
+    monkeypatch.setattr("scripts.brief_owner_shape.gettempdir", lambda: str(temp_root))
+    root = {"existing": temp_root / "existing", "outside": tmp_path / "outside",
+            "temp-root": temp_root}[case]
+    if case == "existing":
+        root.mkdir()
+    with pytest.raises(ValueError, match="owner-shape requires a new TEMP child"):
+        generate_owner_shape(root)
+    assert not (temp_root / "owner-shape.json").exists()
+    assert not (tmp_path / "outside").exists()
+
+
+@pytest.mark.parametrize("scale", [0, -1, 1.01, float("inf"), float("nan")])
+def test_owner_shape_rejects_invalid_scale(tmp_path, monkeypatch, scale):
+    monkeypatch.setattr("scripts.brief_owner_shape.gettempdir", lambda: str(tmp_path))
+    root = tmp_path / "profile"
+    with pytest.raises(ValueError, match="owner-shape requires a new TEMP child"):
+        generate_owner_shape(root, scale=scale)
+    assert not root.exists()
 
 
 @pytest.mark.parametrize("empty", [False, True])
@@ -95,4 +134,9 @@ def test_entire_brief_context_and_comparison_match_frozen_baseline(owner_shape, 
             assert parse_timing(after.headers["Server-Timing"])["overview_queries"] < (
                 parse_timing(before.headers["Server-Timing"])["overview_queries"])
     finally:
-        client.close()
+        try:
+            client.close()
+        finally:
+            engine = getattr(app.state, "engine", None)
+            if engine is not None:
+                engine.dispose()
