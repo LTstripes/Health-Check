@@ -198,10 +198,10 @@ def test_overview_cards_show_short_coverage_qualifier_only_when_incomplete(
     (0, 7, ""),  # no value: the card already says «нет данных»
     (None, 7, ""),
 ])
-def test_coverage_qualifier_wording(count, days, expected):
+def test_owner_value_meta_coverage_wording(count, days, expected):
     template = pages.templates.env.from_string(
-        "{% from 'overview_coverage.html' import coverage_qualifier %}"
-        "{{ coverage_qualifier(count, days) }}")
+        "{% from 'owner_ui.html' import value_meta %}"
+        "{{ value_meta(none, count=count, days=days) }}")
     rendered = template.render(count=count, days=days)
     assert (expected in rendered) if expected else "overview-coverage" not in rendered
 

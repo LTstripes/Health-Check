@@ -1,4 +1,4 @@
-{% from 'overview_delta.html' import delta_chip, delta_details with context %}
+{% from 'overview_delta.html' import cmp, delta_chip, delta_details with context %}
 {% from 'owner_chart.html' import frame with context %}
 {% macro chart(figure, kind, label, unit) %}
 <figure class="overview-figure" data-overview-chart="{{ kind }}">
@@ -41,7 +41,7 @@
         {% if kind == 'weight' %}<p>Последнее подтверждённое измерение{% if charts.weight_current and charts.weight_current.value_kg is not none %} · {{ charts.weight_current.observed_date | owner_date }}{% endif %}. На графике дневные медианы и тренд EWMA с периодом полураспада 21 день. Обводка — последний день с измерениями. Штрих — нет наблюдений, это не ноль. Тонкая линия соединяет измерения; пунктир — дни без наблюдений. Значения между точками не вычисляются. Линия тренда только между соседними днями.</p>
         {% elif kind == 'sleep' %}{{ window_details(overview.completed_window.start_date, overview.completed_window.end_date) }}{{ coverage_details(overview.period_sleep.eligible_days, overview.period_sleep.days, true) }}<p>Штрих на графике — нет наблюдений, это не ноль.</p><p>Средняя длительность пригодных ночей Garmin за завершённые дни по Москве. Дата ночи — существующая дата пробуждения источника. Пропуски не считаются нулями; несколько значений одной даты не объединяются. Среднее округляется до секунды только для показа.</p>
         {% else %}{{ window_details(brief.period.start_date, brief.period.end_date) }}<p>Штрих на графике — нет наблюдений, это не ноль.</p><p>Число сохранённых занятий, а не вся физическая активность. Ноль показывается только при подтверждённом покрытии всего периода. Иначе день без записи неизвестен.</p>{% endif %}
-        {% if kind == 'sleep' %}{{ delta_details((comparison|default({}, true)).get(('sleep_duration', 'garmin'))) }}{{ delta_details((comparison|default({}, true)).get(('sleep_duration', 'google')), true) }}{{ freshness_note('garmin:sleep') }}{% endif %}
+        {% if kind == 'sleep' %}{{ delta_details(cmp(('sleep_duration', 'garmin'))) }}{{ delta_details(cmp(('sleep_duration', 'google')), true) }}{% endif %}
         {% for fact in brief_primary_facts(section) %}<p><strong>{{ brief_owner_fact(fact.code) }}</strong>: {{ value_text(fact) }}{% if fact.observed_date %} · {{ fact.observed_date | owner_date }}{% endif %}{% if fact.reason and fact.availability != 'present' %} {{ brief_owner_reason(fact.reason) }}{% endif %}</p>{% endfor %}
         {% if kind == 'weight' %}{{ chart_values(charts.weight, kind, 'Измерения веса') }}
         {% elif kind == 'sleep' %}{{ period_values(overview.period_sleep.figure, 'История сна', true) }}
@@ -58,7 +58,7 @@
       {% elif kind == 'sleep' %}
         {% set period_sleep = overview.period_sleep %}
         <div data-overview-period-sleep>
-        <p class="overview-value{% if period_sleep.eligible_days|owner_low_coverage(period_sleep.days) %} owner-value-low{% endif %}">{{ period_sleep.duration_display or '—' }}</p>{{ delta_chip((comparison|default({}, true)).get(('sleep_duration', 'garmin'))) }}
+        <p class="overview-value{% if period_sleep.eligible_days|owner_low_coverage(period_sleep.days) %} owner-value-low{% endif %}">{{ period_sleep.duration_display or '—' }}</p>{{ delta_chip(cmp(('sleep_duration', 'garmin'))) }}
         <p class="overview-source">{{ value_meta("Garmin", card_window(overview.completed_window.start_date, overview.completed_window.end_date), period_sleep.eligible_days, period_sleep.days, "nights") }}</p>
         {% if period_sleep.reason == 'source_not_selected' %}<p class="overview-qualifier">Выбери источник Garmin.</p>
         {% elif period_sleep.reason == 'range_exceeds_max' %}<p class="overview-qualifier">Период длиннее доступного окна чтения (400 дней).</p>
@@ -74,7 +74,6 @@
         <p class="overview-value">{{ activity.get("coverage", {}).get("sessions_in_period") | owner_activity_count if activity.get("coverage", {}).get("sessions_in_period") or charts.activity_complete else '—' }}</p>
         <p>{{ value_meta("Garmin", card_window(brief.period.start_date, brief.period.end_date)) }}</p>
         <p class="overview-qualifier">{% for fact in activity.summary_facts if fact.code == 'activity_type_counts' %}{{ value_text(fact) }}{% endfor %}</p>
-        {{ freshness_note('garmin:activities') }}
         {{ chart(charts.activity, kind, 'Активность по дням', '') }}
 
         {% if overview_detail_links.activity %}<a class="overview-detail-link" href="{{ overview_detail_links.activity }}">Детали активности →</a>{% elif not source_selection.selected_source_id %}<p class="overview-qualifier">Выбери источник Garmin для списка сессий.</p>{% else %}<p class="overview-qualifier">Список сессий доступен для периода до 366 дней.</p>{% endif %}

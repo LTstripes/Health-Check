@@ -1,8 +1,4 @@
 {% from 'owner_chart.html' import frame with context %}
-{% macro period_range(window) -%}
-{% if window.empty %}В выбранном периоде нет завершённых дней{% else %}{{ window.start_date | owner_date }} — {{ window.end_date | owner_date }}{% endif %}
-{%- endmacro %}
-
 {% macro period_chart(figure, kind, label, duration=false) %}
 {% if figure %}
 <figure class="overview-figure overview-period-figure" data-overview-chart="{{ kind }}">

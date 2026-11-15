@@ -20,10 +20,6 @@
 .brief-source-instructions ul { margin: 8px 0 0; padding-left: 18px; }
 .brief-source-instructions li + li { margin-top: 8px; }
 .brief-source-data { display: inline-flex; align-items: center; min-height: 44px; flex: none; }
-.overview-a-plus .overview-section-label { margin: 28px 0 12px; font-size: .8125rem; font-weight: 600; color: var(--muted); }
-.overview-a-plus .brief-overview-list { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; margin: 0; padding: 0; background: var(--card); border: 1px solid var(--line); border-radius: 18px; }
-.overview-a-plus .brief-overview-list > li { padding: 22px 26px 14px; background: transparent; border: 0; border-radius: 0; }
-.overview-a-plus .brief-overview-list > li + li { border-left: 1px solid var(--line); }
 .overview-metric-heading { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .overview-metric-heading h3 { margin: 0; font-size: .875rem; color: var(--muted); }
 .overview-metric-heading h3 a { color: var(--muted); text-decoration: none; }
@@ -36,12 +32,9 @@
 .overview-value span { font: 1.125rem var(--owner-sans); color: var(--muted); letter-spacing: normal; }
 .overview-source { margin: 4px 0; color: var(--muted); font-size: .75rem; }
 .overview-qualifier { min-height: 40px; margin: 10px 0; font-size: .75rem; }
-.overview-warning { font-size: .75rem; margin: 8px 0; }
 .overview-figure { margin: 16px 0 0; }
 .overview-figure svg { display: block; width: 100%; height: auto; }
 .overview-figure text { fill: var(--muted); font: 11px var(--owner-sans); }
-.overview-gridline { fill: none; stroke: var(--line); }
-.overview-gap { fill: none; stroke: var(--muted); stroke-dasharray: 2 2; stroke-width: 2; }
 .overview-trend { stroke: var(--series-2); stroke-width: 2; }
 .overview-trend-point { fill: var(--series-2); }
 .overview-observed { fill: var(--series-1); stroke: var(--card); stroke-width: 1; }
@@ -57,8 +50,6 @@
 .overview-weight-diamond { width: 7px; height: 7px; border: 1.5px solid var(--series-2); transform: rotate(45deg); flex: none; }
 [data-overview-chart="weight"] figcaption { display: grid; gap: 5px; font-size: .75rem; }
 .overview-figure figcaption { font-size: .6875rem; color: var(--muted); min-height: 32px; }
-.overview-a-plus .brief-records { margin-top: 0; font-size: .75rem; }
-.overview-a-plus .brief-records table { min-width: 340px; }
 .overview-detail-link { display: inline-block; padding: 10px 0; min-height: 44px; font-size: .8125rem; font-weight: 600; text-decoration: none; }
 .overview-detail-link:hover { text-decoration: underline; }
 .overview-secondary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; padding: 16px 0 22px; }
@@ -78,11 +69,7 @@
 .overview-secondary [data-stress-mean] strong { display: inline; font-size: .875rem; }
 .overview-secondary .muted { font-size: .75rem; margin: 4px 0; }
 .overview-a-plus .status-chip { font-size: .6875rem; }
-.overview-all-sources, .overview-a-plus .brief-limitations, .overview-a-plus .brief-sleep { border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: transparent; padding: 0; margin: 8px 0; }
-.overview-a-plus .brief-sleep > summary { font-size: .8125rem; }
-.overview-all-sources .card { background: transparent; border: 0; padding: 8px 0; }
 @media (min-width: 1024px) and (max-width: 1279px) {
-  .overview-a-plus .brief-overview-list > li { padding-right: 18px; padding-left: 18px; }
   .overview-a-plus .overview-value { font-size: 2.25rem; }
   .overview-secondary article { padding: 14px 12px; }
 }
@@ -90,38 +77,20 @@
 /* #344: presentation only, scoped to Overview. */
 .overview-weight-connector { stroke: var(--series-1); stroke-width: 1; fill: none; }
 .overview-weight-connector-gap { stroke-dasharray: 3 3; }
-.overview-freshness { margin: 8px 0; font-size: .75rem; }
-.overview-a-plus .overview-freshness-details { margin: 0; }
-.overview-freshness-details > summary { font-weight: 400; }
-.overview-freshness-details p { margin: 4px 0 8px; }
-.overview-freshness > a { display: inline-flex; align-items: center; min-height: 44px; }
-[data-overview-chart="sleep"] .overview-hour-tick { font-size: 13px; }
 
 /* Completed-period cards share readable, source-preserving dated figures. */
 .overview-period-figure text { font-size: 17px; }
 .overview-secondary .overview-period-figure { margin-top: 12px; }
-.overview-secondary .overview-chart-values { font-size: .75rem; }
-.overview-secondary .overview-chart-values table { min-width: 340px; }
 .overview-secondary [data-bb-window] > strong,
 .overview-secondary [data-overview-stress] > strong { display: block; font-size: 2.25rem; font-weight: 300; line-height: 1.1; }
 
 .brief-period { position: relative; width: fit-content; cursor: help; }
-.overview-period-tooltip { position: absolute; z-index: 10; left: 0; top: 100%; width: min(30rem, 80vw); padding: .8rem 1rem; background: var(--card); color: var(--ink); border: 1px solid var(--line-strong); border-radius: 10px; font-size: .9rem; font-weight: 400; line-height: 1.5; visibility: hidden; opacity: 0; }
-.overview-period-tooltip > span { display: block; }
-.brief-period:hover .overview-period-tooltip, .brief-period:focus .overview-period-tooltip { visibility: visible; opacity: 1; }
-
-.brief-period[data-tooltip-dismissed] .overview-period-tooltip { visibility: hidden; opacity: 0; }
 
 .overview-info table { min-width: 400px; }
 .overview-info th:first-child, .overview-info td:first-child { min-width: 80px; }
-.brief-overview-list > li:first-child .overview-info[open] > div,
 .overview-secondary > article:first-child .overview-info[open] > div { left: 0; right: auto; }
 
-/* #515 compactness: the period is chosen once at the top, so the band label is for
-   assistive technology only; cards keep their values, sources and qualifiers. */
-.overview-a-plus .overview-section-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); margin: 0; }
-.overview-a-plus .brief-overview { margin-top: 16px; }
-.overview-a-plus .brief-overview-list > li { padding: 14px 22px 8px; }
+/* #515 compactness: cards keep their values, sources and qualifiers. */
 .overview-a-plus .overview-value { margin: 2px 0 4px; }
 .overview-a-plus .overview-qualifier { min-height: 0; margin: 6px 0; }
 .overview-a-plus .overview-figure { margin-top: 8px; }

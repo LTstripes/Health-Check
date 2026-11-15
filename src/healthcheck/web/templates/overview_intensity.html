@@ -1,4 +1,4 @@
-{% from 'overview_delta.html' import delta_chip, delta_details with context %}
+{% from 'overview_delta.html' import cmp, delta_chip, delta_details with context %}
 {% from 'overview_meta.html' import value_meta, card_window, window_details, coverage_details with context %}
 {% set intensity = overview.intensity %}
 <div data-overview-intensity>
@@ -8,9 +8,9 @@
   {% if week.total is not none and week.goal is not none and week.goal > 0 %}<progress value="{{ [week.total, week.goal]|min }}" max="{{ week.goal }}" aria-label="Минуты интенсивности к цели"></progress>{% endif %}
   <p class="overview-source">умеренные {% if week.moderate is not none %}{{ '≥ ' if 0 < week.moderate_count < week.days else '' }}{{ week.display.moderate }} {{ value_meta(none, count=week.moderate_count, days=week.days) }}{% else %}нет данных{% endif %} · высокие {% if week.vigorous is not none %}{{ '≥ ' if 0 < week.vigorous_count < week.days else '' }}{{ week.display.vigorous }} {{ value_meta(none, count=week.vigorous_count, days=week.days) }}{% else %}нет данных{% endif %}</p>
   {% if not week.complete or week.goal is none %}<p class="overview-source">недельная цель: {{ week.display.goal if week.goal is not none else 'нет данных' }}</p>{% endif %}
-  {% set delta = (comparison|default({}, true)).get(('intensity_minutes', 'garmin')) %}{% if delta %}<p>за период{% if delta.current.value is not none %} {{ overview_number(delta.current.value) }} мин{% else %}: нет данных{% endif %} {{ delta_chip(delta) }} {{ value_meta(none, count=delta.current.coverage.count, days=delta.current.coverage.days) }}</p>{% endif %}
+  {% set delta = cmp(('intensity_minutes', 'garmin')) %}{% if delta %}<p>за период{% if delta.item.current.value is not none %} {{ overview_number(delta.item.current.value) }} мин{% else %}: нет данных{% endif %} {{ delta_chip(delta) }} {{ value_meta(none, count=delta.item.current.coverage.count, days=delta.item.current.coverage.days) }}</p>{% endif %}
   <p>{{ value_meta("Garmin", week.start|owner_date ~ " — " ~ week.end|owner_date) }}{% if week.goal_date %} · цель от {{ week.goal_date | owner_date }}{% endif %}</p>
   <details class="overview-info" data-intensity-evidence><summary>О минутах интенсивности</summary>
-    {{ delta_details((comparison|default({}, true)).get(('intensity_minutes', 'garmin'))) }}{{ window_details(week.start, week.end) }}{{ coverage_details(week.count, week.days) }}<p>Умеренные: {{ week.moderate_count if week.moderate_count is not none else '—' }} из {{ week.days }}; высокие: {{ week.vigorous_count if week.vigorous_count is not none else '—' }} из {{ week.days }}.</p>{% include 'intensity_details.html' %}
+    {{ delta_details(cmp(('intensity_minutes', 'garmin'))) }}{{ window_details(week.start, week.end) }}{{ coverage_details(week.count, week.days) }}<p>Умеренные: {{ week.moderate_count if week.moderate_count is not none else '—' }} из {{ week.days }}; высокие: {{ week.vigorous_count if week.vigorous_count is not none else '—' }} из {{ week.days }}.</p>{% include 'intensity_details.html' %}
   </details>
 </div>
