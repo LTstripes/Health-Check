@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from datetime import UTC, date, datetime, timedelta
-from html.parser import HTMLParser
 from tempfile import TemporaryDirectory
 
 import pytest
@@ -22,22 +21,27 @@ from healthcheck.garmin.storage import ContentAddressedGarminPayloadStore
 from healthcheck.runtime import prepare_runtime
 from healthcheck.web.owner_presentation import owner_date
 from healthcheck.web.ui_app import create_ui_app
+from overview_html import parse_overview
 from test_garmin_query_dashboard import _activity_payload
 
 
-class _VisibleTextParser(HTMLParser):
-    def __init__(self):
-        super().__init__()
-        self.parts: list[str] = []
+def _owner_text(html: str) -> str:
+    """Visible Owner text of the page without the trailing technical-details disclosure."""
+    document = parse_overview(html)
 
-    def handle_data(self, data):
-        self.parts.append(data)
+    def strip(element):
+        element.children = [
+            child for child in element.children
+            if not (getattr(child, "tag", None) == "details"
+                    and any(getattr(s, "tag", None) == "summary"
+                            and s.text.strip() == "Технические детали" for s in child.children))
+        ]
+        for child in element.children:
+            if hasattr(child, "children"):
+                strip(child)
 
-
-def _visible_text(html: str) -> str:
-    parser = _VisibleTextParser()
-    parser.feed(html)
-    return " ".join(parser.parts)
+    strip(document)
+    return document.text
 
 
 @pytest.fixture
@@ -114,7 +118,7 @@ def test_period_brief_page_defaults_to_bounded_local_period_and_exposes_nav(
     assert "За выбранный период нет доступных данных" in page.text
     assert "Данных за период для сводки пока нет" in page.text
     assert 'name="garmin_source_id" value=""' in page.text
-    primary = page.text.split("Технические детали", 1)[0]
+    primary = parse_overview(page.text).text
     assert "weight_rate_kg_per_week" not in primary
     assert "sleep_agreement_mode" not in primary
     assert "activity_comparison_state" not in primary
@@ -174,17 +178,15 @@ def test_period_brief_rendered_source_hides_identity_until_technical_details(tmp
     assert '<select name="garmin_source_id">' not in page.text
     # Source identities belong in collapsed evidence disclosures. Exclude their
     # hidden contents while retaining the identity-free primary text assertion.
-    primary_html = page.text
+    document = parse_overview(page.text)
     for marker in ("data-rhr-evidence", "data-intensity-evidence"):
-        disclosure = f'<details class="overview-info" {marker}>'
-        assert disclosure in page.text
-        while disclosure in primary_html:
-            before, remaining = primary_html.split(disclosure, 1)
-            hidden, after = remaining.split("</details>", 1)
+        disclosures = document.find("details", **{marker: None})
+        assert disclosures
+        for disclosure in disclosures:
             if marker == "data-intensity-evidence":
-                assert source_id in hidden
-            primary_html = before + after
-    primary = _visible_text(primary_html.split("Технические детали", 1)[0])
+                assert source_id in disclosure.text
+            disclosure.children = [disclosure.one("summary")]
+    primary = document.text
     assert "Garmin" in primary
     assert source_id not in primary and source_instance_id not in primary
     assert 'brief-provenance' not in page.text
@@ -932,7 +934,7 @@ def test_overview_v2_google_only_does_not_look_globally_empty(tmp_path):
     with TestClient(app, base_url="http://127.0.0.1:8120") as client:
         page = client.get("/brief?start_date=2099-01-01&end_date=2099-01-02")
     assert page.status_code == 200
-    primary = page.text.split('class="card owner-details brief-provenance"', 1)[0]
+    primary = _owner_text(page.text)
     assert page.context["overview"]["google"]["sources"]
     assert "Источник Garmin не сохранён" in primary
     assert "За выбранный период нет доступных данных" not in primary
@@ -963,7 +965,7 @@ def test_overview_v2_custom_period_bounds_only_google_display(tmp_path, days):
 
     assert page.status_code == 200
     assert page.context["brief"]["period"]["calendar_days"] == days
-    primary = page.text.split('class="card owner-details brief-provenance"', 1)[0]
+    primary = _owner_text(page.text)
     assert "42,5 мс" not in primary
     assert page.context["overview"]["google"]["window_limited"] == (days > 400)
     google_start = start if days == 400 else end - timedelta(days=399)
@@ -971,7 +973,7 @@ def test_overview_v2_custom_period_bounds_only_google_display(tmp_path, days):
         assert result["start_date"] == google_start.isoformat()
         assert result["end_date"] == end.isoformat()
     if days > 400:
-        assert "data-overview-google-window" not in primary
+        assert not parse_overview(page.text).find(**{"data-overview-google-window": None})
         assert page.context["overview"]["google"]["window_limited"]
     if days == 800:
         assert not page.context["overview"]["google"]["sources"]
@@ -985,12 +987,12 @@ def test_overview_v2_long_period_keeps_garmin_outside_google_window(tmp_path):
     with TestClient(app, base_url="http://127.0.0.1:8120") as client:
         page = client.get("/brief?start_date=2099-01-01&end_date=2101-01-01")
     assert page.status_code == 200
-    primary = page.text.split('class="card owner-details brief-provenance"', 1)[0]
+    primary = _owner_text(page.text)
     assert "60,12 мс" in primary
     assert page.context["overview"]["garmin"]["resting_heart_rate_bpm"]["value"] == 52
     assert "42,5 мс" not in primary and "55 уд/мин" not in primary
     assert not page.context["overview"]["google"]["sources"]
-    assert "За выбранный период нет доступных данных" not in primary
+    assert "За выбранный период нет доступных данных" not in parse_overview(page.text).text
 
 
 def test_overview_v2_garmin_collisions_null_units_and_retirement_stay_honest(tmp_path):
@@ -1155,19 +1157,17 @@ def test_334_weight_figure_preserves_source_values_and_sparse_days(tmp_path, day
         assert len(chart['value_ticks']) == (3 if days else 0)
         assert [tick['label'] for tick in chart['date_ticks']] == ['1 янв', '16 янв', '31 янв']
         if days:
-            weight_html = page.text.split('data-overview-chart="weight"', 1)[1].split(
-                '</figure>', 1)[0]
+            weight = parse_overview(page.text).one(**{"data-overview-chart": "weight"})
+            weight_html = weight.text
             assert 'дневные медианы' in weight_html
             assert ('EWMA, 21 день' in weight_html) == any(
                 p['trend_y'] is not None for p in chart['points'])
             assert 'это не ноль' not in weight_html
-            from overview_html import parse_overview
-
             articles = parse_overview(page.text).find("article")
             weight_card, = [article for article in articles
                             if article.find(**{"data-overview-chart": "weight"})]
             assert 'это не ноль' in weight_card.one("details", classes=("overview-info",)).text
-            assert weight_html.count('class="overview-weight-latest"') == 1
+            assert len(weight.find(classes=("overview-weight-latest",))) == 1
         else:
             assert 'data-overview-chart="weight"' not in page.text
             assert 'data-overview-empty="weight"' in page.text
@@ -1248,8 +1248,6 @@ def test_a_plus_real_services_keep_packets_ewma_dates_and_zero(tmp_path, complet
         assert page.context['charts']['sleep_error'] is False
         later = client.get('/brief?start_date=2099-01-01&end_date=2099-01-09')
         assert later.status_code == 200
-        from overview_html import parse_overview
-
         sleep_card = parse_overview(later.text).one("div", **{"data-overview-period-sleep": None})
         assert not sleep_card.find("a")
         assert "Недоступно для периода в 9 дней" in sleep_card.text
@@ -1382,19 +1380,19 @@ def test_source_notice_visibility_and_disclosure_preserve_packet(
     assert result == before
     assert response.context["packet"] == before["packet"]
     assert response.context["brief"]["source_result_hash"] == "synthetic-result-hash"
-    assert ('class="brief-source-attention alert"' in response.text) == bool(short)
+    document = parse_overview(response.text)
+    notices = document.find("section", **{"aria-label": "Источники требуют внимания"})
+    assert len(notices) == bool(short)
     if short:
-        notice = response.text.split('class="brief-source-attention alert"', 1)[1]
-        notice = notice.split("</section>", 1)[0]
-        summary = notice.split("<summary>", 1)[1].split("</summary>", 1)[0]
+        notice, = notices
+        disclosure = notice.one("details")
+        summary = disclosure.one("summary").text
         assert f"Garmin: {short}" in summary and context in summary
-        assert 'class="owner-details brief-source-disclosure" open' not in notice
-        assert 'href="/imports#data-status">Данные →</a>' in notice
-        assert "Сохранённая история не подтверждает свежесть" in notice
-        assert notice.index("</summary>") < notice.index("сбора")
-        assert response.text.index('class="brief-source-attention alert"') < response.text.index(
-            'class="overview-secondary overview-band"'
-        )
+        assert "open" not in disclosure.attrs
+        assert any(link.text == "Данные →"
+                   for link in notice.find("a", href="/imports#data-status"))
+        assert "Сохранённая история не подтверждает свежесть" in disclosure.text
+        assert "сбора" in disclosure.text
     elif context:
         assert 'class="owner-details brief-limitations"' not in response.text
         assert response.context["packet"]["owner_actions"] == actions
@@ -1415,19 +1413,19 @@ def test_mixed_sources_keep_distinct_errors_and_pending_action_once(tmp_path, mo
     with TestClient(_ui(tmp_path), base_url="http://127.0.0.1:8120") as client:
         response = client.get("/brief?start_date=2099-01-01&end_date=2099-01-07")
     assert result == before
-    primary = response.text.split("Технические детали", 1)[0]
-    assert primary.count('class="brief-source-attention alert"') == 1
-    summary = primary.split("<summary>Garmin:", 1)[1].split("</summary>", 1)[0]
-    assert "Garmin: нужен повторный вход" in primary
+    document = parse_overview(response.text)
+    notice = document.one("section", **{"aria-label": "Источники требуют внимания"})
+    summary = notice.one("summary").text
+    assert "Garmin: нужен повторный вход" in summary
     assert "Google: ошибка обновления" in summary
     assert "Google: проверьте отчёт сбора" in summary
-    assert primary.count("Повторите вход в источник") == 1
-    assert primary.count("Проверьте ошибку в последнем отчёте") == 1
-    pending = primary.split('id="brief-actions-heading"', 1)[1].split("</section>", 1)[0]
-    assert "Есть измерения, ожидающие подтверждения" in pending
-    assert 'href="/imports"' in pending
-    assert "Повторите вход" not in pending
-    assert primary.count("Есть измерения, ожидающие подтверждения") == 1
+    assert _owner_text(response.text).count("Повторите вход в источник") == 1
+    assert _owner_text(response.text).count("Проверьте ошибку в последнем отчёте") == 1
+    pending = document.one("section", **{"aria-labelledby": "brief-actions-heading"})
+    assert "Есть измерения, ожидающие подтверждения" in pending.text
+    pending.one("a", href="/imports")
+    assert "Повторите вход" not in pending.text
+    assert document.text.count("Есть измерения, ожидающие подтверждения") == 1
 
 
 @pytest.mark.parametrize("mode", ["absent", "incompatible", "outside_window"])
@@ -1472,8 +1470,9 @@ def test_selected_garmin_missing_rhr_hrv_remains_source_and_date_specific(tmp_pa
         assert cell["date"] == ("2099-01-02" if mode == "incompatible" else None)
         if code == "hrv_weekly_average_ms":
             assert cell["note"] in response.text
-    secondary = response.text.split('class="overview-secondary overview-band"', 1)[1]
-    secondary = secondary.split("</section>", 1)[0]
+    secondary = parse_overview(response.text).one(
+        "section", **{"aria-label": "Сон и восстановление"},
+    ).text
     assert "52 уд/мин" not in secondary and "60,12 мс" not in secondary
     assert "42,5 мс" not in secondary and "55 уд/мин" not in secondary
     assert "HRV Garmin · последнее среднее за неделю" in secondary
