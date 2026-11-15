@@ -169,18 +169,18 @@ def statistics(
             steps_now = steps_evaluation_instant()
             steps_start = date.fromisoformat(packet["requested_window"]["start_date"])
             steps_end = date.fromisoformat(packet["requested_window"]["end_date"])
-            google_steps = None
-            if selected_period in {"7", "30"} and steps_period == "window":
-                google_steps = read_saved_steps_window(
-                    session, start_date=steps_start, end_date=steps_end,
-                    source_id=google_steps_source_id or None,
-                )
             # Default rolling Steps windows end yesterday in the explicit Owner
             # display zone. Explicit historical windows and other aggregates stay exact.
             if end_date is None and selected_period in {"7", "30", "trailing365"}:
                 steps_end = steps_now.astimezone(ZoneInfo(DISPLAY_ZONE)).date() - timedelta(days=1)
                 length = 365 if selected_period == "trailing365" else int(selected_period)
                 steps_start = steps_end - timedelta(days=length - 1)
+            google_steps = None
+            if selected_period in {"7", "30"} and steps_period == "window":
+                google_steps = read_saved_steps_window(
+                    session, start_date=steps_start, end_date=steps_end,
+                    source_id=google_steps_source_id or None,
+                )
             store = ContentAddressedGarminPayloadStore(
                 request.app.state.runtime_paths.root / "artifacts"
             )

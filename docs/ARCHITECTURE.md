@@ -811,6 +811,7 @@ uses projection_observed_at. Coverage/pagination/timezone/finality always unknow
 sources; 4096 current records source-wide; 4096 per child collection; 16 MiB text; cooperative five
 seconds. Incomplete withholds all values. Presentation summary sums exact eligible unique integer days
 and divides by observed count, not requested count. No eligible days gives no total/mean.
+Statistics default rolling 7/30 Steps windows use the same completed days (Owner display zone, ending yesterday) for Garmin and Google; explicit end dates stay exact.
 
 | Version | Where used | Preserves | Limitations |
 | --- | --- | --- | --- |
