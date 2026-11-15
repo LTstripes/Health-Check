@@ -270,6 +270,27 @@ def test_reprocess_and_other_filename_do_not_create_acquisitions(saved_database)
     assert read(session, store, old.source.id).cells[0].value == 17
 
 
+@pytest.mark.parametrize("cap", ["MAX_PROVENANCE", "MAX_CANDIDATES"])
+@pytest.mark.parametrize("reuse_raw", [False, True])
+def test_reprocess_does_not_spend_acquisition_bounds(saved_database, monkeypatch, cap, reuse_raw):
+    session, store = saved_database
+    first_day = DAY - timedelta(days=1)
+    acquire(session, store, 0, day=first_day, at=BOUNDARY + timedelta(hours=1))
+    saved = acquire(session, store, 17, at=BOUNDARY + timedelta(hours=1))
+    for index in range(3):
+        acquire(session, store, 17 if reuse_raw else 100 + index, kind="garmin_reprocess")
+    monkeypatch.setattr(reader, cap, 2)
+
+    result = read(session, store, saved.source.id, start=first_day)
+
+    assert result.search_complete and result.reason is None
+    assert [(cell.calendar_date, cell.state, cell.value) for cell in result.cells] == [
+        (first_day, "value", 0), (DAY, "value", 17),
+    ]
+    assert result.provenance_examined == result.candidates_examined == 2
+    assert all(len(cell.evidence) == 1 for cell in result.cells)
+
+
 def test_source_choice_and_returned_calendar_day_are_exact(saved_database):
     session, store = saved_database
     first = acquire(session, store)
@@ -377,6 +398,24 @@ def test_missing_run_is_unproven(saved_database):
     saved = acquire(session, store)
     append_unproven(session, saved.observation, sync_run_id=None)
     assert read(session, store, saved.source.id).cells[0].value is None
+
+
+@pytest.mark.parametrize(
+    "cap,reason",
+    [("MAX_PROVENANCE", "provenance_limit_exceeded"),
+     ("MAX_CANDIDATES", "candidate_limit_exceeded")],
+)
+def test_missing_run_still_spends_acquisition_bounds(saved_database, monkeypatch, cap, reason):
+    session, store = saved_database
+    saved = acquire(session, store)
+    other = acquire(session, store, 18, at=BOUNDARY - timedelta(microseconds=1))
+    append_unproven(session, other.observation, sync_run_id=None)
+    monkeypatch.setattr(reader, cap, 1)
+
+    result = read(session, store, saved.source.id)
+
+    assert not result.search_complete and result.reason == reason
+    assert result.provenance_examined == 2 and result.cells[0].value is None
 
 
 def test_tied_proven_and_unproven_states_stay_ambiguous(saved_database):

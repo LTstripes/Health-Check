@@ -18,7 +18,7 @@ from datetime import UTC, date, datetime, time, timedelta
 from time import monotonic
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from healthcheck.db.models import (
@@ -410,6 +410,9 @@ def _read_completed_steps(
         query = query.where(obs.received_at >= completion_boundary(dates[0]))
     if source_id:
         query = query.where(obs.garmin_source_id == source_id)
+    unfiltered_evidence_exists = query.exists()
+    # Saved-byte replay cannot contribute acquisition evidence or spend its bounds.
+    query = query.where(or_(SyncRun.id.is_(None), SyncRun.stream_code != "garmin_reprocess"))
     try:
         if _shared is not None and "rows" in _shared and len(_shared["rows"]) <= MAX_PROVENANCE:
             lower = completion_boundary(dates[0])
@@ -536,7 +539,11 @@ def _read_completed_steps(
     if _all_time:
         dates = tuple(sorted(history_days))
         if not dates:
-            return result(reason="no_completed_days" if rows else "source_not_evidenced")
+            # Preserve the empty-history reason for replay-only sources without counting replays.
+            had_observations = bool(rows) or session.scalar(select(unfiltered_evidence_exists))
+            return result(
+                reason="no_completed_days" if had_observations else "source_not_evidenced"
+            )
     choices = tuple(identities[key] for key in sorted(identities))
     if source_id is None:
         if len(choices) != 1:

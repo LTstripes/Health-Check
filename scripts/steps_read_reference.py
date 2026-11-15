@@ -1,7 +1,8 @@
 """Frozen Steps evaluators from d889acee9b48471817984db3a4e8a139a9dafce0.
 
-Synthetic regression oracle only. Old function bodies copied verbatim;
-unchanged constants, DTOs and provenance helpers use their existing modules.
+Synthetic regression oracle only. Old function bodies are copied verbatim except
+for excluding saved-byte replay before completed acquisition bounds. Unchanged
+constants, DTOs and provenance helpers use their existing modules.
 Never imported by product code.
 """
 from __future__ import annotations
@@ -28,6 +29,7 @@ from zoneinfo import (
 from sqlalchemy import (
     LargeBinary,
     func,
+    or_,
     select,
 )
 from sqlalchemy.orm import (
@@ -576,6 +578,8 @@ def read_completed_steps_window_reference(
         query = query.where(obs.received_at >= completion_boundary(dates[0]))
     if source_id:
         query = query.where(obs.garmin_source_id == source_id)
+    unfiltered_evidence_exists = query.exists()
+    query = query.where(or_(SyncRun.id.is_(None), SyncRun.stream_code != "garmin_reprocess"))
     try:
         rows = list(session.execute(query))
     except (ValueError, TypeError, OverflowError):
@@ -695,7 +699,10 @@ def read_completed_steps_window_reference(
     if _all_time:
         dates = tuple(sorted(history_days))
         if not dates:
-            return result(reason="no_completed_days" if rows else "source_not_evidenced")
+            had_observations = bool(rows) or session.scalar(select(unfiltered_evidence_exists))
+            return result(
+                reason="no_completed_days" if had_observations else "source_not_evidenced"
+            )
     choices = tuple(identities[key] for key in sorted(identities))
     if source_id is None:
         if len(choices) != 1:
