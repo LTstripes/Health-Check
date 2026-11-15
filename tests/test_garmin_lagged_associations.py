@@ -11,7 +11,8 @@ from pathlib import Path
 import pytest
 from sqlalchemy import select
 
-from fixture_database import copy_migrated_database
+from garmin_fixtures import garmin_database
+from garmin_fixtures import persist_garmin as _persist
 from healthcheck.analytics.garmin_baselines import GarminSeriesWindowError
 from healthcheck.analytics.garmin_lagged_associations import (
     MAX_LAG_COUNT,
@@ -26,8 +27,6 @@ from healthcheck.analytics.garmin_lagged_associations import (
     spearman_midranks,
     spearman_rho,
 )
-from healthcheck.config import Settings
-from healthcheck.db.engine import create_session_factory, create_sqlite_engine
 from healthcheck.db.models import GarminSourceRecord
 from healthcheck.db.repositories import repositories_for
 from healthcheck.garmin.analytic_contract import (
@@ -36,23 +35,13 @@ from healthcheck.garmin.analytic_contract import (
 )
 from healthcheck.garmin.normalization import normalize_garmin_payload
 from healthcheck.garmin.persistence import GarminPersistenceRepository
-from healthcheck.garmin.storage import ContentAddressedGarminPayloadStore
-from healthcheck.runtime import prepare_runtime
 
 FIXTURE_ROOT = Path(__file__).parent / "fixtures" / "garmin"
 
 
 @pytest.fixture
 def assoc_database(tmp_path, request, tmp_path_factory):
-    paths = prepare_runtime(Settings(data_dir=tmp_path / "runtime"))
-    copy_migrated_database(paths, request, tmp_path_factory)
-    engine = create_sqlite_engine(paths)
-    try:
-        factory = create_session_factory(engine)
-        with factory() as session:
-            yield paths, session, ContentAddressedGarminPayloadStore(paths.root / "artifacts")
-    finally:
-        engine.dispose()
+    yield from garmin_database(tmp_path, request, tmp_path_factory)
 
 
 def _stress_payload(
@@ -100,19 +89,6 @@ def _stress_payload(
         },
         "payload": payload,
     }
-
-
-def _persist(session, store, payload: dict, *, received_at: datetime | None = None):
-    result = normalize_garmin_payload(payload)
-    assert result.records, result.diagnostics
-    outcome = GarminPersistenceRepository(session, payload_store=store).persist_result(
-        result,
-        payload=payload,
-        received_at=received_at or datetime(2099, 1, 1, 12, tzinfo=UTC),
-        source_contract_version=payload.get("fixture_contract_version"),
-    )
-    session.flush()
-    return outcome
 
 
 def _source_id(session) -> str:

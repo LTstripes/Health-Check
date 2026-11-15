@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 from sqlalchemy import select
 
-from fixture_database import copy_migrated_database
+from garmin_fixtures import garmin_database
 from healthcheck.analytics.garmin_activity_comparison import (
     ACTIVITY_COMPARISON_METRIC_CODES,
     MAX_SELECTED_ACTIVITIES,
@@ -24,7 +24,6 @@ from healthcheck.analytics.garmin_activity_comparison import (
     source_field_matches_reviewed,
 )
 from healthcheck.config import Settings
-from healthcheck.db.engine import create_session_factory, create_sqlite_engine
 from healthcheck.db.models import GarminRecordMetric, GarminSourceRecord
 from healthcheck.db.repositories import repositories_for
 from healthcheck.garmin.analytic_contract import (
@@ -42,23 +41,13 @@ from healthcheck.garmin.normalization import (
     normalize_garmin_payload,
 )
 from healthcheck.garmin.persistence import PROJECTION_RETIRED, GarminPersistenceRepository
-from healthcheck.garmin.storage import ContentAddressedGarminPayloadStore
-from healthcheck.runtime import prepare_runtime
 
 FIXTURE_ROOT = Path(__file__).parent / "fixtures" / "garmin"
 
 
 @pytest.fixture
 def comparison_database(tmp_path, request, tmp_path_factory):
-    paths = prepare_runtime(Settings(data_dir=tmp_path / "runtime"))
-    copy_migrated_database(paths, request, tmp_path_factory)
-    engine = create_sqlite_engine(paths)
-    try:
-        factory = create_session_factory(engine)
-        with factory() as session:
-            yield paths, session, ContentAddressedGarminPayloadStore(paths.root / "artifacts")
-    finally:
-        engine.dispose()
+    yield from garmin_database(tmp_path, request, tmp_path_factory)
 
 
 def _activity_payload(
