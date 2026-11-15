@@ -41,6 +41,33 @@ def overview_number(value: int | float | Decimal) -> str:
     return owner_number(value, 2)
 
 
+def overview_delta(value: Decimal, unit: str) -> str:
+    """Format a signed difference without changing the underlying value."""
+    magnitude = abs(Decimal(str(value)))
+    quantum = Decimal("0.1") if unit in ("points", "bpm") else Decimal("1")
+    rounded = magnitude.quantize(quantum, rounding=ROUND_HALF_UP)
+    if not rounded:
+        return "без изменений"
+    sign = "−" if value < 0 else "+"
+    if unit == "seconds":
+        seconds = int(rounded)
+        if seconds < 60:
+            body = f"{seconds} с"
+        elif seconds < 3600:
+            minutes, seconds = divmod(seconds, 60)
+            body = f"{minutes} мин" + (f" {seconds} с" if seconds else "")
+        else:
+            minutes = int((rounded / 60).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+            hours, minutes = divmod(minutes, 60)
+            body = f"{hours} ч {minutes} мин"
+    elif unit in ("points", "bpm"):
+        body = str(rounded).replace(".", ",") + (" уд/мин" if unit == "bpm" else "")
+    else:
+        body = f"{int(rounded):,}".replace(",", "\u202f")
+        body += {"kcal": " ккал", "min": " мин"}.get(unit, "")
+    return sign + body
+
+
 def overview_whole_number(value: int | float | Decimal) -> str:
     """Round only the displayed mean; retain the precise reader value."""
     return str(int(Decimal(str(value)).to_integral_value(rounding=ROUND_HALF_UP)))

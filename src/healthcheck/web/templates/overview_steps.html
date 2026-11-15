@@ -1,11 +1,12 @@
-{% from 'owner_ui.html' import value_meta %}
+{% from 'overview_delta.html' import delta_chip, delta_details with context %}
+{% from 'overview_meta.html' import value_meta, card_window, window_details, coverage_details with context %}
 <div data-overview-steps>
   <h3>Шаги</h3>
   <p class="overview-source">В среднем за период</p>
   {% for item in overview.steps['items'] %}
   <div data-steps-provider="{{ item.provider }}" data-steps-reason="{{ item.reason or '' }}">
-    <div class="overview-metric-heading">{{ value_meta(item.provider, (overview.steps.window.start_date|owner_date ~ " — " ~ overview.steps.window.end_date|owner_date) if not overview.steps.window.empty else none, item.count, item.days) }}
-      <details class="overview-info"><summary aria-label="Средние шаги · {{ item.provider }}">ⓘ</summary><div>
+    <div class="overview-metric-heading">{{ value_meta(item.provider, card_window(overview.steps.window.start_date, overview.steps.window.end_date) if not overview.steps.window.empty else none, item.count, item.days) }}
+      <details class="overview-info"><summary aria-label="Средние шаги · {{ item.provider }}">ⓘ</summary><div>{{ delta_details((comparison|default({}, true)).get(('steps', item.provider|lower))) }}{% if item.count is none %}{{ coverage_details(item.count, item.days) }}{% endif %}
         <p>Завершённые дни по Москве; текущий день исключён. Пропуски не считаются нулями, сохранённый ноль учитывается. Источники не объединяются.</p>
         {% if not overview.steps.window.empty %}<p>Период: {{ overview.steps.window.start_date | owner_date }} - {{ overview.steps.window.end_date | owner_date }}.</p>{% endif %}
         {% if item.provider == 'Garmin' %}<p>Среднее по дням с подтверждённым завершённым сбором Garmin.</p>
@@ -20,6 +21,7 @@
     </div>
     {% if item.mean_display is not none %}<strong{% if item.count|owner_low_coverage(item.days) %} class="owner-value-low"{% endif %}>{{ item.mean_display }}</strong>
     {% else %}<p class="muted">{{ ('Недоступно для периода в ' ~ item.days ~ ' дней') if item.reason in ['unsupported_google_period', 'unsupported_garmin_period'] else ('Нужен источник' if item.reason in ['source_selection_required', 'source_not_selected'] else 'Нет доступного среднего') }}</p>{% endif %}
+      {{ delta_chip((comparison|default({}, true)).get(('steps', item.provider|lower))) }}
   </div>
   {% endfor %}
 </div>
