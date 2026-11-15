@@ -354,7 +354,7 @@ need no extra form or repeated Owner approval.
 <a id="ci-gates"></a>
 
 <a id="ci-gates--ci-evidence-and-complete-suite-gates"></a>
-## CI evidence and complete-suite gates
+<a id="ci-evidence-and-complete-suite-gates"></a>
 
 <a id="ci-gates--13-ci-evidence-and-complete-suite-gates"></a>
 ## 13. CI evidence and complete-suite gates
@@ -372,8 +372,9 @@ The five jobs are:
   metadata (`project.readme`) and requires full CI. Missing comparison history,
   new branch/tag pushes without a base and mixed changes use full CI.
 - `quality`: locked dependency sync, migration guard and `ruff check .` on Linux.
-- `test`: locked dependency sync and the complete Linux pytest suite with
-  `pytest -n auto --durations=30`. Pytest options in `pyproject.toml` still apply.
+- `test`: locked dependency sync and the complete Linux pytest suite split across
+  three matrix shards (`HEALTHCHECK_TEST_SHARD=1/3`, `2/3`, `3/3`), each running
+  `pytest -n auto --durations=15`. Pytest options in `pyproject.toml` still apply.
 - `windows-smoke`: locked sync; explicit bootstrap/demo, Garmin auth (including
   native DPAPI), Google protection and timezone tests; Windows PowerShell 5.1
   workspace cleanup/relocation regressions; synthetic CLI prepare/seed and
@@ -387,13 +388,15 @@ lane manifest, CI receipt, transcript verifier or CI artifact aggregation.
 Documentation links/content and privacy still require ordinary review.
 
 Run the same Linux quality/suite commands locally with an explicitly selected
-synthetic data directory and a disposable pytest temp directory:
+synthetic data directory and a disposable pytest temp directory. With no
+`HEALTHCHECK_TEST_SHARD` selection the local command runs the complete suite; CI
+runs the same pytest command in each of its three selected shards:
 
 ```text
 uv sync --locked
 uv run --locked python -m healthcheck.db.migration_guard
 uv run --locked ruff check .
-uv run --locked pytest -n auto --durations=30 --basetemp <synthetic-pytest-temp>
+uv run --locked pytest -n auto --durations=15 --basetemp <synthetic-pytest-temp>
 ```
 
 The usual Owner-machine runtime/temp isolation rules apply unless the task
