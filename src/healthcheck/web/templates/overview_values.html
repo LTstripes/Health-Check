@@ -1,4 +1,4 @@
-{% from 'owner_ui.html' import value_meta %}
+{% from 'overview_meta.html' import value_meta, card_window, window_details, coverage_details with context %}
 {% from 'overview_primary.html' import primary_card with context %}
 <section class="overview-secondary overview-band" aria-label="Сон и восстановление">
   <h2 class="overview-band-title">Сон и восстановление</h2>
@@ -17,11 +17,13 @@
 
     </div>
   </article>
+{% if overview.period_sleep.figure or (overview.body_battery.figure and overview.body_battery.figure.points | selectattr('value', 'ne', none) | list) %}<p class="overview-band-hint">Выбери точку на графике, чтобы увидеть значение</p>{% endif %}
 </section>
 <section class="overview-secondary overview-band" aria-label="Активность и тело">
   <h2 class="overview-band-title">Активность и тело</h2>
-  <article>{% include 'overview_steps.html' %}</article>
+  <article>{% include 'overview_steps.html' %}{% include 'overview_intensity.html' %}</article>
   {{ primary_card('Сохранённые тренировки', activity, '/garmin', 'activity') }}
   <article>{% include 'overview_energy.html' %}</article>
   {{ primary_card('Вес', weight, '/weight', 'weight') }}
+<p class="overview-band-hint">Выбери точку на графике, чтобы увидеть значение</p>
 </section>

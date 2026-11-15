@@ -6,7 +6,7 @@
 {% macro period_chart(figure, kind, label, duration=false) %}
 {% if figure %}
 <figure class="overview-figure overview-period-figure" data-overview-chart="{{ kind }}">
-  {% call frame(figure, label, '38 24 284 80', duration) %}
+  {% call frame(figure, label, '38 24 284 80', duration, true) %}
     <defs><pattern id="hatch-{{ kind }}" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="6" stroke="var(--line-strong)" stroke-width="1" vector-effect="non-scaling-stroke"/></pattern></defs>
     {% for gap in figure.gaps %}<rect class="overview-gap-fill" x="{{ gap.x }}" y="24" width="{{ gap.width }}" height="80" fill="url(#hatch-{{ kind }})"><title>{{ gap.start | owner_date }} — {{ gap.end | owner_date }}: нет наблюдений</title></rect>{% endfor %}
     {% for point in figure.points %}

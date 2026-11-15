@@ -1160,7 +1160,13 @@ def test_334_weight_figure_preserves_source_values_and_sparse_days(tmp_path, day
             assert 'дневные медианы' in weight_html
             assert ('EWMA, 21 день' in weight_html) == any(
                 p['trend_y'] is not None for p in chart['points'])
-            assert 'это не ноль' in weight_html
+            assert 'это не ноль' not in weight_html
+            from overview_html import parse_overview
+
+            articles = parse_overview(page.text).find("article")
+            weight_card, = [article for article in articles
+                            if article.find(**{"data-overview-chart": "weight"})]
+            assert 'это не ноль' in weight_card.one("details", classes=("overview-info",)).text
             assert weight_html.count('class="overview-weight-latest"') == 1
         else:
             assert 'data-overview-chart="weight"' not in page.text

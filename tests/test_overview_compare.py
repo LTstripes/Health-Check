@@ -142,8 +142,8 @@ def test_real_route_separates_values_coverage_and_missing_without_writes(compari
 
 
 @pytest.mark.parametrize("current,prior,expected", [
-    (2, 2, "−10 шагов"), (1, 2, "Мало данных в текущем периоде"),
-    (2, 1, "Мало данных в прошлом периоде"), (None, 2, "Недостаточно данных"),
+    (2, 2, "−10"), (1, 2, "нет сравнения"),
+    (2, 1, "нет сравнения"), (None, 2, None),
 ])
 def test_comparison_strip_coverage_and_missing(
     comparison_page, monkeypatch, current, prior, expected,
@@ -165,14 +165,26 @@ def test_comparison_strip_coverage_and_missing(
     with TestClient(app, base_url="http://127.0.0.1:8120") as client:
         response = client.get("/brief", params={"start_date": "2099-02-27",
             "end_date": "2099-03-01", "garmin_source_id": source})
-    row = parse_overview(response.text).one(**{
-        "data-comparison-metric": "steps", "data-comparison-provider": "garmin"})
-    assert expected in row.text
-    assert f"{current if current is not None else '—'} из 3" in row.text
-    assert f"{prior} из 3" in row.text
-    assert "24 февраля 2099" in row.text and "26 февраля 2099" in row.text
-    if current != 2 or prior != 2:
-        assert "−10 шагов" not in row.text
+    page = parse_overview(response.text)
+    rows = page.find(**{"data-comparison-metric": "steps", "data-comparison-provider": "garmin"})
+    disclosure = page.one(**{"data-steps-provider": "Garmin"}).one("details")
+    assert "Сравнение с предыдущим периодом" in disclosure.text
+    if current is None:
+        assert not rows
+        assert "Недостаточно данных" in disclosure.text
+    else:
+        assert len(rows) == 1
+        row = rows[0]
+        assert expected in row.text
+        assert row.attrs["data-comparison-state"] == (
+            "value" if current == 2 and prior == 2 else "unavailable"
+        )
+        if prior == 1:
+            assert row.attrs["title"] == "Мало данных в прошлом периоде"
+
+    assert f"{current if current is not None else '—'} из 3" in response.text
+    assert f"{prior} из 3" in response.text
+    assert "24 февраля 2099" in response.text and "26 февраля 2099" in response.text
 
 
 def test_last_night_does_not_replace_missing_final_day(comparison_page):
@@ -403,35 +415,162 @@ def test_comparison_collapses_only_rows_without_difference(
             "garmin_source_id": source,
         })
     assert response.status_code == 200
-    strip = parse_overview(response.text).one(classes=("overview-comparison",))
-    missing = differences.count(None)
-    grids = strip.find(classes=("overview-comparison-rows",))
-    assert len(grids) == int(missing < len(differences))
-    if grids:
-        rows = grids[0].find("strong")
-        assert len(rows) == len(differences) - missing
-        assert "−10 шагов" in grids[0].text
-        if not missing:
-            assert "0 шагов" in grids[0].text and "+10 шагов" in grids[0].text
-    if missing:
-        line = strip.one("p", classes=("overview-comparison-unavailable",))
-        assert line.text == (
-            f"Нет сравнения для {missing} показателей: "
-            "мало данных за текущий или прошлый период"
-        )
-        details = strip.one("details")
-        assert "open" not in details.attrs
-        assert details.one("summary").text == "Подробнее"
-        items = details.find("li")
-        assert len(items) == missing
-        for item in items:
-            assert "Шаги · " in item.text
-            assert "Мало данных в текущем периоде" in item.text
-            assert "Текущий: 1 из 3" in item.text
-            assert "Предыдущий: 2 из 3" in item.text
-        assert "Google" in details.text
-        if missing == 3:
-            assert "Garmin" in details.text
-    else:
-        assert not strip.find("details")
-        assert not strip.find(classes=("overview-comparison-unavailable",))
+    page = parse_overview(response.text)
+    assert not page.find(classes=("overview-comparison",))
+    for provider, difference in (("garmin", differences[2]), ("google", differences[1])):
+        chip = page.one(**{"data-comparison-metric": "steps", "data-comparison-provider": provider})
+        state = ("unavailable" if difference is None else
+                 "unchanged" if difference == 0 else "value")
+        assert chip.attrs["data-comparison-state"] == state
+        expected = ("нет сравнения" if difference is None else "без изменений" if difference == 0
+                    else "−10" if difference < 0 else "+10")
+        assert chip.text == expected
+        assert chip.attrs["aria-label"] == f"Разница с предыдущим периодом: {chip.text}"
+    if None in differences:
+        assert "Мало данных в текущем периоде" in response.text
+        assert "сейчас 1 из 3" in response.text
+        assert "было 2 из 3" in response.text
+
+
+@pytest.mark.parametrize(("value", "unit", "expected"), [
+    ("272.97", "seconds", "+4 мин 33 с"),
+    ("-1280", "seconds", "−21 мин 20 с"),
+    ("3725", "seconds", "+1 ч 2 мин"),
+    ("59.5", "seconds", "+1 мин"),
+    ("3599.5", "seconds", "+1 ч 0 мин"),
+    ("0.49", "seconds", "без изменений"),
+    ("6.55", "points", "+6,6"),
+    ("-2.55", "points", "−2,6"),
+    ("-2.35", "bpm", "−2,4 уд/мин"),
+    ("1234.5", "steps", "+1\u202f235"),
+    ("-12.5", "kcal", "−13 ккал"),
+    ("2.5", "min", "+3 мин"),
+    ("-0.04", "points", "без изменений"),
+])
+def test_overview_delta_format(value, unit, expected):
+    from healthcheck.web.overview_view import overview_delta
+
+    assert overview_delta(Decimal(value), unit) == expected
+
+@pytest.mark.parametrize("comparison", [None, {}, {"items": []}])
+def test_no_comparison_has_no_chips_or_legend(comparison_page, monkeypatch, comparison):
+    app, _, _, source = comparison_page
+    monkeypatch.setattr(pages, "read_overview_comparison", lambda *args, **kwargs: comparison)
+    with TestClient(app, base_url="http://127.0.0.1:8120") as client:
+        response = client.get("/brief", params={"start_date": "2099-02-27",
+            "end_date": "2099-03-01", "garmin_source_id": source})
+    assert response.status_code == 200
+    page = parse_overview(response.text)
+    assert not page.find(classes=("overview-delta",))
+    assert not page.find(classes=("overview-delta-legend",))
+
+
+def test_overview_layout_and_chart_hints(comparison_page):
+    app, _, _, source = comparison_page
+    with TestClient(app, base_url="http://127.0.0.1:8120") as client:
+        response = client.get("/brief", params={"start_date": "2099-02-27",
+            "end_date": "2099-03-01", "garmin_source_id": source})
+    assert response.status_code == 200
+    page = parse_overview(response.text)
+    bands = page.find("section", classes=("overview-band",))
+    assert len(bands) == 2
+    assert not page.find(classes=("overview-band-window",))
+    for band in bands:
+        charts = band.find(classes=("owner-chart-frame",))
+        hints = band.find(classes=("overview-band-hint",))
+        assert len(hints) == bool(charts)
+        assert all(hint.text.strip() == "Выбери точку на графике, чтобы увидеть значение"
+                   for hint in hints)
+        assert not band.find(classes=("owner-chart-legend",))
+        for selection in band.find(classes=("owner-chart-selection",)):
+            assert selection.attrs["aria-live"] == "polite"
+            assert not selection.text.strip()
+    articles = bands[1].find("article")
+    assert articles[0].find(**{"data-overview-steps": None})
+    assert articles[0].find(**{"data-overview-intensity": None})
+    assert not articles[1].find(**{"data-overview-intensity": None})
+    intensity = articles[0].one(**{"data-overview-intensity": None})
+    assert "за период" in intensity.text
+    assert intensity.text.index("умеренные") < intensity.text.index("за период")
+    assert intensity.text.index("за период") < intensity.text.index("О минутах интенсивности")
+    assert articles[1].find("details")
+    battery = page.one(**{"data-overview-body-battery": None})
+    assert battery.one("details", classes=("overview-info",)).find("p")
+
+
+def test_overview_meta_windows_and_coverage_are_scoped_to_overview():
+    env = pages.templates.env
+    template = env.from_string("""
+{% from 'overview_meta.html' import value_meta, card_window with context %}
+{{ card_window(start, end) }}|{{ value_meta('Garmin', count=count, days=days) }}""")
+    common = {"brief": {"period": {"start_date": "2099-01-01", "end_date": "2099-01-07"}},
+              "overview": {"completed_window": {"start_date": "2098-12-31",
+                                                  "end_date": "2099-01-06"}},
+              "days": 7}
+    for start, end in (("2099-01-01", "2099-01-07"), ("2098-12-31", "2099-01-06")):
+        result = template.render(**common, start=start, end=end, count=6)
+        assert result.lstrip().startswith("|")
+        assert "data-coverage-qualifier" not in result
+    different = template.render(**common, start="2098-12-30", end="2099-01-05", count=2)
+    assert "30 декабря 2098" in different and "5 января 2099" in different
+    assert 'data-coverage-qualifier="2/7"' in different
+    original = env.get_template("owner_ui.html").module.value_meta("Garmin", count=6, days=7)
+    assert 'data-coverage-qualifier="6/7"' in str(original)
+
+
+def test_owner_chart_default_keeps_legend_and_selection():
+    template = pages.templates.env.from_string("""
+{% from 'owner_chart.html' import frame with context %}
+{% call frame(figure, 'chart', '0 0 100 100') %}{% endcall %}""")
+    html = template.render(figure={"axis_ticks": [], "start": "2099-01-01", "end": "2099-01-07"})
+    assert "нет данных — это не ноль" in html
+    assert "Выбери точку на графике" in html
+
+
+def test_body_battery_disclosure_survives_no_selection(comparison_page, monkeypatch):
+    app, _, _, source = comparison_page
+    original = pages.read_completed_overview
+
+    def without_battery(*args, **kwargs):
+        result = original(*args, **kwargs)
+        result["body_battery"]["selected"] = None
+        result["body_battery"]["figure"] = None
+        return result
+
+    monkeypatch.setattr(pages, "read_completed_overview", without_battery)
+    with TestClient(app, base_url="http://127.0.0.1:8120") as client:
+        response = client.get("/brief", params={"start_date": "2099-02-27",
+            "end_date": "2099-03-01", "garmin_source_id": source})
+    assert response.status_code == 200
+    battery = parse_overview(response.text).one(**{"data-overview-body-battery": None})
+    disclosure = battery.one("details", classes=("overview-info",))
+    assert "Сравнение с предыдущим периодом" in disclosure.text
+    assert "Недостаточно данных" in disclosure.text
+    assert "Дней со значением: — из 3" in disclosure.text
+    assert not battery.find(**{"data-comparison-metric": "body_battery",
+                               "data-comparison-provider": "garmin"})
+
+def test_intensity_missing_period_value_has_no_chip_and_keeps_details(comparison_page, monkeypatch):
+    app, _, _, source = comparison_page
+    original = pages.read_overview_comparison
+
+    def comparison(*args, **kwargs):
+        packet = original(*args, **kwargs)
+        packet["items"] = [module._comparison(
+            "intensity_minutes", "garmin", source, "min", "total",
+            module._value(None, None, packet["current_window"]),
+            module._value(30, 3, packet["previous_window"]),
+        )]
+        return packet
+
+    monkeypatch.setattr(pages, "read_overview_comparison", comparison)
+    with TestClient(app, base_url="http://127.0.0.1:8120") as client:
+        response = client.get("/brief", params={"start_date": "2099-02-27",
+            "end_date": "2099-03-01", "garmin_source_id": source})
+    assert response.status_code == 200
+    intensity = parse_overview(response.text).one(**{"data-overview-intensity": None})
+    assert "за период: нет данных" in intensity.text
+    assert not intensity.find(**{"data-comparison-metric": "intensity_minutes"})
+    assert "Сравнение с предыдущим периодом" in intensity.one("details").text
+    assert "Недостаточно данных" in intensity.one("details").text
+    assert intensity.text.index("за период") < intensity.text.index("О минутах интенсивности")

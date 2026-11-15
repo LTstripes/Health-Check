@@ -54,7 +54,7 @@ from healthcheck.web.overview_completed import read_completed_overview
 from healthcheck.web.overview_coverage import overview_low_coverage
 from healthcheck.web.overview_rhr import read_overview_rhr
 from healthcheck.web.overview_steps import read_overview_steps_pair
-from healthcheck.web.overview_view import overview_number, read_overview_values
+from healthcheck.web.overview_view import overview_delta, overview_number, read_overview_values
 from healthcheck.web.owner_presentation import (
     ACTIVITY_NAMES,
     owner_activity_count,
@@ -1362,6 +1362,7 @@ def period_brief_page(
                 "charts": charts,
                 "metric_value": metric_value,
                 "overview_number": overview_number,
+                "overview_delta": overview_delta,
                 "overview_low_coverage": overview_low_coverage,
                 "google_vital_source_label": google_vital_source_label,
                 "google_vital_cell_state": google_vital_cell_state,

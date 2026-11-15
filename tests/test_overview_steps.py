@@ -210,7 +210,9 @@ def test_actual_route_shared_dates_and_four_columns_hrv_under_stress(database, m
                 paragraphs = garmin.one("details").find("p")
                 old, new = (("2 из 7.", "2 из 8.") if mutation == "denominator" else
                             ("7 января 2099", "8 января 2099"))
-                target, = [p for p in paragraphs if old in p.text]
+                prefix = "Дней со значением:" if mutation == "denominator" else "Период:"
+                target, = [p for p in paragraphs if p.text.strip().startswith(prefix)
+                           and old in p.text]
                 target.children = [target.text.replace(old, new)]
             elif mutation == "duplicate value":
                 garmin.children.append(garmin.one("strong"))
