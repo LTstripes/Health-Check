@@ -81,8 +81,6 @@ def test_listener_health_endpoints_are_non_sensitive(tmp_path):
         response = client.get("/healthz")
         assert response.status_code == 200
         assert response.json() == {"status": "ok", "service": "ingest"}
-        for route in ("/", "/api/imports", "/api/weight/series", "/settings"):
-            assert client.get(route).status_code == 404
         assert client.get("/api/ingest/openscale").status_code == 405
 
 
@@ -92,8 +90,37 @@ def test_ingest_app_exposes_only_liveness_and_openscale_ingest(tmp_path):
         assert client.get("/healthz").status_code == 200
         assert client.get("/api/ingest/openscale").status_code == 405
         assert client.post("/api/ingest/openscale", content=b"{}").status_code in {401, 503}
-        for route in ("/", "/api/imports", "/api/weight/series", "/settings"):
-            assert client.get(route).status_code == 404
+
+
+@pytest.mark.parametrize(
+    ("app_factory", "route", "method", "expected_status"),
+    [
+        (create_ingest_app, route, method, 404)
+        for route in (
+            "/",
+            "/imports",
+            "/imports/demo",
+            "/api/imports",
+            "/api/imports/photos",
+            "/api/weight/series",
+            "/api/weight/summary",
+            "/api/artifacts/demo",
+            "/static/dashboard.js",
+            "/static/dashboard.css",
+            "/favicon.ico",
+            "/static/favicon-16x16.png",
+            "/static/favicon-32x32.png",
+            "/settings",
+        )
+        for method in ("GET", "POST")
+    ]
+    + [(create_ui_app, "/api/ingest/openscale", "POST", 404)],
+)
+def test_listener_route_deny_matrix(tmp_path, app_factory, route, method, expected_status):
+    app, _ = app_factory(Settings(data_dir=tmp_path / "runtime"))
+    with TestClient(app, base_url="http://127.0.0.1:8120") as client:
+        content = b"{}" if route == "/api/ingest/openscale" else None
+        assert client.request(method, route, content=content).status_code == expected_status
 
 
 def test_sqlite_bootstrap_enables_wal_and_foreign_keys(tmp_path):
