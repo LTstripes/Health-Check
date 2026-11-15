@@ -15,7 +15,10 @@ Preparation never switches services, edits consumers, creates a backup or migrat
 Use `--strict` to require the strict route. There is no force-code-only option.
 Keep the candidate directory private: the manifest includes consumer text and local
 paths. Use one new directory per attempt; existing manifests/attempts are refused.
-The manifest's directory must already exist. The tool does not install checkouts
+Prepare creates the manifest's directory if its parent exists; a missing parent
+refuses with `manifest_parent_missing`, existing `manifest.json` or `preflight.json`
+with `candidate_dir_not_fresh`, and creation/write failures with `candidate_dir_unwritable`.
+The tool does not install checkouts
 or dependencies. Do not use an Owner profile for development/testing.
 
 ## Inputs
