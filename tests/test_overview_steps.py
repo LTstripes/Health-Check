@@ -17,7 +17,7 @@ from healthcheck.web import overview_body_battery, overview_completed, overview_
 from healthcheck.web.overview_view import overview_whole_number
 from healthcheck.web.steps_presentation import steps_mean_display
 from healthcheck.web.ui_app import create_ui_app
-from overview_html import parse_overview
+from overview_html import Element, parse_overview
 from test_garmin_completed_steps import acquire
 from test_google_steps_countsum import civil, payload, persist
 from test_overview_completed import NOW
@@ -192,7 +192,16 @@ def test_actual_route_shared_dates_and_four_columns_hrv_under_stress(database, m
     )
     harmless = harmless.replace('data-steps-provider="Garmin" data-steps-reason=""',
                                 'data-steps-reason="" class="extra" data-steps-provider="Garmin"')
-    assert_steps_html(harmless)
+    changed = parse_overview(harmless)
+    for provider in changed.find(**{"data-steps-provider": "Garmin"}):
+        value = provider.one("strong")
+        value.children = [Element("span", children=value.children)]
+        # Move the first paragraph of the disclosure body to its end.
+        body = provider.one("details").one("div")
+        paragraph = next(child for child in body.children if getattr(child, "tag", None) == "p")
+        body.children.remove(paragraph)
+        body.children.append(paragraph)
+    assert_steps_elements(changed)
     # Run the full mutation path on original and harmlessly changed markup.
     for html in (response.text, harmless):
         for mutation in ["number", "provider", "visible provider", "denominator", "date",
@@ -203,9 +212,9 @@ def test_actual_route_shared_dates_and_four_columns_hrv_under_stress(database, m
             if mutation == "number":
                 garmin.one("strong").children = ["50.0"]
             elif mutation == "provider":
-                garmin.attrs["data-steps-provider"] = "Other"
+                garmin.attrs["data-steps-provider"] = "Google"
             elif mutation == "visible provider":
-                garmin.one("span", classes={"overview-source"}).children = ["Other"]
+                garmin.one("span", classes={"overview-source"}).children = ["Google"]
             elif mutation in {"denominator", "date"}:
                 paragraphs = garmin.one("details").find("p")
                 old, new = (("2 из 7.", "2 из 8.") if mutation == "denominator" else

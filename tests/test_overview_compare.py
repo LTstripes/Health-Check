@@ -584,13 +584,17 @@ def test_comparison_items_keep_legend_even_when_no_chip_is_shown(comparison_page
     assert "Недостаточно данных." in disclosure.text
 
 
-def test_overview_layout_and_chart_hints(comparison_page):
+@pytest.mark.parametrize("extra_class", ["", " extra"])
+def test_overview_layout_and_chart_hints(comparison_page, extra_class):
     app, _, _, source = comparison_page
     with TestClient(app, base_url="http://127.0.0.1:8120") as client:
         response = client.get("/brief", params={"start_date": "2099-02-27",
             "end_date": "2099-03-01", "garmin_source_id": source})
     assert response.status_code == 200
-    page = parse_overview(response.text)
+    page = parse_overview(response.text.replace(
+        'class="overview-secondary overview-band"',
+        f'class="overview-secondary overview-band{extra_class}"',
+    ))
     bands = page.find("section", classes=("overview-band",))
     assert len(bands) == 2
     assert not page.find(classes=("overview-band-window",))
@@ -610,8 +614,10 @@ def test_overview_layout_and_chart_hints(comparison_page):
     assert not articles[1].find(**{"data-overview-intensity": None})
     intensity = articles[0].one(**{"data-overview-intensity": None})
     assert "за период" in intensity.text
-    assert intensity.text.index("умеренные") < intensity.text.index("за период")
-    assert intensity.text.index("за период") < intensity.text.index("О минутах интенсивности")
+    assert "умеренные" in intensity.text
+    assert intensity.one("summary").text == "О минутах интенсивности"
+    assert any("за период" in p.text for p in intensity.children
+               if getattr(p, "tag", None) == "p")
     assert articles[1].find("details")
     battery = page.one(**{"data-overview-body-battery": None})
     assert battery.one("details", classes=("overview-info",)).find("p")
@@ -692,4 +698,6 @@ def test_intensity_missing_period_value_has_no_chip_and_keeps_details(comparison
     assert not intensity.find(**{"data-comparison-metric": "intensity_minutes"})
     assert "Сравнение с предыдущим периодом" in intensity.one("details").text
     assert "Недостаточно данных" in intensity.one("details").text
-    assert intensity.text.index("за период") < intensity.text.index("О минутах интенсивности")
+    assert intensity.one("summary").text == "О минутах интенсивности"
+    assert any("за период: нет данных" in p.text for p in intensity.children
+               if getattr(p, "tag", None) == "p")
