@@ -747,6 +747,14 @@ Moscow completion does not establish Garmin timezone, wear or irrevocable finali
 | Completed window v2 | 1–366 inclusive | Source-wide 4096/4096 | 1000 originals, 1 MiB each, 16 MiB total, cooperative 5 seconds; complete search. |
 | Completed all-time v1 | Sparse through explicit end/yesterday | Global 4096/4096, cap+1 | Global 4096 unique originals, 1 MiB each, 16 MiB total, cooperative 5 seconds; never reset per year/day. |
 
+Completed window and all-time readers drop rows whose `SyncRun.stream_code` is `garmin_reprocess`
+in the evidence query, before candidates/provenance are counted: saved-byte replay can neither prove
+acquisition nor spend the 4096 bounds ([#627](https://github.com/LTstripes/Health-Check/pull/627)).
+Rows without a `SyncRun` stay in the query and still count. In all-time mode a source whose only
+evidence is replay keeps `no_completed_days`, not `source_not_evidenced`. A real bound overflow is still
+`search_incomplete` without a truncated-prefix aggregate. The frozen reference evaluator
+(`scripts/steps_read_reference.py`) applies the same filter.
+
 All-time requires explicit exact source, no auto-selection/pooling. Start is earliest verified completed
 returned day, not account-history start. Effective end caps at Moscow yesterday. Sparse span arithmetic
 avoids dense expansion over huge gaps. Any exhausted bound/integrity-unknown original/unproved grain
