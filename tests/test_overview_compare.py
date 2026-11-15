@@ -187,6 +187,29 @@ def test_comparison_strip_coverage_and_missing(
     assert "24 февраля 2099" in response.text and "26 февраля 2099" in response.text
 
 
+def test_sleep_subminute_difference_has_value_state(comparison_page, monkeypatch):
+    app, _, _, source = comparison_page
+    original = pages.read_overview_comparison
+
+    def comparison(*args, **kwargs):
+        packet = original(*args, **kwargs)
+        row = next(item for item in packet["items"]
+                   if item["metric"] == "sleep_duration" and item["provider"] == "garmin")
+        row["difference"] = Decimal("0.49")
+        return packet
+
+    monkeypatch.setattr(pages, "read_overview_comparison", comparison)
+    with TestClient(app, base_url="http://127.0.0.1:8120") as client:
+        response = client.get("/brief", params={"start_date": "2099-02-27",
+            "end_date": "2099-03-01", "garmin_source_id": source})
+    assert response.status_code == 200
+    chip = parse_overview(response.text).one(**{
+        "data-comparison-metric": "sleep_duration", "data-comparison-provider": "garmin",
+    })
+    assert chip.attrs["data-comparison-state"] == "value"
+    assert chip.text == "+<1 мин"
+
+
 def test_last_night_does_not_replace_missing_final_day(comparison_page):
     app, _, _, source = comparison_page
     with TestClient(app, base_url="http://127.0.0.1:8120") as client:
@@ -433,19 +456,39 @@ def test_comparison_collapses_only_rows_without_difference(
 
 
 @pytest.mark.parametrize(("value", "unit", "expected"), [
-    ("272.97", "seconds", "+4 мин 33 с"),
-    ("-1280", "seconds", "−21 мин 20 с"),
-    ("3725", "seconds", "+1 ч 2 мин"),
-    ("59.5", "seconds", "+1 мин"),
-    ("3599.5", "seconds", "+1 ч 0 мин"),
-    ("0.49", "seconds", "без изменений"),
+    ("0", "seconds", "без изменений"),
+    ("0.49", "seconds", "+<1 мин"),
+    ("-0.49", "seconds", "−<1 мин"),
+    ("59.5", "seconds", "+<1 мин"),
+    ("-59.5", "seconds", "−<1 мин"),
+    ("60", "seconds", "+1 мин"),
+    ("90", "seconds", "+2 мин"),
+    ("-90", "seconds", "−2 мин"),
+    ("272.97", "seconds", "+5 мин"),
+    ("-1280", "seconds", "−21 мин"),
+    ("3725", "seconds", "+1 ч 02 мин"),
+    ("3599.5", "seconds", "+1 ч 00 мин"),
     ("6.55", "points", "+6,6"),
     ("-2.55", "points", "−2,6"),
     ("-2.35", "bpm", "−2,4 уд/мин"),
     ("1234.5", "steps", "+1\u202f235"),
     ("-12.5", "kcal", "−13 ккал"),
     ("2.5", "min", "+3 мин"),
-    ("-0.04", "points", "без изменений"),
+    ("0.04", "points", "+<0,1"),
+    ("-0.04", "points", "−<0,1"),
+    ("0.04", "bpm", "+<0,1 уд/мин"),
+    ("-0.04", "bpm", "−<0,1 уд/мин"),
+    ("0.49", "steps", "+<1"),
+    ("-0.49", "steps", "−<1"),
+    ("0.49", "kcal", "+<1 ккал"),
+    ("-0.49", "kcal", "−<1 ккал"),
+    ("0.49", "min", "+<1 мин"),
+    ("-0.49", "min", "−<1 мин"),
+    ("0", "points", "без изменений"),
+    ("0", "bpm", "без изменений"),
+    ("0", "steps", "без изменений"),
+    ("0", "kcal", "без изменений"),
+    ("0", "min", "без изменений"),
 ])
 def test_overview_delta_format(value, unit, expected):
     from healthcheck.web.overview_view import overview_delta
