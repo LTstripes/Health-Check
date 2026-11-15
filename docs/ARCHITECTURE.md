@@ -146,6 +146,17 @@ normalization attempts, source records and typed children/metrics. Artifacts use
 `artifacts/google/payloads/<aa>/<sha256>.<ext>`. It reuses the generic spine, never Garmin tables. Query
 context and device evidence remain separate.
 
+Google normalization attempt bodies use `zlib-1` (zlib level 1), with the original
+UTF-8 byte length and SHA-256 stored alongside the BLOB. That SHA must equal the
+normalization DTO's `projection_fingerprint`. `google.projection_storage.read_projection`
+is the single body accessor: it verifies codec, stream, length, SHA and UTF-8 before
+returning text, and fails with `Google projection verification failed` on corruption.
+New attempts store no text body. Migration 0023 copies and verifies bounded batches
+into a resumable shadow table before atomically replacing the immutable attempt
+table; attempt identities, metadata, constraints, indexes and triggers are retained.
+Downgrade restores exact text. Compaction via VACUUM is separate Owner maintenance;
+this representation change requires backup/restore rehearsal before deployment.
+
 Photo confirmation uses `measurement_sessions`/`scalar_measurements`; corrections supersede, never
 erase. Derived measurements record input IDs/hash. Canonical rules store serialized rule/hash. Runs
 retain scope, rule/input-revision hash, build, times, status/counts/sanitized failure; selections
@@ -307,6 +318,7 @@ overrides bypass unrelated identities without fallback when empty. No pooling/pe
 | Consumer | Search scope |
 | --- | --- |
 | Overview Google RHR | 32 sources, 400 days, 4096 records/source, 256/day; selected packet/rational mean reused. |
+| Overview Garmin values | 16384 metric rows for the selected window, cap+1; exceeding withholds all five Garmin cells, Google/training unaffected. |
 | Data latest RHR | Opt-in `google_auto_select=True`; 32 sources, 32 date groups, 256 candidates. |
 | Data latest Sleep | 32 sources, 32 date groups, 256 candidates, 200/night; complete same-date groups. |
 | Statistics Sleep | Five summary windows, shared metric source-cell decision. |
@@ -448,7 +460,42 @@ null/invalid/zero.
 | Readiness | 1–100, zero invalid; producer/availability separate. |
 | Load / Recovery Time | Nonnegative including zero; `recoveryTime` unit unknown, no hours conversion/universal maximum. |
 | `session_total_calories` | Exact activity-list `calories`; nonnegative finite native number, `unit=None`; total including resting, not active kcal; no alias/BMR subtraction/daily substitution. |
+| Daily Garmin energy estimates | `daily_total_kcal` ← `$.totalKilocalories`, `daily_active_kcal` ← `$.activeKilocalories`, `daily_bmr_kcal` ← `$.bmrKilocalories`, daily_health only, unit `kcal`. Independent finite nonnegative numbers including zero; absent/null/invalid remain unavailable. Exact path and raw-payload provenance retained. No filling from siblings. |
+| Garmin Intensity Minutes (#541) | `daily_moderate_intensity_min` ← `$.moderateIntensityMinutes`, `daily_vigorous_intensity_min` ← `$.vigorousIntensityMinutes`, `intensity_minutes_goal` ← `$.intensityMinutesGoal`; daily_health only, unit `min`. Independent finite nonnegative numbers including zero; absent/null/invalid unavailable. The goal is Garmin's weekly goal reported on that date, not a daily target. No filling or derived stored metrics. |
 | HRV | Strict agreeing `hrvSummary.calendarDate`; `hrv_weekly_average_ms` is weekly/trailing snapshot, not daily HRV. |
+
+Daily-health shape eligibility omits absent energy/Intensity Minutes placeholders when
+`hrvSummary` is present, and absent HRV placeholders otherwise. Explicit leaves in mixed or
+legacy alias payloads retain their value/null/invalid state and provenance; shared daily
+specs are unchanged. Normal record-status rules still apply: omitting an unrelated missing
+HRV placeholder can make an otherwise complete summary `ok`. Semantic and production
+reconciliation identities are unchanged; bounded offline replay updates the existing
+projection under the new general/HRV versions without a schema migration.
+
+No daily energy alias, subtraction, proration or fallback is permitted. Owner decision 2026-11-10 (#319):
+accept Garmin's `*Kilocalories` naming as kcal and present these daily values as
+«оценка Garmin», «по данным Garmin». This is a product decision, not independently proven units.
+`wellness*`, `burned*`, `restingCaloriesFromActivity`, consumed/remaining/goal fields and Google
+energy are excluded. Session energy remains pending and retains native `unit=None`.
+Overview averages each metric only across its own days with values, over the page's completed
+window. Statistics uses the same 7/30-day selection as Steps (independent of all-history Steps).
+Readers use one selected Garmin source, current daily-summary projections and provider calendar
+dates; date collisions withhold the day, never average snapshots or blend sources. They do not
+certify complete acquisition, physical expenditure or full-day finality. Missing days are empty
+slots; components are stacked only when all three values exist, otherwise only total is drawn.
+No normalization/replay occurs on page reads; history uses the existing bounded offline operation.
+Intensity Minutes uses Monday–Sunday record-local calendar weeks, one selected Garmin source
+and current daily-summary records; collisions withhold the date. The displayed rule is attributed:
+«по правилу Garmin: активные минуты + 2 × интенсивные» (moderate + 2 × vigorous), computed
+only for days with both components. An incomplete week is a lower bound with paired-day coverage;
+no paired days means unavailable, never zero. Component sums retain their own coverage. The goal
+is the latest usable report within that week, with its date; no cross-week carry or summation.
+Overview shows the current local week through today, independently of its completed-day averages.
+Statistics shows weeks overlapping the selected 7/30-day window, extending the first week to Monday
+and ending the final week at the selected end date. Saved dates do not certify full-day acquisition.
+The general v4 bump leaves intraday stress mapping/time/coverage unchanged. Existing stress
+readers explicitly accept v3/v4 under those same evidence checks; historical HRV recovery remains
+limited to actual v1/v2 undated originals, with specialized HRV normalization unchanged.
 
 Quality overlays exclude older invalid projections without rewriting metrics/raw/ frozen outputs. No
 universal HR/speed ceiling. `bmrCalories` is outside registry; optional absent fields do not downgrade
@@ -476,7 +523,9 @@ peaks/morning values/wear coverage.
 | `r02-garmin-capability-spike-v1` | Probe | Structural report | No ingestion. |
 | `r02-garmin-redaction-v1` | Redactor | Shape/count evidence | Not raw export. |
 | `r02-garmin-normalization-contract-v1` | Compatibility gates | Legacy interpretation | No universal equivalence. |
-| `r02-garmin-normalization-contract-v2` | General normalizer | Typed max-HR/anaerobic | Specialized versions retained. |
+| `r02-garmin-normalization-contract-v3` | General normalizer | Daily Garmin energy estimates | Specialized versions retained; explicit offline replay for saved daily summaries. |
+| `r02-garmin-normalization-contract-v4` | General normalizer | Daily Garmin energy and Intensity Minutes | Specialized HRV/sleep/activity versions retained; explicit offline daily-summary replay. |
+| `r02-garmin-normalization-contract-v5` | General normalizer | Payload-shape metric eligibility | Absent HRV-only placeholders omitted from summaries; explicit fields and intraday semantics unchanged. |
 | `garmin-activity-normalization-v2` | Activity | Session-total calories | No active-kcal proof. |
 | `garmin-activity-quality-v1` | Quality overlay | Field conflicts/ranges | No physiology ceiling. |
 | `garmin-training-phase-a-probe-v1` | Training probe | Structural evidence | Association not producer. |
@@ -484,6 +533,7 @@ peaks/morning values/wear coverage.
 | `garmin-training-owner-view-v2` | Training UI | Saved evidence | No new calculation. |
 | `garmin-activity-session-owner-view-v2` | Activity UI | Exact saved session | No inferred end. |
 | `r02-garmin-hrv-calendar-normalization-v3` | HRV | Explicit civil date | No requested-day fallback. |
+| `r02-garmin-hrv-calendar-normalization-v4` | HRV | Same civil-date/current identity | Absent daily energy/intensity placeholders omitted; explicit mixed-payload fields retained. |
 | `r394-saved-body-battery-maxima-v1` | Body Battery | Saved maxima/mean | Not full-day peak. |
 | `r340-garmin-overview-rhr-v1` | Garmin RHR | Existing eligibility | No substitution. |
 | `r376-saved-rhr-read-v1` | Latest RHR | Date/age/exclusions | No relabelled date. |
@@ -698,6 +748,14 @@ Moscow completion does not establish Garmin timezone, wear or irrevocable finali
 | Completed window v2 | 1–366 inclusive | Source-wide 4096/4096 | 1000 originals, 1 MiB each, 16 MiB total, cooperative 5 seconds; complete search. |
 | Completed all-time v1 | Sparse through explicit end/yesterday | Global 4096/4096, cap+1 | Global 4096 unique originals, 1 MiB each, 16 MiB total, cooperative 5 seconds; never reset per year/day. |
 
+Completed window and all-time readers drop rows whose `SyncRun.stream_code` is `garmin_reprocess`
+in the evidence query, before candidates/provenance are counted: saved-byte replay can neither prove
+acquisition nor spend the 4096 bounds ([#627](https://github.com/LTstripes/Health-Check/pull/627)).
+Rows without a `SyncRun` stay in the query and still count. In all-time mode a source whose only
+evidence is replay keeps `no_completed_days`, not `source_not_evidenced`. A real bound overflow is still
+`search_incomplete` without a truncated-prefix aggregate. The frozen reference evaluator
+(`scripts/steps_read_reference.py`) applies the same filter.
+
 All-time requires explicit exact source, no auto-selection/pooling. Start is earliest verified completed
 returned day, not account-history start. Effective end caps at Moscow yesterday. Sparse span arithmetic
 avoids dense expansion over huge gaps. Any exhausted bound/integrity-unknown original/unproved grain
@@ -753,6 +811,7 @@ uses projection_observed_at. Coverage/pagination/timezone/finality always unknow
 sources; 4096 current records source-wide; 4096 per child collection; 16 MiB text; cooperative five
 seconds. Incomplete withholds all values. Presentation summary sums exact eligible unique integer days
 and divides by observed count, not requested count. No eligible days gives no total/mean.
+Statistics default rolling 7/30 Steps windows use the same completed days (Owner display zone, ending yesterday) for Garmin and Google; explicit end dates stay exact.
 
 | Version | Where used | Preserves | Limitations |
 | --- | --- | --- | --- |
@@ -866,6 +925,29 @@ Social jetlag is uncorrected circular free-minus-work shortest signed minutes `[
 value, minimum 3/group. Only explicit `sleep_day_types` work/free/unknown classifies wake dates;
 duplicates/ out-of-window labels fail. No weekday inference, sleep-debt/shift correction or persisted
 classification. Timeline shows source-separated start/end regularity.
+
+The #464 slice-2 Owner decision (2026-11-10) adds an explicitly declared schedule
+on `/sleep`: profile `config.toml` table `[sleep_schedule]`, `work_weekdays` (Monday
+= 0 through Sunday = 6, default `[0,1,2,3,4]`) and `overrides` (ISO wake date to
+`work|free`). Overrides take precedence; removing one restores the weekday rule.
+Missing table uses the declared default; invalid/unreadable configuration yields
+unknown day types, never a silent default. Writes are profile-lock serialized,
+revision checked and atomically replace config while preserving unrelated settings.
+Context text/tags are not an authoritative day-type field and are never interpreted
+as classifications. No schema migration or canonical sleep record change.
+
+This UI comparison uses the same elapsed-UTC midpoint and circular mean, with
+**minimum 2 eligible nights per work/free group**, shortest signed free-minus-work
+minutes, no sleep-debt correction. The saved export/CLI retains its minimum 3 and
+explicit caller labels. Exact source, method, variant, normalization and local-zone
+partitions remain separate. A zone change and the following saved night are unknown
+for this comparison and excluded with reasons/counts; a DST offset change inside
+the same IANA zone is not travel. A bounded preceding 30-day source range in the
+same read transaction supplies travel context at the selected period boundary,
+never group denominators. Missing/unreadable/older history remains disclosed as
+unknown; it does not prove absence of travel. Nap/ambiguous/invalid timing exclusions
+are inherited from the accepted reader and counted. No result is a diagnosis or
+an explanation of wellbeing.
 
 | Version | Where used | Preserves | Limitations |
 | --- | --- | --- | --- |

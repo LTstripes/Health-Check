@@ -1,0 +1,44 @@
+<section class="card sleep-context" aria-labelledby="sleep-context-title">
+  <h2 id="sleep-context-title">События рядом со сном</h2>
+  {% set events = timeline.context_events if timeline else none %}
+  {% if not events or events.state != 'available' %}
+  <p class="muted">События недоступны для этого периода.</p>
+  {% else %}
+  {% if events.has_more %}<p>Список событий ограничен 199 записями, включая историю для сравнения. Пары могут быть неполными; сравнение недоступно.</p>{% endif %}
+  {% if events.rows %}
+  <div class="table-scroll" role="region" tabindex="0" aria-label="Событие и следующая ночь">
+    <table class="sleep-context-table"><thead><tr><th scope="col">Событие</th><th scope="col">Следующая ночь</th><th scope="col">Длительность</th><th scope="col">Начало сна</th><th scope="col">К обычному</th></tr></thead>
+    {% for row in events.rows %}
+    <tbody>
+    {% if row.time_missing or not row.sources %}
+    <tr><th scope="row"><time>{{ row.time|owner_datetime_text|replace(' UTC+0300', '') }}</time><br><span class="sleep-context-text">{{ row.text }}</span></th>
+      <td colspan="4" class="muted">{% if row.time_missing %}только дата, с ночью не связывается{% else %}Нет подходящей ночи: {{ events.empty_reason }}.{% endif %}</td></tr>
+    {% else %}
+    {% for cell in row.sources %}
+    <tr data-sleep-context-source="{{ cell.series_id }}">
+      <th scope="row"><time>{{ row.time|owner_datetime_text|replace(' UTC+0300', '') }}</time><br><span class="sleep-context-text">{{ row.text }}</span></th>
+      <td>{{ cell.label }}
+          {% if cell.night %}
+          <br><time>{{ cell.night | owner_short_date }}</time></td>
+      <td class="sleep-context-number">{{ cell.duration }}</td>
+      <td class="sleep-context-number"><time>{{ cell.start|owner_time }}</time></td>
+      <td>{{ cell.comparison|replace('-', '−') }}</td>
+          {% else %}</td><td colspan="3" class="muted">Нет подходящей ночи: {{ cell.reason }}.</td>{% endif %}
+    </tr>
+    {% endfor %}
+    <tr class="muted" data-sleep-context-hidden hidden><td colspan="5">Источники скрыты</td></tr>
+    {% endif %}
+    </tbody>
+    {% endfor %}
+    </table>
+  </div>
+  {% else %}<p class="muted">Нет сохранённых событий за выбранный период. Отсутствие заметки не означает отсутствие события.</p>{% endif %}
+  {% endif %}
+  <details class="owner-details"><summary>Как считается</summary>
+    <p>Явное время события или окончание интервала → первая подходящая ночь после окончания события, не позднее 24 часов (границы включены). Дата без времени не связывается с ночью. Ночь относится к дате пробуждения. Дневной сон, неоднозначные ночи и непригодные границы исключены.</p>
+    <p>Обычное — медиана за предыдущие 28 ночей по датам пробуждения, до сравниваемой ночи. Минимум 7 пригодных ночей для каждого показателя. Ночи, связанные с любым сохранённым событием, исключены. Сравнение начала сна использует местные часы с границей суток в полдень; разница — кратчайший сдвиг часов.</p>
+    <p>Источники никогда не смешиваются; методы, варианты и часовые пояса считаются отдельно. Поездки / смена зоны и следующая ночь исключены. DST в одном IANA-поясе не считается поездкой. История ограничена выбранным периодом и предшествующими 30 днями; более ранняя история неизвестна.</p>
+    <p>Отсутствие заметки не означает отсутствие события. У опорных ночей воздействие неизвестно. Это описание, не причина и не диагноз. Другие показатели восстановления здесь не оцениваются.</p>
+  </details>
+</section>
+<script src="/static/sleep_context.js" defer></script>

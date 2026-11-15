@@ -1,0 +1,75 @@
+<section class="card sleep-schedule" aria-labelledby="sleep-schedule-title">
+  <h2 id="sleep-schedule-title">Когда я спал</h2>
+  <p class="muted sleep-schedule-caption">Местное время · дата пробуждения · {{ start_date | owner_date_range(wake_date, true) }}</p>
+  <div id="sleep-schedule">
+    <p class="muted" data-schedule-loading>Загрузка расписания…</p>
+  <div data-sleep-regularity>
+    {% if timeline and timeline.regularity.sources %}
+    <div class="table-scroll"><table class="sleep-schedule-summary" aria-label="Регулярность сна по источникам">
+      <thead><tr><th scope="col">Источник</th><th scope="col">Разброс начала</th><th scope="col">Разброс окончания</th><th scope="col">Середина: рабочие → свободные · сдвиг</th><th scope="col">Ночей</th></tr></thead>
+      <tbody>
+      {% for source in timeline.regularity.sources %}
+        {% if source.state == 'unavailable' or not source.groups %}
+        <tr data-regularity-source="{{ source.provider }}"><th scope="row">{{ source.label }}</th>
+          <td colspan="4">{{ 'Не удалось оценить этот период.' if source.state == 'unavailable' else 'Пока недостаточно подходящих ночей.' }}</td></tr>
+        {% else %}
+        {% for group in source.groups %}
+        <tr data-regularity-source="{{ source.provider }}" data-regularity-group>
+          <th scope="row">{{ source.label }}{% if source.groups | length > 1 %} · группа {{ loop.index }}{% endif %}</th>
+          {% if group.start.state != 'sufficient' and group.start.text == group.end.text %}
+          <td colspan="2">{{ group.start.text }}</td>
+          {% else %}<td>{% if group.start.state == 'sufficient' %}± {% endif %}{{ group.start.text }}</td><td>{% if group.end.state == 'sufficient' %}± {% endif %}{{ group.end.text }}</td>{% endif %}
+          <td>{% if source.jetlag %}{% set jet = source.jetlag.groups | selectattr('partition', 'equalto', group.partition) | list %}{{ jet[0].text if jet else 'Сравнение недоступно' }}{% else %}Сравнение недоступно{% endif %}</td>
+          <td{% if group.nights | owner_low_coverage(timeline.days) %} class="owner-value-low"{% endif %}>{{ group.nights }} из {{ timeline.days }} {{ timeline.days | owner_plural('ночь', 'ночи', 'ночей') }}</td>
+        </tr>
+        {% endfor %}
+        {% endif %}
+      {% endfor %}
+      </tbody>
+    </table></div>
+    {% else %}<p>{{ timeline.regularity.empty_text if timeline else 'Не удалось оценить этот период.' }}</p>{% endif %}
+    {% call owner_ui.info_details("О регулярности сна") %}
+    <p>Меньше разброс — стабильнее время сна. Это стандартное отклонение местного времени начала и конца подходящей основной сессии сна, а не оценка здоровья.</p>
+    <p>Учитываются только подходящие ночи с подтверждённым временем и часовым поясом. Пригодная длительность сна сама по себе не подтверждает его границы. Источники и несовместимые способы записи считаются раздельно; полнота сбора неизвестна.</p>
+    {% if timeline %}{% for source in timeline.regularity.sources %}
+      {% if source.eligible_nights is not none %}
+      <p>{{ source.label }}: подходящих ночей {{ source.eligible_nights }}; исключено {{ source.excluded_nights }}. Для каждой совместимой группы нужно не меньше {{ source.min_nights }} ночей.</p>
+      {% for group in source.groups %}<p>Группа {{ loop.index }}: {{ group.nights }} ночей; часовой пояс {{ group.partition.local_clock_regime }}; начало {{ group.partition.start_method }}, конец {{ group.partition.end_method }}.</p>{% endfor %}
+      {% endif %}
+    {% endfor %}{% endif %}
+    {% endcall %}
+  </div>
+    {% if timeline %}{% for source in timeline.regularity.sources %}{% if source.jetlag %}{% for group in source.jetlag.groups %}
+    <noscript><p>{{ source.label }} · {{ group.text }}</p></noscript>
+    {% endfor %}{% endif %}{% endfor %}{% endif %}
+    <noscript><p>Для расписания нужен JavaScript. <a href="#sleep-duration-table">Таблица длительности →</a></p></noscript>
+  </div>
+  <details class="owner-details sleep-day-settings"><summary>Рабочие дни: {% if schedule_settings.state == 'available' %}{% if schedule_settings.work_weekdays == (0, 1, 2, 3, 4) %}пн–пт{% elif not schedule_settings.work_weekdays %}нет{% else %}{% for label in ['пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'вс'] %}{% if loop.index0 in schedule_settings.work_weekdays %}{{ label }} {% endif %}{% endfor %}{% endif %}{% else %}неизвестны{% endif %} · изменить</summary>
+    <p class="muted">Твоё расписание: по умолчанию пн–пт. Исключение по дате пробуждения важнее дней недели.</p>
+    {% if schedule_settings.state == 'available' %}
+    {% set sleep_target = '/sleep' ~ ('?' ~ request.url.query if request.url.query else '') %}
+    <form method="post" action="/sleep/settings" class="owner-controls">
+      <input type="hidden" name="operation" value="weekdays">
+      <input type="hidden" name="revision" value="{{ schedule_settings.revision }}">
+      <input type="hidden" name="return_to" value="{{ sleep_target }}">
+      <fieldset><legend>Рабочие дни недели</legend>
+      {% for label in ['пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'вс'] %}
+      <label><input type="checkbox" name="weekday" value="{{ loop.index0 }}"{% if loop.index0 in schedule_settings.work_weekdays %} checked{% endif %}> {{ label }}</label>
+      {% endfor %}</fieldset>
+      <button type="submit">Сохранить дни</button>
+    </form>
+    <form method="post" action="/sleep/settings" class="owner-controls">
+      <input type="hidden" name="operation" value="override">
+      <input type="hidden" name="revision" value="{{ schedule_settings.revision }}">
+      <input type="hidden" name="return_to" value="{{ sleep_target }}">
+      <label>Дата пробуждения <input type="date" name="date" value="{{ wake_date }}" required></label>
+      <label>Исключение <select name="day_type"><option value="free">свободный</option><option value="work">рабочий</option><option value="default">по дням недели (убрать исключение)</option></select></label>
+      <button type="submit">Сохранить исключение</button>
+    </form>
+    {% if timeline %}{% for day in timeline.dates %}{% if day in schedule_settings.overrides %}
+    <p class="muted">{{ day }}: {{ 'свободный' if schedule_settings.overrides[day] == 'free' else 'рабочий' }}</p>
+    {% endif %}{% endfor %}{% endif %}
+    {% else %}<p class="muted">Настройки недоступны. Типы дней неизвестны; сравнение не вычисляется.</p>{% endif %}
+  </details>
+</section>
+<script src="/static/sleep_schedule.js" defer></script>

@@ -1,6 +1,7 @@
 """Saved packet → exact strings / bounded geometry / accessible compact markup."""
 
 import json
+import re
 from copy import deepcopy
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
@@ -12,7 +13,7 @@ from jinja2 import Environment, FileSystemLoader, select_autoescape
 from healthcheck.garmin.completed_steps_read import CompletedStepsDay, CompletedStepsWindow
 from healthcheck.garmin.observed_steps_read import StepsSourceIdentity
 from healthcheck.garmin.steps_statistics import summarize_completed_days
-from healthcheck.web.owner_presentation import owner_date
+from healthcheck.web.owner_presentation import owner_date, owner_short_date
 from healthcheck.web.steps_presentation import (
     garmin_steps_view,
     google_steps_view,
@@ -126,10 +127,14 @@ def test_google_full_observed_grid_still_discloses_unknown_coverage_and_exact_st
     view = google_steps_view(original)
     directory = Path(__file__).parents[1] / "src/healthcheck/web/templates"
     env = Environment(loader=FileSystemLoader(directory), autoescape=select_autoescape())
+    from healthcheck.web.owner_presentation import register_owner_filters
+
+    register_owner_filters(env)
     env.filters["owner_date"] = owner_date
+    env.filters["owner_short_date"] = owner_short_date
     html = env.get_template("statistics_steps_chart.html").render(view=view)
     assert "7 из 7 дней с данными" not in html
-    assert "Выберите день" in html and "data-steps-cursor hidden" in html
+    assert "Выбери день" in html and "data-steps-cursor hidden" in html
     assert "64\u202f563\u202f604\u202f257\u202f983\u202f430\u202f649" in html
     assert view["total"] == "64563604257983430649"
     info = env.get_template("statistics_steps_chart.html").module.steps_info(view)
@@ -159,14 +164,36 @@ def test_numeric_ticks_share_exact_geometry_and_day_starts_unselected(factory, v
     assert view["selected"] is None and view["selected_index"] is None
     maximum = max(1, *(value for value in values if value is not None))
     assert view["ticks"][0]["value"] == "0" and view["ticks"][0]["y"] == 150
-    assert view["ticks"][-1]["value"] == str(maximum)
+    expected_top = {1: 1, 12345: 20000, 99999999: 100000000,
+                    999999999: 1000000000, 999999999999: 1000000000000,
+                    9223372036854775807: 10000000000000000000}[maximum]
+    assert view["plot_top"] == expected_top
+    assert view["ticks"][-1]["value"] == str(expected_top)
     for tick in view["ticks"]:
-        assert tick["y"] == 150 - int(tick["value"]) * 130 // maximum
+        assert tick["y"] == pytest.approx(150 - int(tick["value"]) * 130 / expected_top)
         assert tick["label"].replace("\u202f", "") == tick["value"]
     for row in view["rows"]:
         if row["value"] is not None:
             assert row["display"].replace("\u202f", "") == row["value"]
             assert row["y"] == 150 - int(row["value"]) * 130 // maximum
+    directory = Path(__file__).parents[1] / "src/healthcheck/web/templates"
+    env = Environment(loader=FileSystemLoader(directory), autoescape=select_autoescape())
+    from healthcheck.web.owner_presentation import register_owner_filters
+
+    register_owner_filters(env)
+    html = env.get_template("statistics_steps_chart.html").render(view=view)
+    rendered = re.findall(r'<circle class="steps-point" cx="([^"]+)" cy="([^"]+)"', html)
+    observed = [row for row in view["rows"] if row["value"] is not None]
+    assert len(rendered) == len(observed)
+    for (x, y), row in zip(rendered, observed, strict=True):
+        assert float(x) == row["x"]
+        assert float(y) == pytest.approx(150 - int(row["value"]) * 130 / expected_top)
+    for segment in view["segments"]:
+        for side in ("1", "2"):
+            row = next(row for row in observed if row["x"] == segment["x" + side])
+            assert segment["y" + side] == pytest.approx(
+                150 - int(row["value"]) * 130 / expected_top
+            )
     assert view["total_display"].replace("\u202f", "") == view["total"]
     assert view["mean_display"].replace("\u202f", "").isdigit()
 
@@ -178,11 +205,15 @@ def test_chart_and_selected_day_keep_zero_missing_and_integer_labels(factory):
     )
     directory = Path(__file__).parents[1] / "src/healthcheck/web/templates"
     env = Environment(loader=FileSystemLoader(directory), autoescape=select_autoescape())
+    from healthcheck.web.owner_presentation import register_owner_filters
+
+    register_owner_filters(env)
     env.filters["owner_date"] = owner_date
+    env.filters["owner_short_date"] = owner_short_date
     html = env.get_template("statistics_steps_chart.html").render(view=view)
     assert '<dd data-steps-mean>7</dd>' in html
-    assert f'{view["rows"][1]["date"]}: 0 шагов</title>' in html
-    assert f'{view["rows"][2]["date"]}: нет допустимого значения</title>' in html
+    assert f'{owner_short_date(view["rows"][1]["date"])}: 0 шагов</title>' in html
+    assert f'{owner_short_date(view["rows"][2]["date"])}: нет допустимого значения</title>' in html
     payload = html.split('data-steps-chart-data>', 1)[1].split("</script>", 1)[0]
     rows = json.loads(payload)
     assert (rows[1]["value"], rows[1]["display"]) == ("0", "0")

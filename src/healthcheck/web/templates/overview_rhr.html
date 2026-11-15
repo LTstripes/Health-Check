@@ -1,3 +1,5 @@
+{% from 'overview_delta.html' import cmp, delta_chip, delta_details with context %}
+{% from 'overview_meta.html' import value_meta, card_window, window_details, coverage_details with context %}
 <div data-overview-rhr data-rhr-mode="{{ overview.rhr.mode }}">
   {% set reasons = {
     'source_not_found': 'Источник не выбран или сохранённый источник не найден.',
@@ -22,7 +24,7 @@
     {% set dto = item.dto %}{% set point = dto.last_observation %}{% set source = dto.source_identity %}
     <div data-rhr-provider="{{ item.label }}" data-rhr-state="{{ dto.state }}">
       <div class="overview-metric-heading"><span class="overview-source">{{ item.label }}</span>
-        <details class="overview-info" data-rhr-evidence><summary aria-label="Данные пульса в покое · {{ item.label }}">ⓘ</summary><div>
+        <details class="overview-info" data-rhr-evidence><summary aria-label="Данные пульса в покое · {{ item.label }}">ⓘ</summary><div>{{ delta_details(cmp(('resting_heart_rate', item.label|lower))) }}{{ coverage_details(dto.eligible_day_count, dto.requested_day_count) }}
 
         <p>Среднее сохранённых наблюдений не доказывает типичный пульс или полноту ношения устройства. Дни без пригодных значений не заменяются нулём; источники не объединяются.</p>
         <p>Выбранный период: {{ dto.query.requested_start_date | owner_date }} — {{ dto.query.requested_end_date | owner_date }} · {{ dto.requested_day_count }} календарных дней. Даты сохранены по источнику.</p>
@@ -41,12 +43,14 @@
               </div></details>
       </div>
       {% if dto.mean_display is not none %}
-        <strong>{{ dto.mean_display }} уд/мин</strong>
+        <strong{% if dto.eligible_day_count|owner_low_coverage(dto.requested_day_count) %} class="owner-value-low"{% endif %}>{{ dto.mean_display }} уд/мин</strong>
       {% else %}
         {% if dto.state == 'no_eligible_in_period' %}<p>Нет пригодных наблюдений в выбранном периоде.</p>
         {% elif dto.state == 'search_incomplete' %}<p>Поиск не завершён. {{ reasons.get(dto.reason, dto.reason) }}</p>
         {% else %}<p>{{ reasons.get(dto.reason, 'Среднее недоступно.') }}</p>{% endif %}
       {% endif %}
+      {{ delta_chip(cmp(('resting_heart_rate', item.label|lower))) }}
+      {% if dto.mean_display is not none %}<p>{{ value_meta(item.label, card_window(dto.query.requested_start_date, dto.query.requested_end_date), dto.eligible_day_count, dto.requested_day_count) }}</p>{% endif %}
       {% if dto.reason == 'source_selection_required' %}
         <form method="get" action="/brief" class="owner-controls">
           {% for key, value in overview_params.items() if key not in ['garmin_source_id', 'google_rhr_source_id'] %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}

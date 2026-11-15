@@ -1,7 +1,7 @@
 """Owner presentation for the accepted #343 B1 7/30-day source sleep ranges.
 
-The UI only translates the accepted read-only packets: no pairing, canonical
-selection, score invention, gap bridging or stored writes. Each exact persisted
+The UI translates accepted read-only packets and reuses the saved Context pairing:
+no canonical selection, score invention, gap bridging or stored writes. Each exact persisted
 source keeps its retained series; the normal chart selects one Google identity. Native
 Garmin score stays a per-session detail; no Google score is promised.
 """
@@ -17,6 +17,8 @@ from sqlalchemy.orm import Session
 
 from healthcheck.db.models import GoogleSource
 from healthcheck.google.contracts import FAMILY_GOOGLE_WEARABLES
+from healthcheck.sleep_schedule_settings import SleepScheduleSettings
+from healthcheck.web.sleep_context import build_sleep_context
 from healthcheck.web.sleep_regularity import build_sleep_regularity
 from healthcheck.web.sleep_view import source_sleep_label, source_sleep_note
 
@@ -302,6 +304,9 @@ def build_sleep_timeline(
     freshness: Mapping[str, Any] | None = None,
     google_source_id: str | None = None,
     google_inventory: Mapping[str, Any] | None = None,
+    schedule_settings: SleepScheduleSettings | None = None,
+    travel_ranges: Mapping[str, Mapping[str, Any]] | None = None,
+    context: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Merge the accepted per-provider range packets into one display packet."""
 
@@ -358,19 +363,27 @@ def build_sleep_timeline(
         series, google_source_id, inventory,
         providers["google"].get("wake_date_missing_by_source") or {},
     )
+    classification = schedule_settings or SleepScheduleSettings()
     return {
         "contract_version": SLEEP_TIMELINE_CONTRACT_VERSION,
         "days": days,
         "start_date": start.isoformat(),
         "end_date": end_date.isoformat(),
         "dates": dates,
+        "day_types": {day: classification.day_type(day) for day in dates},
         "providers": providers,
         "series": series,
         "display_series": display_series,
         "regularity": build_sleep_regularity(
             ranges, display_series, google_selection=google_selection, days=days, end_date=end_date,
+            schedule_settings=classification,
+            travel_ranges=travel_ranges,
         ),
         "google_selection": google_selection,
+        "context_events": build_sleep_context(
+            ranges, display_series, days=days, end_date=end_date,
+            context=context, history_ranges=travel_ranges, google_selection=google_selection,
+        ),
         "google_source_inventory": inventory,
         "table_rows": [
             {"date": day, "cells": [item["points"][index] for item in series]}
@@ -398,6 +411,11 @@ def sleep_timeline_client(timeline: Mapping[str, Any]) -> dict[str, Any]:
     """
 
     packet = {key: value for key, value in timeline.items() if key not in _CLIENT_OMITTED_KEYS}
+    regularity = dict(timeline.get("regularity") or {})
+    packet["schedule_bounds"] = regularity.pop("night_bounds", {})
+    packet["regularity"] = regularity
+    context = timeline.get("context_events") or {}
+    packet["context_events"] = {key: context.get(key) for key in ("markers", "state")}
     packet["night_endpoint"] = SLEEP_NIGHT_ENDPOINT
     return packet
 
@@ -480,6 +498,7 @@ def sleep_timeline_technical(timeline: Mapping[str, Any]) -> dict[str, Any]:
             for item in timeline.get("series") or ()
         ],
         "nights": _technical_nights(timeline.get("nights") or {}),
+        "context_events": (timeline.get("context_events") or {}).get("technical"),
     }
 
 

@@ -417,13 +417,13 @@ def test_sleep_default_route_embeds_points_and_fetches_nights_on_demand(tmp_path
         primary, technical = page.text.split(
             '<details class="card owner-details sleep-technical"', 1
         )
-        assert 'aria-current="page">Динамика</a>' in page.text
+        assert 'aria-current="page">Ночь и динамика</a>' in page.text
         assert "data-sleep-timeline" in primary
         assert primary.count('data-sleep-series-toggle="') == 2
         assert "График требует JavaScript" in primary
         # All 30 default-window dates render in the accessible table for both exact sources.
         assert primary.count("data-sleep-timeline-cell=") == 60
-        assert "8 ч 0 мин" in primary and "7 ч 30 мин" in primary
+        assert "8 ч 00 мин" in primary and "7 ч 30 мин" in primary
         assert "явный ноль" in primary
         assert "Несколько записей; значение не выбрано" in primary
         # Garmin native score never becomes ordinary primary copy.
@@ -1155,12 +1155,14 @@ def test_sleep_regularity_production_http_packet_and_period_switch(tmp_path, day
     assert all(row["groups"][0]["start"]["state"] == "sufficient" for row in rows)
     assert 'data-sleep-regularity' in response.text
     primary = response.text.split('data-sleep-regularity>', 1)[1].split('<details', 1)[0]
-    assert 'Засыпание' in primary and 'Подъём' in primary
+    assert 'Разброс начала' in primary and 'Разброс окончания' in primary
     assert 'circular_sd' not in primary and 'complete_stage_boundary' not in primary
     assert 'social_jetlag' not in json.dumps(packet["regularity"])
     assert packet["start_date"] == (END - timedelta(days=days - 1)).isoformat()
     assert 'aria-label="Регулярность сна по источникам"' in primary
-    assert primary.count("Засыпание") == 1 and primary.count("Подъём") == 1
+    assert primary.count("Разброс начала") == 1 and primary.count("Разброс окончания") == 1
+    assert response.text.index('id="sleep-schedule-title"') < response.text.index(
+        'data-sleep-regularity>')
 
 
 def test_sleep_regularity_sparse_table_collapses_identical_states(tmp_path, monkeypatch):
@@ -1175,7 +1177,9 @@ def test_sleep_regularity_sparse_table_collapses_identical_states(tmp_path, monk
         response = client.get("/sleep?days=7&wake_date=2026-10-08")
     assert response.status_code == 200
     primary = response.text.split('data-sleep-regularity>', 1)[1].split('<details', 1)[0]
-    assert primary.count("Недостаточно ночей") == 1
+    assert 'Недостаточно ночей' in primary
+    assert 'Недостаточно ночей для сравнения' in primary
+    assert '± 0 мин' not in primary
     assert 'colspan="2"' in primary
     snapshot = _timeline_json(response.text)
     google = next(row for row in snapshot["regularity"]["sources"]
@@ -1209,7 +1213,9 @@ def test_historical_sleep_period_controls_share_existing_snapshot(tmp_path, monk
     packet = _timeline_json(response.text)
     start = end - timedelta(days=days - 1)
     assert reads == [dict(provider=provider, wake_date=end, days=days)
-                     for provider in ("garmin", "google")]
+                     for provider in ("garmin", "google")] + [
+        dict(provider=provider, wake_date=end - timedelta(days=days), days=30)
+        for provider in ("garmin", "google")]
     assert packet["start_date"] == str(start) and packet["end_date"] == str(end)
     assert packet["dates"] == [str(start + timedelta(days=i)) for i in range(days)]
     # The date table is server-rendered; the chart packet carries dates only.
@@ -1219,7 +1225,7 @@ def test_historical_sleep_period_controls_share_existing_snapshot(tmp_path, monk
     assert f'name="days" value="{days}"' in form
     assert '<button type="submit">Показать</button>' in form
     assert f'aria-current="true" href="/sleep?view=timeline&amp;days={days}' in response.text
-    assert f'<strong>{days} дней <span aria-hidden="true">✓</span></strong>' in response.text
+    assert f'<strong>{days} ночей <span aria-hidden="true">✓</span></strong>' in response.text
     assert "data-sleep-export" not in response.text
 
 
@@ -1256,3 +1262,27 @@ def test_historical_sleep_invalid_date_never_substitutes_today(tmp_path, value):
     assert 'invalid_sleep_date' in response.text
     assert 'data-sleep-period-form' not in response.text
     assert value not in response.text
+
+
+def test_t6_night_precedes_chart_and_regularity_with_no_js_table(tmp_path):
+    app, _, paths = _ui(tmp_path)
+    _seed_nights(paths)
+    with client_for(app) as client:
+        response = client.get("/sleep?wake_date=2099-01-07&days=7")
+    html = response.text
+    assert response.status_code == 200
+    assert (html.index('data-sleep-period-form') < html.index('data-sleep-series-toggle=')
+            < html.index('id="sleep-timeline-detail"') < html.index('id="sleep-timeline-chart"')
+            < html.index('data-sleep-regularity>'))
+    assert 'data-sleep-table open' in html
+    assert _timeline_json(html)["end_date"] == "2099-01-07"
+
+
+def test_t6_production_timeline_selection_events():
+    import subprocess
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    result = subprocess.run(["node", str(root / "scripts/check_sleep_timeline.cjs")],
+                            cwd=root, capture_output=True, text=True, encoding="utf-8")
+    assert result.returncode == 0, result.stdout + result.stderr

@@ -19,7 +19,7 @@
   const unresolvedColor = "var(--series-3)";
   const lineColor = "var(--line-strong)";
   let svg = null;
-  let hidden = {};
+  const hidden = {};
   let focusables = [];
   let current = null;
 
@@ -37,20 +37,23 @@
 
   function fmtNumber(value) {
     if (!isNumber(value)) return "недоступно";
-    if (Number.isInteger(value)) return String(value);
-    return value.toFixed(1).replace(".", ",");
+    return window.healthcheckOwnerFormat.number(value);
   }
 
   const durationText = window.healthcheckOwnerFormat.duration;
 
   function readableDate(iso) {
-    return new Date(iso + "T00:00:00Z").toLocaleDateString("ru-RU", {
-      day: "numeric", month: "short", year: "numeric", timeZone: "UTC"
-    });
+    return window.healthcheckOwnerShortDate(iso);
   }
 
   function plotted(point) {
     return point.state === "value" && isNumber(point.value_hours);
+  }
+
+  function contextMarker(series, point) {
+    return ((((data.context_events || {}).markers || {})[series.series_id]) || []).find(function (m) {
+      return m.wake_date === point.wake_date && m.record_id === point.record_id;
+    });
   }
 
   function markerPoints(series) {
@@ -60,11 +63,9 @@
   }
 
   function niceStep(high) {
-    const steps = [0.5, 1, 2, 3, 4, 6, 8, 12, 24];
-    for (let index = 0; index < steps.length; index += 1) {
-      if (high / steps[index] <= 6) return steps[index];
-    }
-    return steps[steps.length - 1];
+    const raw = high / 3;
+    const power = Math.pow(10, Math.floor(Math.log10(raw)));
+    return [1, 2, 2.5, 5, 10].map(n => n * power).find(n => n >= raw);
   }
 
   function seriesFor(element) {
@@ -148,13 +149,68 @@
     return '<h4>Основание точки</h4><dl class="sleep-timeline-session">' + rows.join("") + "</dl>";
   }
 
+  function visibleSeries() {
+    return data.display_series.filter(item => !hidden[item.series_id]);
+  }
+
+  function pointAt(series, date) {
+    return series.points.find(item => item.wake_date === date);
+  }
+
+  function navigation(series) {
+    let html = '<nav class="night-card-navigation" aria-label="Выбор ночи">' +
+      '<button type="button" data-night-step="-1"' + (markerPoints(series).length ? "" : " disabled") + '>← предыдущая</button>' +
+      '<button type="button" data-night-step="1"' + (markerPoints(series).length ? "" : " disabled") + '>следующая →</button>' +
+      '<span class="night-card-sources" role="group" aria-label="Источник ночи">';
+    visibleSeries().forEach(item => {
+      html += '<button type="button" data-night-source="' + esc(item.series_id) +
+        '" aria-pressed="' + (item === series) + '">' + esc(item.label) + '</button>';
+    });
+    return html + '</span></nav>';
+  }
+
+  function moveNight(step, focusGraph) {
+    if (!current) return;
+    const series = current.series;
+    const points = markerPoints(series);
+    if (!points.length) return;
+    const dateNow = current.point.wake_date;
+    const next = step > 0 ? points.find(item => item.wake_date > dateNow) || points[0] :
+      points.slice().reverse().find(item => item.wake_date < dateNow) || points[points.length - 1];
+    const date = next.wake_date;
+    showPoint(series, pointAt(series, date));
+    if (focusGraph) {
+      const node = focusables.find(item => item.getAttribute("data-sleep-series-id") === series.series_id &&
+        item.getAttribute("data-wake-date") === date);
+      if (node) node.focus({preventScroll: true});
+    }
+  }
+
+  function syncSelection() {
+    focusables.forEach(node => node.setAttribute("aria-pressed", String(Boolean(current &&
+      node.getAttribute("data-sleep-series-id") === current.series.series_id &&
+      node.getAttribute("data-wake-date") === current.point.wake_date))));
+    if (window.healthcheckSleepSelection) {
+      window.healthcheckSleepSelection.current = current ? {
+        date: current.point.wake_date, seriesId: current.series.series_id
+      } : null;
+      if (window.healthcheckSleepSelection.onChange) window.healthcheckSleepSelection.onChange();
+    }
+  }
+
+  function selectedEvidence(point) {
+    return pointEvidence(point) + '<pre class="provenance">' + esc(JSON.stringify(point, null, 2)) + '</pre>';
+  }
+
   function showPoint(series, point) {
     if (!detail) return;
     current = { series: series, point: point };
     const pending = point.state === "value" && cachedNight(series, point) === undefined
       ? loadNight(series, point) : null;
     let html = '<article class="night-card" data-night-card="' + esc(point.state) + '">' +
-      nightCard.head(series, point);
+      navigation(series) + nightCard.head(series, point);
+    const eventMarker = contextMarker(series, point);
+    if (eventMarker) html += '<p class="sleep-context-note">' + esc(eventMarker.text) + '</p>';
     if (point.state === "value") {
       if (point.note) html += '<p class="uncertainty-note">' + esc(point.note) + "</p>";
       if (point.role_uncertain) {
@@ -162,14 +218,25 @@
       }
       html += '<div class="night-card-body" data-sleep-session-slot>' + sessionSlot(series, point) + "</div>";
     } else if (point.state === "ambiguous") {
-      html += '<p class="uncertainty-note">' + esc(point.note) +
-        " Значения не объединяются и не усредняются.</p>";
+      html += '<p class="uncertainty-note">Несколько записей за дату; значение не выбрано. ' +
+        'Значения не объединяются и не усредняются.</p>';
     } else {
-      html += "<p>" + esc(point.note || "Нет пригодного значения.") + "</p>";
+      const dateText = new Date(point.wake_date + "T00:00:00Z").toLocaleDateString("ru-RU", {
+        day: "numeric", month: "long", timeZone: "UTC"
+      });
+      html += '<p data-night-empty>За ночь на ' + esc(dateText) + ' у ' + esc(series.label) +
+        (point.state === "no_records" ? ' нет записи. Это не „0 часов“.' :
+          ' нет пригодного значения. Это не „0 часов“. ' + esc(point.note || "")) + '</p>';
+      const latest = series.points.filter(item => item.state === "value").slice(-1)[0];
+      if (latest) html += '<button type="button" class="button-link" data-night-latest="' + esc(latest.wake_date) +
+        '">Показать ' + esc(new Date(latest.wake_date + "T00:00:00Z").toLocaleDateString("ru-RU", {
+          day: "numeric", month: "long", timeZone: "UTC"
+        })) + '</button>';
+      else html += '<p><a href="/imports#data-status">Проверить источники →</a></p>';
     }
-    html += '<details class="owner-details night-card-tech"><summary>ⓘ Основание точки</summary>' + pointEvidence(point) +
-      '<pre class="provenance">' + esc(JSON.stringify(point, null, 2)) + '</pre></details></article>';
-    detail.innerHTML = html;
+    if (point.state !== "value") html += nightCard.disclosures(null, "", selectedEvidence(point));
+    detail.innerHTML = html + '</article>';
+    syncSelection();
     if (pending) pending.then(fillSlot, fillSlot);
 
     function fillSlot() {
@@ -181,24 +248,26 @@
   }
 
   function sessionSlot(series, point) {
+    const evidence = selectedEvidence(point);
+    const fallback = nightCard.disclosures(null, "", evidence);
     const key = nightKey(series, point);
     const night = cachedNight(series, point);
     if (night === undefined) {
-      return nightCache.has(key)
+      return (nightCache.has(key)
         ? '<p class="muted" data-sleep-session-state="loading">Загружаю данные сессии…</p>'
         : '<p class="muted" data-sleep-session-state="error">Не удалось загрузить данные сессии. ' +
-          "Длительность выше взята из сохранённой точки; выберите точку ещё раз, чтобы повторить.</p>";
+          "Длительность выше взята из сохранённой точки; выбери точку ещё раз, чтобы повторить.</p>") + fallback;
     }
     if (night.state === "read_limit_exceeded") {
       return '<p class="muted" data-sleep-session-state="limited">За эту дату слишком много ' +
-        "сохранённых записей; данные сессии не показаны.</p>";
+        "сохранённых записей; данные сессии не показаны.</p>" + fallback;
     }
     const session = sessionFor(series, point, night);
     if (!session) {
       return '<p class="muted" data-sleep-session-state="missing">Сессия этой точки не найдена ' +
-        "в текущих сохранённых данных: возможно, они обновились. Обновите страницу.</p>";
+        "в текущих сохранённых данных: возможно, они обновились. Обнови страницу.</p>" + fallback;
     }
-    return nightCard.session(series, session);
+    return nightCard.session(series, session, evidence);
   }
 
   function buildAxis(svgElement, width, height, pad, dates, xOf, minTickX) {
@@ -228,7 +297,7 @@
     leftLine.style.setProperty("stroke", lineColor);
     svgElement.appendChild(leftLine);
     const spacing = width - pad.l - pad.r;
-    let count = Math.min(8, dates.length, Math.max(2, Math.floor(spacing / 90) + 1));
+    let count = Math.min(5, dates.length, Math.max(2, Math.floor(spacing / 90) + 1));
     for (let index = 0; index < count; index += 1) {
       const dateIndex = count === 1 ? 0 : Math.round((dates.length - 1) * index / (count - 1));
       const x = xOf(dateIndex);
@@ -239,19 +308,10 @@
       tick.setAttribute("y2", height - pad.b + 5);
       tick.style.setProperty("stroke", lineColor);
       svgElement.appendChild(tick);
-      const date = new Date(dates[dateIndex] + "T00:00:00Z");
       const anchor = index === 0 ? "start" : index === count - 1 ? "end" : "middle";
       const node = label(x, height - pad.b + 22, "", anchor, "x");
       node.setAttribute("data-date", dates[dateIndex]);
-      [date.toLocaleDateString("ru-RU", {
-        day: "numeric", month: "short", timeZone: "UTC"
-      }), String(date.getUTCFullYear())].forEach(function (part, row) {
-        const tspan = document.createElementNS("http://www.w3.org/2000/svg", "tspan");
-        tspan.setAttribute("x", x);
-        tspan.setAttribute("dy", row ? "16" : "0");
-        tspan.textContent = part;
-        node.appendChild(tspan);
-      });
+      node.textContent = window.healthcheckOwnerShortDate(dates[dateIndex]);
     }
     return label(minTickX, pad.t - 6, "ч", "start", "unit");
   }
@@ -261,7 +321,7 @@
     const height = 320;
     const pad = { l: 56, r: 16, t: 22, b: 64 };
     const dates = data.dates;
-    const high = (function () {
+    const observedHigh = (function () {
       let top = 0;
       data.display_series.forEach(function (series) {
         series.points.forEach(function (point) {
@@ -270,7 +330,8 @@
       });
       return Math.max(1, top * 1.08);
     })();
-    const step = niceStep(high);
+    const step = niceStep(observedHigh);
+    const high = Math.ceil(observedHigh / step) * step;
     const plotHeight = height - pad.t - pad.b;
     const plotWidth = width - pad.l - pad.r;
     const xOf = function (index) {
@@ -280,11 +341,16 @@
       return pad.t + (1 - hours / high) * plotHeight;
     };
     host.innerHTML = "";
+    host.classList.add("owner-dynamic-chart");
     svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     svg.setAttribute("viewBox", "0 0 " + width + " " + height);
+    svg.setAttribute("preserveAspectRatio", "none");
     svg.setAttribute("role", "group");
     svg.setAttribute("aria-label", "Длительность сна, часы по датам пробуждения");
     host.appendChild(svg);
+    const defs = document.createElementNS("http://www.w3.org/2000/svg", "defs");
+    defs.innerHTML = '<pattern id="sleep-gap-hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="6" stroke="var(--line-strong)" vector-effect="non-scaling-stroke"/></pattern>';
+    svg.appendChild(defs);
     buildAxis(svg, width, height, pad, dates, xOf, pad.l);
     for (let value = 0; value <= high + step / 2; value += step) {
       const y = yOf(value);
@@ -334,6 +400,9 @@
           wrap.setAttribute("aria-label", readableDate(point.wake_date) + " · " + series.label +
             " · " + durationText(point.value_seconds) + " · показать подробности");
           wrap.setAttribute("aria-controls", "sleep-timeline-detail");
+          const eventMarker = contextMarker(series, point);
+          if (eventMarker) wrap.setAttribute("aria-label", wrap.getAttribute("aria-label") +
+            " · " + eventMarker.text);
           const hit = document.createElementNS("http://www.w3.org/2000/svg", "circle");
           hit.setAttribute("cx", x);
           hit.setAttribute("cy", y);
@@ -349,6 +418,16 @@
           wrap.appendChild(dot);
           const title = document.createElementNS("http://www.w3.org/2000/svg", "title");
           title.textContent = readableDate(point.wake_date) + " · " + durationText(point.value_seconds);
+          if (eventMarker) {
+            title.textContent += " · " + eventMarker.text;
+            const eventDot = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+            eventDot.setAttribute("cx", x);
+            eventDot.setAttribute("cy", y - 10);
+            eventDot.setAttribute("r", 2.5);
+            eventDot.style.setProperty("fill", "var(--muted)");
+            eventDot.setAttribute("data-sleep-context-marker", "");
+            wrap.appendChild(eventDot);
+          }
           wrap.appendChild(title);
           group.appendChild(wrap);
           focusables.push(wrap);
@@ -387,12 +466,12 @@
         } else {
           flush();
           const tick = document.createElementNS("http://www.w3.org/2000/svg", "rect");
-          tick.setAttribute("x", x - 1);
-          tick.setAttribute("y", height - pad.b - 6);
-          tick.setAttribute("width", "2");
-          tick.setAttribute("height", "6");
-          tick.style.setProperty("fill", color);
-          tick.setAttribute("opacity", "0.45");
+          const gapWidth = Math.max(2, plotWidth / Math.max(1, dates.length));
+          tick.setAttribute("x", Math.max(pad.l, x - gapWidth / 2));
+          tick.setAttribute("y", pad.t);
+          tick.setAttribute("width", Math.min(gapWidth, width - pad.r - Math.max(pad.l, x - gapWidth / 2)));
+          tick.setAttribute("height", plotHeight);
+          tick.setAttribute("fill", "url(#sleep-gap-hatch)");
           tick.setAttribute("class", "sleep-timeline-gap-tick");
           const title = document.createElementNS("http://www.w3.org/2000/svg", "title");
           title.textContent = readableDate(point.wake_date) + " · " + (point.note || "Нет пригодного значения");
@@ -404,14 +483,9 @@
       if (hidden[series.series_id]) group.classList.add("is-hidden");
       svg.appendChild(group);
     });
-    if (current && !hidden[current.series.series_id]) {
-      const matches = focusables.filter(function (node) {
-        return node.getAttribute("data-sleep-series-id") === current.series.series_id &&
-          node.getAttribute("data-wake-date") === current.point.wake_date;
-      });
-      if (matches.length) matches[0].focus();
-    }
+    syncSelection();
     bindPoints();
+    window.healthcheckChartLabels(host, svg);
   }
 
   function nearestFrom(event) {
@@ -457,14 +531,7 @@
         }
         if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
           event.preventDefault();
-          const same = focusables.filter(function (item) {
-            const seriesId = item.getAttribute("data-sleep-series-id");
-            return seriesId === series.series_id && !hidden[seriesId];
-          });
-          if (!same.length) return;
-          const index = same.indexOf(node);
-          const next = (index + (event.key === "ArrowRight" ? 1 : -1) + same.length) % same.length;
-          same[next].focus();
+          moveNight(event.key === "ArrowRight" ? 1 : -1, true);
         }
       });
     });
@@ -487,17 +554,18 @@
         const label = toggle.closest("label");
         if (label) label.classList.toggle("is-hidden-series", !toggle.checked);
         if (!toggle.checked && current && current.series.series_id === id) {
-          // The selected point hid with its series: clear its detail, not the table.
+          const date = current.point.wake_date;
+          const next = visibleSeries()[0];
           current = null;
-          if (detail) {
-            detail.textContent = "Выбери точку на графике, чтобы увидеть подробности ночи.";
-          }
-          const active = document.activeElement;
-          if (active && active.getAttribute &&
-              active.getAttribute("data-sleep-series-id") === id) {
-            active.blur();
-          }
+          if (next) showPoint(next, pointAt(next, date));
+          else if (detail) detail.textContent = "Выбери источник, чтобы увидеть ночь.";
+        } else if (current) {
+          showPoint(current.series, current.point);
+        } else if (visibleSeries().length) {
+          const next = visibleSeries()[0];
+          showPoint(next, pointAt(next, data.end_date || data.dates[data.dates.length - 1]));
         }
+        syncSelection();
         if (!svg) return;
         const groups = svg.querySelectorAll("[data-sleep-series-group]");
         Array.prototype.forEach.call(groups, function (group) {
@@ -509,6 +577,39 @@
     });
   }
 
+  detail.addEventListener("click", function (event) {
+    const button = event.target.closest("button");
+    if (!button || !current) return;
+    const step = button.getAttribute("data-night-step");
+    const source = button.getAttribute("data-night-source");
+    const latest = button.getAttribute("data-night-latest");
+    if (step) moveNight(Number(step), false);
+    if (source) {
+      const series = visibleSeries().find(item => item.series_id === source);
+      if (series) showPoint(series, pointAt(series, current.point.wake_date));
+    }
+    if (latest) showPoint(current.series, pointAt(current.series, latest));
+    // Replacing the card must not drop keyboard focus to the document body.
+    const selector = step ? '[data-night-step="' + step + '"]' : source ?
+      '[data-night-source="' + source + '"]' : '[data-night-step="-1"]';
+    const replacement = detail.querySelector(selector);
+    if (replacement) replacement.focus({preventScroll: true});
+  });
+  // Night selection and source controls also apply when the chart has no markers.
+  // Schedule selection uses the same exact-date controller, including missing nights.
+  window.healthcheckSleepSelection = {
+    current: null,
+    select(date, seriesId) {
+      const visible = visibleSeries();
+      const series = visible.find(item => item.series_id === seriesId) ||
+        visible.find(item => current && item.series_id === current.series.series_id) || visible[0];
+      if (!series || !data.dates.includes(date)) return;
+      showPoint(series, pointAt(series, date));
+    }
+  };
+  bindLegend();
+  const initial = visibleSeries().find(item => item.provider === "garmin") || visibleSeries()[0];
+  showPoint(initial, pointAt(initial, data.end_date || data.dates[data.dates.length - 1]));
   const markerCount = data.display_series.reduce(function (total, series) {
     return total + markerPoints(series).length;
   }, 0);
@@ -517,7 +618,12 @@
       "Пропуски показаны в таблице ниже и не означают ноль.</p>";
     return;
   }
-  bindLegend();
+  const legend = document.createElement("p");
+  legend.className = "owner-chart-legend";
+  legend.innerHTML = '<span class="owner-chart-hatch" aria-hidden="true"></span> \u043d\u0435\u0442 \u0434\u0430\u043d\u043d\u044b\u0445';
+  host.insertAdjacentElement("afterend", legend);
+  const table = document.querySelector("[data-sleep-table]");
+  if (table) table.removeAttribute("open");
   draw();
   if (host.sleepResizeObserver) host.sleepResizeObserver.disconnect();
   host.sleepResizeObserver = new ResizeObserver(function () {

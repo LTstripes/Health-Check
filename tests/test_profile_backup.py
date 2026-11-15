@@ -155,7 +155,7 @@ def test_wal_regression_detects_main_db_only_copy(
 ) -> None:
     import healthcheck.profile_backup as profile_backup
 
-    def wrong_main_db_only_copy(source_path: Path, destination_path: Path) -> str:
+    def wrong_main_db_only_copy(source_path: Path, destination_path: Path, **kwargs) -> str:
         shutil.copyfile(source_path, destination_path)
         return "wal"
 
@@ -610,7 +610,7 @@ def test_saved_summary_date_proof_backup_restore_preserves_raw_and_append_only_g
         engine.dispose()
     archive = external_tmp_path / "saved-date-profile.zip"
     create_backup(paths.root, archive)
-    assert verify_backup(archive).migration_revision == "0022_google_freshness_lookup"
+    assert verify_backup(archive).migration_revision == "0023_google_projection_compression"
     target = external_tmp_path / "restored"
     restore_profile(archive, target)
     restored_paths = prepare_runtime(Settings(data_dir=target))

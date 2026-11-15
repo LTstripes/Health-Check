@@ -1,0 +1,19 @@
+{% from 'overview_delta.html' import cmp, delta_chip, delta_details with context %}
+{% from 'overview_meta.html' import value_meta, card_window, window_details, coverage_details with context %}
+{% set energy = overview.energy %}
+<div data-overview-energy>
+  <h3>Калории · оценка Garmin</h3>
+  {% if energy.summary.total.mean_display is not none %}
+  <p>в среднем <strong{% if energy.summary.total.count|owner_low_coverage(energy.days) %} class="owner-value-low"{% endif %}>{{ energy.summary.total.mean_display }}</strong> ккал/день</p>
+  {% else %}<p class="muted">нет данных</p>{% endif %}
+  {{ delta_chip(cmp(('daily_calories_garmin_estimate', 'garmin'))) }}
+  {% for key, label in [('active', 'активные'), ('bmr', 'базовый обмен')] %}<p class="overview-source">{{ label }} {% if energy.summary[key].mean_display is not none %}<span{% if energy.summary[key].count|owner_low_coverage(energy.days) %} class="owner-value-low"{% endif %}>~{{ energy.summary[key].mean_display }}</span> {{ value_meta(none, count=energy.summary[key].count, days=energy.days) }}{% else %}нет данных{% endif %}</p>{% endfor %}
+  <p>{{ value_meta("Garmin", card_window(energy.start, energy.end), energy.summary.total.count, energy.days) }}</p>
+  <details class="overview-info"><summary>О данных калорий</summary>{{ delta_details(cmp(('daily_calories_garmin_estimate', 'garmin'))) }}{{ window_details(energy.start, energy.end) }}{{ coverage_details(energy.summary.total.count, energy.days) }}
+    <p>Оценка Garmin, ккал. Средние рассчитаны отдельно по дням со значением каждого поля; пропуски не равны нулю. Дата Garmin не подтверждает полноту дня.</p>
+    <p>Поля: $.totalKilocalories, $.activeKilocalories, $.bmrKilocalories. Компоненты не вычисляются друг из друга.</p>
+    {% for key in ['total', 'active', 'bmr'] %}<p>{{ key }}: {{ energy.summary[key].count }} из {{ energy.days }} дней.</p>{% endfor %}
+    {% if energy.reason %}<p>{{ 'Нужен источник Garmin.' if energy.reason == 'source_not_selected' else 'Чтение недоступно для выбранного периода.' }}</p>{% endif %}
+    <p>Текущий контракт: r02-garmin-normalization-contract-v5.</p>
+  </details>
+</div>

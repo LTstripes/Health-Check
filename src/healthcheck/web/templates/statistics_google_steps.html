@@ -1,3 +1,4 @@
+{% from 'owner_ui.html' import value_meta %}
 {% from 'statistics_steps_chart.html' import steps_info with context %}
 <div class="statistics-google-steps" role="group" aria-label="Шаги Google" data-google-steps>
   <div class="metric-heading"><h3>Google</h3>
@@ -48,6 +49,8 @@
   {% if google_steps is none %}
   <p data-google-steps-reason="unsupported_window">Сохранённые наблюдения Google доступны для выбранного периода 7 или 30 дней. Вся история и длинные периоды здесь не поддерживаются.</p>
   {% else %}
+  {% if google_steps_view and google_steps_view.assessed %}<p>{{ value_meta(google_steps_view.provider, google_steps_view.start|owner_date ~ " — " ~ google_steps_view.end|owner_date, google_steps_view.count, google_steps_view.days) }}</p>{% endif %}
+  <p class="statistics-unknown">Полнота дня не подтверждена</p>
   {% with view=google_steps_view %}{% include "statistics_steps_chart.html" %}{% endwith %}
   {% if google_steps.source_choices and google_steps.reason in ['source_selection_required', 'source_not_found', 'source_not_evidenced'] %}
 
@@ -59,7 +62,7 @@
 
   {% endif %}
   {% if google_steps.reason %}
-  <p class="statistics-steps-warning" role="status" data-google-steps-reason="{{ google_steps.reason }}">{% if not google_steps.search_complete %}Поиск сохранённых данных не завершён; все значения скрыты.{% elif google_steps.reason == 'source_selection_required' %}Выберите один источник Google. Источники не суммируются.{% elif google_steps.reason == 'no_saved_source' %}Нет сохранённого источника шагов Google. Это не доказывает отсутствие шагов или данных у провайдера.{% else %}Выбранный источник не подтверждён для шагов Google. Выберите сохранённый источник.{% endif %}</p>
+  <p class="statistics-steps-warning" role="status" data-google-steps-reason="{{ google_steps.reason }}">{% if not google_steps.search_complete %}Поиск сохранённых данных не завершён; все значения скрыты.{% elif google_steps.reason == 'source_selection_required' %}Выбери один источник Google. Источники не суммируются.{% elif google_steps.reason == 'no_saved_source' %}Нет сохранённого источника шагов Google. Это не доказывает отсутствие шагов или данных у провайдера.{% else %}Выбранный источник не подтверждён для шагов Google. Выбери сохранённый источник.{% endif %}</p>
   {% endif %}
 
 
