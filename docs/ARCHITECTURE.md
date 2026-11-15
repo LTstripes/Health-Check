@@ -1029,15 +1029,12 @@ and original-download contract; it is not duplicated here.
 <a id="ui-evidence-states"></a>
 ## 3.14 UI, routes and presentation
 
-The main view must retain source, date/actual window and incomplete coverage (“N из D дней”).
-Method/IDs/qualifiers may use accessible disclosure; incomplete period and interpretation-changing
-conflict/search limits cannot be hidden. Some current compact cards place denominator/source detail in
-heading disclosures; that existing implementation does not waive this Owner presentation requirement.
-Failed refresh does not erase saved history. No-change requires explicit comparison. `owner_ui.html`
-shares `present`, `partial`, `confirmed_empty`, `unknown`, `unavailable`, `insufficient`,
-`not_requested`, `loading`, `error`, `no_change`; unrecognized states display unknown. Native
-info/technical details start closed, keyboard accessible without JS. Disclosure is not an access/privacy
-boundary.
+Display and disclosure rules are defined in [Product Vision](PRODUCT_VISION.md#owner-interface--visible-evidence-and-request-states).
+
+`owner_ui.html` shares `present`, `partial`, `confirmed_empty`, `unknown`,
+`unavailable`, `insufficient`, `not_requested`, `loading`, `error`, `no_change`;
+unrecognized states display unknown. Native info/technical details start closed
+and remain keyboard accessible without JS.
 
 | Route | Surface / compatibility |
 | --- | --- |
@@ -1074,16 +1071,10 @@ Presentation never rounds stored values, calculations or export measurements. Cu
 formatters/templates differ by value; there is no universal two-decimal rule. Exact native
 units/seconds/ratios remain accessible.
 
-| Value | Current display rule |
-| --- | --- |
-| Ordinary duration | Half-up to whole minute; positive <60 seconds shows `<1 мин`; zero `0 мин`; at ≥3.6e12 seconds scientific approximate hours. |
-| Distance | Meters to km, half-up 0.01; positive rounding to zero shows `<0,01 км`; at ≥1e12 meters scientific approximate km. |
-| Activity number | `owner_number` one decimal using Python formatting; invalid/missing “Не предоставлено”. |
-| Overview Sleep | Final mean half-up whole second, then human duration formatter. |
-| Overview Stress/Body Battery and period RHR | Final-only whole-number half-up; daily graph/input precision unchanged. |
-| Steps averages, including all-time | Exact integer-ratio half-up to whole steps, grouped narrow-space digits. Underlying Google/summary one-decimal HALF_EVEN ratio remains, positive rounded-zero `<0.1`. |
-| Selected-day Stress delta | Unrounded reader result; positive magnitude <0.01 described as less than 0.01, never equal. |
-| Dates/times | Russian month names, retained source wall time/offset/precision; no browser timezone conversion of date-only data. |
+Numeric preprocessing retains Overview Sleep final-mean half-up to a whole second;
+Overview Stress/Body Battery and period RHR retain daily graph/input precision.
+The underlying Google/summary one-decimal HALF_EVEN ratio remains, with positive
+rounded-zero `<0.1`. Display rounding is specified in [Product Vision](PRODUCT_VISION.md#date-and-session-values).
 
 Steps browser data keeps counts/ratios as decimal strings, only bounded SVG geometry numeric. Missing
 dates break lines, zero stays a point; keyboard/mouse selection uses same values, no arbitrary initially
@@ -1091,7 +1082,9 @@ selected date. Native table is no-JS fallback. Empty Weight/Body Battery plots d
 any eligible non-None value. `tennis_v2` is a display alias for Теннис, not type reclassification.
 Unknown Recovery Time unit stays adjacent to actual value/zero.
 
-Поддерживаемая настольная область начинается с 1024 CSS px. `dashboard.css` задаёт систему Observatory; тёмная тема — базовая, светлая включается системной настройкой или явным выбором. `--owner-focus` ссылается на `--accent`. Цвета не оценивают здоровье.
+Desktop scope and theme behavior are defined in [Product Vision](PRODUCT_VISION.md#owner-interface--observatory-visual-system).
+
+`dashboard.css` defines the Observatory tokens; `--owner-focus` references `--accent`.
 
 | Роль | Токен | Тёмная | Светлая |
 | --- | --- | --- | --- |
@@ -1104,13 +1097,9 @@ Unknown Recovery Time unit stays adjacent to actual value/zero.
 | Ошибка: текст / фон | `--error-ink` / `--error-bg` | `#ffb3b3` / `#3d1b20` | `#7a2424` / `#f9e9e8` |
 | Наблюдение / тренд / ориентир / второй источник | `--series-1` / `--series-2` / `--series-3` / `--series-4` | `#79b0ff` / `#d79bf5` / `#c4cbd6` / `#5ec4b6` | `#2456a6` / `#8a3fb0` / `#5b6577` / `#1f7a70` |
 
-`--raw`, `--trend`, `--goal` ссылаются на первые три ряда. Для текста и заголовков используются локальные семейства `--owner-sans` и `--owner-heading-font`. Навигация расположена сбоку; переключатель «Авто / Тёмная / Светлая» управляет `data-theme`, а без JavaScript действует системная схема. Элементы управления сохраняют доступный фокус, широкие таблицы и графики прокручиваются локально.
+`--raw`, `--trend`, `--goal` ссылаются на первые три ряда. Для текста и заголовков используются локальные семейства `--owner-sans` и `--owner-heading-font`. Переключатель темы управляет `data-theme`; правила навигации, фокуса и локальной прокрутки — в [Product Vision](PRODUCT_VISION.md#owner-interface--desktop-scope-and-request-behavior).
 
-The footer in `base.html` names the runtime mode of the current request: “Работает локально на этом
-компьютере” in loopback and “Домашний сервер · вход только для владельца” only when the home-server
-middleware has authenticated the Owner (`request.state.home_server`). Home-server additionally has logout
-navigation. Footer text is not a bind/access check and does not by itself prove the deployment's network
-exposure or home-server configuration.
+The footer in `base.html` uses `request.state.home_server` set by middleware after Owner authentication; wording and its limits are defined in [Product Vision](PRODUCT_VISION.md#owner-interface--observatory-visual-system).
 
 | Version | Where used | Preserves | Limitations |
 | --- | --- | --- | --- |
