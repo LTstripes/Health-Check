@@ -50,11 +50,12 @@ from healthcheck.web.garmin_query import GarminQueryError, GarminQueryService
 from healthcheck.web.imports import _batch_payload
 from healthcheck.web.overview_charts import read_overview_charts
 from healthcheck.web.overview_compare import previous_overview_window, read_overview_comparison
+from healthcheck.web.overview_comparison_view import build_comparison_view
 from healthcheck.web.overview_completed import read_completed_overview
 from healthcheck.web.overview_coverage import overview_low_coverage
 from healthcheck.web.overview_rhr import read_overview_rhr
 from healthcheck.web.overview_steps import read_overview_steps_pair
-from healthcheck.web.overview_view import overview_delta, overview_number, read_overview_values
+from healthcheck.web.overview_view import overview_number, read_overview_values
 from healthcheck.web.owner_presentation import (
     ACTIVITY_NAMES,
     owner_activity_count,
@@ -1359,31 +1360,21 @@ def period_brief_page(
                     for item in overview["google"]["sources"] for cell in item["metrics"].values()
                 ) or overview["training"]["status"] == "available",
                 "overview": overview,
+                "comparison_view": build_comparison_view(overview.get("comparison")),
                 "charts": charts,
                 "metric_value": metric_value,
                 "overview_number": overview_number,
-                "overview_delta": overview_delta,
                 "overview_low_coverage": overview_low_coverage,
-                "google_vital_source_label": google_vital_source_label,
-                "google_vital_cell_state": google_vital_cell_state,
-                "google_vital_ineligible_note": google_vital_ineligible_note,
-                "brief_owner_action": _brief_owner_action,
                 "brief_owner_actions": _brief_owner_actions,
-                "brief_sleep_groups": _brief_sleep_groups,
                 "brief_primary_facts": _brief_primary_facts,
                 "brief_owner_activity": _brief_owner_activity,
-                "brief_owner_cohort": _brief_owner_cohort,
                 "brief_owner_fact": _brief_owner_fact,
                 "brief_owner_note": _brief_owner_note,
                 "brief_note_value": _brief_note_value,
                 "brief_owner_reason": _brief_owner_reason,
                 "brief_owner_state": _brief_owner_state,
-                "brief_owner_uncertainty": _brief_owner_uncertainty,
                 "brief_owner_value": _brief_owner_value,
                 "brief_notable_changes": _brief_notable_changes,
-                "brief_coverage_warning": _brief_coverage_warning,
-                "brief_source_status": _brief_source_status,
-                "brief_sleep_uncertainty": _brief_sleep_uncertainty,
                 "brief_source_label": _brief_source_label,
                 "page": "brief",
             },

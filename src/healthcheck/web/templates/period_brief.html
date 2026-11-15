@@ -4,40 +4,26 @@
 {% block styles %}<link rel="stylesheet" href="/static/overview.css"><link rel="stylesheet" href="/static/owner_compact.css">{% endblock %}
 {% block content %}
 <div class="overview-a-plus" data-overview-href="{{ overview_href }}">
-{% from 'overview_delta.html' import delta_chip, delta_details with context %}
 {% set comparison_items = (overview.comparison.get('items') or []) if overview.comparison is defined and overview.comparison else [] %}
-{% set comparison = {} %}
-{% for item in comparison_items %}{% set _ = comparison.update({(item.metric, item.provider): item}) %}{% endfor %}
 {% set weight = brief.sections.weight %}
 {% set sleep = brief.sections.sleep %}
 {% set activity = brief.sections.activity %}
 {% set quality = brief.sections.data_quality %}
-{% set sleep_uncertainty = brief_sleep_uncertainty(sleep.groups) %}
-{% set coverage_warning = brief_coverage_warning(brief) %}
-{% set source_status = brief_source_status(brief) %}
 {% set notable_changes = brief_notable_changes(brief.notable_changes) %}
-{% set action_row = namespace(sources=[], other=[], quiet=[]) %}
+{% set action_row = namespace(sources=[], other=[]) %}
 {% for action in brief.owner_actions %}
   {% if action.code == 'investigate_provider_sync' or (action.code == 'source_freshness_attention' and action.reason_code in ['reauth_required', 'refresh_overdue', 'expected_evidence_absent', 'refresh_failed']) %}
     {% set action_row.sources = action_row.sources + [action] %}
   {% elif action.code != 'source_freshness_attention' %}
     {% set action_row.other = action_row.other + [action] %}
-  {% else %}
-    {% set action_row.quiet = action_row.quiet + [action] %}
   {% endif %}
 {% endfor %}
 {% set source_actions = brief_owner_actions(action_row.sources) %}
 {% set urgent_actions = brief_owner_actions(action_row.other) %}
-{% set quiet_actions = brief_owner_actions(action_row.quiet) %}
-{% set google_scope = 'в окне Google' if overview.google.window_limited else 'в выбранном периоде' %}
 
 {% macro value_text(fact) -%}
 {{ brief_owner_value(fact.value, fact.unit, fact.availability, fact.code) }}
 {%- endmacro %}
-
-{% macro freshness_note(scope) %}
-  {# Refresh state is centralized below, not repeated on saved-history cards. #}
-{% endmacro %}
 
 <section class="brief-controls" aria-labelledby="brief-period-heading">
   <h2 id="brief-period-heading" class="visually-hidden">Выбранный период</h2>

@@ -495,7 +495,9 @@ def test_overview_delta_format(value, unit, expected):
 
     assert overview_delta(Decimal(value), unit) == expected
 
-@pytest.mark.parametrize("comparison", [None, {}, {"items": []}])
+@pytest.mark.parametrize("comparison", [
+    None, {}, {"last_nights": []}, {"items": None}, {"items": []},
+])
 def test_no_comparison_has_no_chips_or_legend(comparison_page, monkeypatch, comparison):
     app, _, _, source = comparison_page
     monkeypatch.setattr(pages, "read_overview_comparison", lambda *args, **kwargs: comparison)
@@ -506,6 +508,80 @@ def test_no_comparison_has_no_chips_or_legend(comparison_page, monkeypatch, comp
     page = parse_overview(response.text)
     assert not page.find(classes=("overview-delta",))
     assert not page.find(classes=("overview-delta-legend",))
+
+
+def test_comparison_chips_and_detail_paragraphs_keep_evidence(comparison_page, monkeypatch):
+    app, _, _, source = comparison_page
+    original = pages.read_overview_comparison
+
+    def comparison(*args, **kwargs):
+        packet = original(*args, **kwargs)
+        packet["items"] = [
+            module._comparison(
+                "steps", provider, source, "steps", "mean",
+                module._value(100, 2, packet["current_window"]),
+                module._value(90, prior_count, packet["previous_window"]),
+            )
+            for provider, prior_count in (("garmin", 2), ("google", 1))
+        ]
+        return packet
+
+    monkeypatch.setattr(pages, "read_overview_comparison", comparison)
+    with TestClient(app, base_url="http://127.0.0.1:8120") as client:
+        response = client.get("/brief", params={"start_date": "2099-02-27",
+            "end_date": "2099-03-01", "garmin_source_id": source})
+    assert response.status_code == 200
+    page = parse_overview(response.text)
+    assert page.one(classes=("overview-delta-legend",)).text == (
+        "Плашка под значением — разница с предыдущим периодом той же длины."
+    )
+    chips = page.find(classes=("overview-delta",))
+    assert [chip.attrs["data-comparison-metric"] for chip in chips] == ["steps", "steps"]
+    assert [chip.attrs["data-comparison-provider"] for chip in chips] == ["garmin", "google"]
+    assert [chip.attrs["data-comparison-state"] for chip in chips] == ["value", "unavailable"]
+    assert [chip.text for chip in chips] == ["+10", "нет сравнения"]
+    assert chips[0].attrs["aria-label"] == "Разница с предыдущим периодом: +10"
+    assert chips[0].attrs["title"] == "Разница с предыдущим периодом: +10"
+    assert chips[1].attrs["aria-label"] == "Разница с предыдущим периодом: нет сравнения"
+    assert chips[1].attrs["title"] == "Мало данных в прошлом периоде"
+    for provider, prior_count, ending in (
+        ("Garmin", 2, "Разница: +10."),
+        ("Google", 1, "Мало данных в прошлом периоде."),
+    ):
+        disclosure = page.one(**{"data-steps-provider": provider}).one("details")
+        paragraphs = [p.text for p in disclosure.find("p")
+                      if p.text.startswith("Сравнение с предыдущим периодом:")]
+        assert paragraphs == [
+            "Сравнение с предыдущим периодом: сейчас 2 из 3 · "
+            "27 февраля 2099 — 1 марта 2099; "
+            f"было {prior_count} из 3 · 24 февраля 2099 — 26 февраля 2099. {ending}"
+        ]
+
+
+def test_comparison_items_keep_legend_even_when_no_chip_is_shown(comparison_page, monkeypatch):
+    app, _, _, source = comparison_page
+    original = pages.read_overview_comparison
+
+    def comparison(*args, **kwargs):
+        packet = original(*args, **kwargs)
+        packet["items"] = [module._comparison(
+            "steps", "garmin", source, "steps", "mean",
+            module._value(None, None, packet["current_window"]),
+            module._value(90, 2, packet["previous_window"]),
+        )]
+        return packet
+
+    monkeypatch.setattr(pages, "read_overview_comparison", comparison)
+    with TestClient(app, base_url="http://127.0.0.1:8120") as client:
+        response = client.get("/brief", params={"start_date": "2099-02-27",
+            "end_date": "2099-03-01", "garmin_source_id": source})
+    assert response.status_code == 200
+    page = parse_overview(response.text)
+    assert page.find(classes=("overview-delta-legend",))
+    assert not page.find(classes=("overview-delta",))
+    disclosure = page.one(**{"data-steps-provider": "Garmin"}).one("details")
+    assert "Сравнение с предыдущим периодом: сейчас — из 3" in disclosure.text
+    assert "Недостаточно данных." in disclosure.text
 
 
 def test_overview_layout_and_chart_hints(comparison_page):
