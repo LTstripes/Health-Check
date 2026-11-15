@@ -59,12 +59,12 @@
 
 ## Установлено
 
-**15.11.2026**: Stable **`fbcd58b8`**, schema **`0023_google_projection_compression`**,
-маршрут code-only: уборка после аудита ([#629](https://github.com/LTstripes/Health-Check/pull/629)–[#641](https://github.com/LTstripes/Health-Check/pull/641)),
-включая `opentelemetry-api` 1.45.2 ([#640](https://github.com/LTstripes/Health-Check/pull/640)); активация PASS. Источник записи —
+**15.11.2026**: Stable **`3a7edbc3`**, schema **`0023_google_projection_compression`**,
+маршрут code-only: обновление зависимостей ([#564](https://github.com/LTstripes/Health-Check/pull/564): FastAPI 0.162.0,
+SQLAlchemy 2.1.8, tzdata 2026.6 и др.) и тест часового пояса ([#643](https://github.com/LTstripes/Health-Check/pull/643)); активация PASS. Источник записи —
 локальные активный указатель и квитанция активации, сверенные с запущенным кодом; частные пути и
 квитанции в репозиторий не переносятся. Если указатель и квитанция расходятся, запись
-помечается как неподтверждённая. Предыдущие записи: `a95235ea` (15.11.2026), `15486c53` (14.11.2026), `1831b1ee` (06.11.2026).
+помечается как неподтверждённая. Предыдущие записи: `fbcd58b8` (15.11.2026), `a95235ea` (15.11.2026), `15486c53` (14.11.2026), `1831b1ee` (06.11.2026).
 
 <a id="history"></a>
 ## История
