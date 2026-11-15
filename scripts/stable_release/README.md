@@ -49,6 +49,11 @@ stdout/stderr even when no manifest is published. The successful manifest also
 includes the result, and pins the wrapper's hash for activation preflight. Use a
 fresh candidate directory after a refusal.
 
+`migrate_timeout_seconds` defaults to **1800 seconds** and accepts numeric values
+from **60 through 7200**, inclusive; other values refuse with
+`invalid_migrate_timeout`. The manifest records this budget. Only the migrate child
+uses it; short commands and read-only revision probes retain their 120 s limit.
+
 After successful activation releases its locks, the same dry-run checks the live
 OpsRoot. A failure records `WARN` with `autostart_dry_run_failed` and captured
 output in `activation.json` and prints a warning; deployment remains `PASS` and
@@ -97,7 +102,8 @@ Strict requires a recovery point no older than **24 hours**, additionally bound 
   "status": "PASS", "candidate_sha": "<target-sha>",
   "profile": "<original-profile-path>",
   "from_schema": "<installed-revision>", "to_schema": "<target-head>",
-  "recovery_sha256": "<same-backup-sha256>", "utc": "<UTC-rehearsal-time>"
+  "recovery_sha256": "<same-backup-sha256>", "utc": "<UTC-rehearsal-time>",
+  "migrate_seconds": 117.0
 }
 ```
 
@@ -105,6 +111,10 @@ Rehearsal PASS represents the separately completed supported backup/restore,
 clone migration, integrity, foreign-key and applicable UAT gates; this tool does
 not perform a rehearsal or infer it from a schema number. The 24-hour strict
 freshness bound is the v1 implementation's conservative definition of "fresh".
+Strict preparation requires a finite numeric `migrate_seconds` greater than zero
+(`rehearsal_duration_missing` otherwise), and no greater than **50%** of the migrate
+budget (`rehearsal_duration_exceeds_budget` otherwise). This leaves headroom for
+activation. Code-only preparation does not require a rehearsal duration.
 
 `old_ui_binding` and its receipt must identify the **currently loaded run**, using
 the actual binding in that process's command line. Autostart creates a fresh run
@@ -167,6 +177,29 @@ the fresh rollback UI binding is recorded in `activation.json`. Strict invokes t
 supported CLI migrate; once migration is attempted, even a partial failure leaves
 services stopped with diagnostics for the Owner. No DB restore/downgrade runs.
 Before a migration attempt, strict failures use the same safe code rollback.
+
+A migrate child that exceeds its budget is terminated, given 10 s to exit, then
+killed if necessary, with a further bounded 10 s wait. After nonzero exit or timeout,
+the new release's existing read-only revision probe observes the database.
+`activation.json` records `migrate_outcome` with `status`, elapsed child/stop
+`seconds`, `returncode` (or null), `observed_revision` (or null), and `target_head`.
+Status is `completed` for a zero exit within budget, `failed_not_at_target` for a
+failed child with another revision, `timeout_not_at_target` for timeout with another
+revision, `exited_or_timed_out_at_target` for either failure at target, or `unknown`
+when the revision probe fails. Successful migration leaves `observed_revision` null;
+the existing later smoke check verifies revision. Subprocess output bodies are
+discarded and never enter this receipt.
+
+Only `completed` continues activation. Every other outcome leaves services stopped
+and the pointer unchanged, refusing with
+`migration_attempted_services_stopped_owner_recovery_required`. A target revision
+alone does not prove complete migration. For `exited_or_timed_out_at_target`,
+`recovery_hint` is `revision_at_target_verify_integrity_then_roll_forward`: the Owner
+must verify integrity and applicable migration/UAT evidence before a separately
+authorized manual roll-forward. Otherwise it is
+`restore_recovery_point_or_rerun_migrate`: the Owner must assess the stopped profile
+and recovery point before a separately authorized restore or migration rerun.
+These are diagnostic hints; this tool automates neither recovery route.
 
 Smoke uses a 2 s timeout for `/healthz` and MCP initialize. The known page
 defaults to `/labs`, with `known_page_timeout_seconds` defaulting to 20 s.
