@@ -1,6 +1,14 @@
+{% from 'owner_ui.html' import value_meta %}
 {% from 'statistics_steps_chart.html' import steps_info with context %}
 <section class="statistics-steps" aria-labelledby="statistics-steps-title" data-statistics-steps>
-  <h2 id="statistics-steps-title">Шаги</h2>
+  <div class="metric-heading statistics-steps-heading"><h2 id="statistics-steps-title">Шаги</h2>
+    <fieldset class="statistics-segments"><legend class="visually-hidden">Период шагов Garmin</legend>
+      {% for value, label in [('window', 'За период'), ('all_time', 'Вся история Garmin')] %}
+      <label><input form="statistics-controls" type="radio" name="steps_period" value="{{ value }}"{% if selected_steps_period == value %} checked{% endif %}><span>{{ label }}</span></label>
+      {% endfor %}
+    </fieldset>
+    <button form="statistics-controls" type="submit">Показать шаги</button>
+  </div>
   <div class="statistics-steps-panels{% if compact_steps %} statistics-steps-panels--compact{% endif %}">
   <div class="statistics-garmin-steps">
   <div class="metric-heading"><h3>Garmin</h3>
@@ -16,7 +24,7 @@
         {% for cell in steps.cells %}
         <tr data-steps-date="{{ cell.calendar_date }}" data-steps-state="{{ cell.state }}">
           <th scope="row"><time datetime="{{ cell.calendar_date }}">{{ cell.calendar_date|owner_date }}</time></th>
-          <td class="statistics-steps-value">{% if cell.value is not none %}{{ cell.value }}{% else %}Недоступно{% endif %}</td>
+          <td class="statistics-steps-value">{% if cell.value is not none %}{{ steps_whole_display(cell.value) }}{% else %}Недоступно{% endif %}</td>
           <td>
             <p>{% if cell.state == 'value' %}Последнее полученное значение{% if cell.value == 0 %} — явный ноль{% endif %}{% elif cell.state == 'ambiguous' %}Неоднозначно: разные значения или состояния в одно время{% elif cell.state == 'missing' %}Поле шагов отсутствует в последнем ответе{% elif cell.state == 'null' %}Последний ответ содержит null{% elif cell.state == 'invalid' %}Недопустимое последнее значение{% elif cell.state == 'search_incomplete' %}Поиск не завершён{% else %}Нет доказанного получения после окончания дня{% endif %}</p>
             <details class="statistics-details statistics-steps-evidence">
@@ -56,9 +64,10 @@
   {% if selected_steps_period == 'all_time' %}
     {% include "statistics_steps_all_time.html" %}
   {% else %}
+  {% if garmin_steps_view and garmin_steps_view.assessed %}<p>{{ value_meta(garmin_steps_view.provider, garmin_steps_view.start|owner_date ~ " — " ~ garmin_steps_view.end|owner_date, garmin_steps_view.count, garmin_steps_view.days) }}</p>{% endif %}
   {% if compact_steps %}{% with view=garmin_steps_view %}{% include "statistics_steps_chart.html" %}{% endwith %}{% endif %}
   {% if steps.reason in ['source_selection_required', 'source_not_evidenced', 'source_not_found'] %}
-  <p data-steps-selection="required">{% if steps.source_choices %}Выберите источник Garmin для шагов.{% else %}Нет подтверждённого источника Garmin за выбранный период.{% endif %}</p>
+  <p data-steps-selection="required">{% if steps.source_choices %}Выбери источник Garmin для шагов.{% else %}Нет подтверждённого источника Garmin за выбранный период.{% endif %}</p>
   {% for choice in steps.source_choices %}<p><a href="{{ request.url.include_query_params(garmin_source_id=choice.source_id) }}">Garmin — источник {{ loop.index }}</a></p>{% endfor %}
   {% endif %}
   {% if not steps.search_complete %}<p class="statistics-steps-warning" role="status">Поиск сохранённых получений не завершён. Итоги недоступны; подробности ниже.</p>{% endif %}

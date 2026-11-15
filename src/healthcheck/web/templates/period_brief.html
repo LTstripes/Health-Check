@@ -1,46 +1,38 @@
 {% extends "base.html" %}
 {% import "owner_ui.html" as owner_ui %}
 {% block title %}Обзор за период — Health-Check{% endblock %}
-{% block styles %}<link rel="stylesheet" href="/static/overview.css">{% endblock %}
+{% block styles %}<link rel="stylesheet" href="/static/overview.css"><link rel="stylesheet" href="/static/owner_compact.css">{% endblock %}
 {% block content %}
 <div class="overview-a-plus" data-overview-href="{{ overview_href }}">
+{% set comparison_items = (overview.comparison.get('items') or []) if overview.comparison is defined and overview.comparison else [] %}
 {% set weight = brief.sections.weight %}
 {% set sleep = brief.sections.sleep %}
 {% set activity = brief.sections.activity %}
 {% set quality = brief.sections.data_quality %}
-{% set sleep_uncertainty = brief_sleep_uncertainty(sleep.groups) %}
-{% set coverage_warning = brief_coverage_warning(brief) %}
-{% set source_status = brief_source_status(brief) %}
 {% set notable_changes = brief_notable_changes(brief.notable_changes) %}
-{% set action_row = namespace(sources=[], other=[], quiet=[]) %}
+{% set action_row = namespace(sources=[], other=[]) %}
 {% for action in brief.owner_actions %}
   {% if action.code == 'investigate_provider_sync' or (action.code == 'source_freshness_attention' and action.reason_code in ['reauth_required', 'refresh_overdue', 'expected_evidence_absent', 'refresh_failed']) %}
     {% set action_row.sources = action_row.sources + [action] %}
   {% elif action.code != 'source_freshness_attention' %}
     {% set action_row.other = action_row.other + [action] %}
-  {% else %}
-    {% set action_row.quiet = action_row.quiet + [action] %}
   {% endif %}
 {% endfor %}
 {% set source_actions = brief_owner_actions(action_row.sources) %}
 {% set urgent_actions = brief_owner_actions(action_row.other) %}
-{% set quiet_actions = brief_owner_actions(action_row.quiet) %}
-{% set google_scope = 'в окне Google' if overview.google.window_limited else 'в выбранном периоде' %}
 
 {% macro value_text(fact) -%}
 {{ brief_owner_value(fact.value, fact.unit, fact.availability, fact.code) }}
 {%- endmacro %}
 
-{% macro freshness_note(scope) %}
-  {# Refresh state is centralized below, not repeated on saved-history cards. #}
-{% endmacro %}
-
 <section class="brief-controls" aria-labelledby="brief-period-heading">
   <h2 id="brief-period-heading" class="visually-hidden">Выбранный период</h2>
-  <p class="brief-period" tabindex="0" aria-describedby="overview-period-scope">{{ brief.period.start_date | owner_date }} → {{ brief.period.end_date | owner_date }} <span class="muted">({{ brief.period.calendar_days }} дней)</span><span class="overview-period-tooltip" id="overview-period-scope" role="tooltip"><span>Вес и активности: {{ brief.period.start_date | owner_date }} — {{ brief.period.end_date | owner_date }}.</span><span>Сон, шаги, стресс и Body Battery: {% if overview.completed_window.empty %}в выбранном периоде нет завершённых дней по МСК{% else %}{{ overview.completed_window.start_date | owner_date }} — {{ overview.completed_window.end_date | owner_date }} · завершённые дни, МСК{% endif %}.</span></span></p>
+  <div class="brief-period">{{ brief.period.start_date | owner_date }} — {{ brief.period.end_date | owner_date }} · {{ overview.completed_window.calendar_days }} {{ overview.completed_window.calendar_days|owner_plural("завершённый день", "завершённых дня", "завершённых дней") }}
+  <details class="overview-info"><summary aria-label="Как читать период">ⓘ</summary><div><p>Вес и активности: {{ brief.period.start_date | owner_date }} — {{ brief.period.end_date | owner_date }}.</p><p>Сон, шаги, стресс и Body Battery: {% if overview.completed_window.empty %}в выбранном периоде нет завершённых дней по МСК{% else %}{{ overview.completed_window.start_date | owner_date }} — {{ overview.completed_window.end_date | owner_date }} · завершённые дни, МСК{% endif %}.</p></div></details></div>
+  {% if comparison_items %}<p class="overview-delta-legend">Плашка под значением — разница с предыдущим периодом той же длины.</p>{% endif %}
   <div class="preset-links" aria-label="Быстрый выбор периода">
     {% for days in (7, 30, 90) %}
-    <a class="button-link{% if selected_preset == days|string %} selected{% endif %}"{% if selected_preset == days|string %} aria-current="true"{% endif %} href="/brief?preset={{ days }}{% if overview.rhr.google_source_id %}&amp;google_rhr_source_id={{ overview.rhr.google_source_id }}{% endif %}{% if source_selection.selected_source_id %}&amp;garmin_source_id={{ source_selection.selected_source_id }}{% endif %}">{{ days }} дней</a>
+    <a class="button-link{% if selected_preset == days|string %} selected{% endif %}"{% if selected_preset == days|string %} aria-current="true"{% endif %} href="/brief?preset={{ days }}{% if overview.rhr.google_source_id %}&amp;google_rhr_source_id={{ overview.rhr.google_source_id }}{% endif %}{% if source_selection.selected_source_id %}&amp;garmin_source_id={{ source_selection.selected_source_id }}{% endif %}">{{ days }} {{ days|owner_plural("день", "дня", "дней") }}</a>
     {% endfor %}
   </div>
   <details class="owner-details brief-custom-period"><summary>Другой период</summary>
@@ -57,7 +49,7 @@
   <details class="owner-details brief-source"{% if source_selection.status == "require_selection" %} open{% endif %}>
     <summary>Источник Garmin{% if source_selection.status == "selected" %}: {{ brief_source_label(source_selection.selected_source) }}{% endif %}</summary>
     {% if source_selection.status == "require_selection" %}
-    <p class="uncertainty-note">Найдено несколько источников Garmin. Выберите один; данные не объединяются молча.</p>
+    <p class="uncertainty-note">Найдено несколько источников Garmin. Выбери один; данные не объединяются молча.</p>
     {% elif source_selection.status == "selected" %}
     <p class="muted">Используется для активностей и базовых показателей Garmin.</p>
     {% else %}
@@ -82,7 +74,7 @@
 
 
 {% if source_actions %}
-<section class="brief-source-attention" aria-label="Источники требуют внимания">
+<section class="brief-source-attention alert" aria-label="Источники требуют внимания">
   <details class="owner-details brief-source-disclosure">
     <summary>{% for action in source_actions %}{{ action.short_text }}{% if action.contexts %} ({{ action.contexts | join('; ') }}){% endif %}{% if not loop.last %} · {% endif %}{% endfor %}<span class="brief-source-more"> · Подробности</span></summary>
     <div class="brief-source-instructions">
@@ -102,14 +94,13 @@
 {% if not brief_has_usable_evidence %}
 <section class="card brief-empty-state" role="status">
   <h2>За выбранный период нет доступных данных</h2>
-  <p>Данных за период для сводки пока нет. Это не означает нулевые значения. Проверьте период и источники в разделе <a href="/imports">Данные</a>.</p>
+  <p>Данных за период для сводки пока нет. Это не означает нулевые значения. Проверь период и источники в разделе <a href="/imports">Данные</a>.</p>
 </section>
 {% endif %}
 
-{% include 'overview_primary.html' %}
+
 
 {% include 'overview_values.html' %}
-
 <div class="brief-grid">
   {% if notable_changes %}<section class="card brief-priority" aria-labelledby="brief-notable-heading">
     <h2 id="brief-notable-heading">Что заметно</h2>

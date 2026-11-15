@@ -17,7 +17,7 @@ from healthcheck.web import overview_body_battery, overview_completed, overview_
 from healthcheck.web.overview_view import overview_whole_number
 from healthcheck.web.steps_presentation import steps_mean_display
 from healthcheck.web.ui_app import create_ui_app
-from overview_html import parse_overview
+from overview_html import Element, parse_overview
 from test_garmin_completed_steps import acquire
 from test_google_steps_countsum import civil, payload, persist
 from test_overview_completed import NOW
@@ -42,15 +42,18 @@ def assert_steps_html(html):
 
 
 def assert_steps_elements(document):
-    secondary = document.one("section", classes={"overview-secondary"})
-    columns = [child for child in secondary.children if getattr(child, "tag", None) == "article"]
-    assert len(columns) == 4
-    for column, marker in zip(columns, ["data-overview-rhr", "data-overview-steps",
-                                       "data-overview-stress", "data-overview-body-battery"]):
+    bands = document.find("section", classes={"overview-secondary", "overview-band"})
+    assert len(bands) == 2
+    recovery, activity = ([child for child in band.children
+                           if getattr(child, "tag", None) == "article"] for band in bands)
+    assert len(recovery) == len(activity) == 4
+    for column, marker in zip(recovery, ["data-overview-period-sleep", "data-overview-body-battery",
+                                        "data-overview-rhr", "data-overview-stress"]):
         column.one(**{marker: None})
-    stress = columns[2].one(**{"data-overview-stress": None})
-    hrv = columns[2].one(**{"data-overview-hrv": None})
-    assert columns[2].children.index(stress) < columns[2].children.index(hrv)
+    activity[0].one(**{"data-overview-steps": None})
+    stress = recovery[3].one(**{"data-overview-stress": None})
+    hrv = recovery[3].one(**{"data-overview-hrv": None})
+    assert recovery[3].children.index(stress) < recovery[3].children.index(hrv)
     steps = document.one(**{"data-overview-steps": None})
     assert len(steps.find(**{"data-steps-reason": ""})) == 2
     # Independent synthetic arithmetic: (0+10)/2=5; (0+20+40)/3=20.
@@ -64,7 +67,7 @@ def assert_steps_elements(document):
         paragraphs = [p.text.strip() for p in disclosure.find("p")]
         assert f"Дней со значением: {count} из 7." in paragraphs
         assert "Период: 1 января 2099 - 7 января 2099." in paragraphs
-    return columns
+    return recovery
 
 
 def read(database, source_id, *, start=date(2099, 1, 1), end=date(2099, 1, 8), preset=None):
@@ -178,16 +181,27 @@ def test_actual_route_shared_dates_and_four_columns_hrv_under_stress(database, m
     overview = response.context["overview"]
     assert overview["steps"]["window"] == overview["completed_window"]
     columns = assert_steps_html(response.text)
-    assert "последнее среднее за неделю" in columns[2].text
+    assert "последнее среднее за неделю" in columns[3].text
     if capture_dir := os.environ.get("HC535_CAPTURE_DIR"):
         path = Path(capture_dir)
         path.mkdir(parents=True, exist_ok=True)
         (path / "overview-steps.html").write_text(response.text, encoding="utf-8")
-    harmless = response.text.replace('class="overview-secondary"',
-                                     'data-extra="ok" class="extra overview-secondary"')
+    harmless = response.text.replace(
+        'class="overview-secondary overview-band"',
+        'data-extra="ok" class="extra overview-secondary overview-band"',
+    )
     harmless = harmless.replace('data-steps-provider="Garmin" data-steps-reason=""',
                                 'data-steps-reason="" class="extra" data-steps-provider="Garmin"')
-    assert_steps_html(harmless)
+    changed = parse_overview(harmless)
+    for provider in changed.find(**{"data-steps-provider": "Garmin"}):
+        value = provider.one("strong")
+        value.children = [Element("span", children=value.children)]
+        # Move the first paragraph of the disclosure body to its end.
+        body = provider.one("details").one("div")
+        paragraph = next(child for child in body.children if getattr(child, "tag", None) == "p")
+        body.children.remove(paragraph)
+        body.children.append(paragraph)
+    assert_steps_elements(changed)
     # Run the full mutation path on original and harmlessly changed markup.
     for html in (response.text, harmless):
         for mutation in ["number", "provider", "visible provider", "denominator", "date",
@@ -198,14 +212,16 @@ def test_actual_route_shared_dates_and_four_columns_hrv_under_stress(database, m
             if mutation == "number":
                 garmin.one("strong").children = ["50.0"]
             elif mutation == "provider":
-                garmin.attrs["data-steps-provider"] = "Other"
+                garmin.attrs["data-steps-provider"] = "Google"
             elif mutation == "visible provider":
-                garmin.one("span", classes={"overview-source"}).children = ["Other"]
+                garmin.one("span", classes={"overview-source"}).children = ["Google"]
             elif mutation in {"denominator", "date"}:
                 paragraphs = garmin.one("details").find("p")
                 old, new = (("2 из 7.", "2 из 8.") if mutation == "denominator" else
                             ("7 января 2099", "8 января 2099"))
-                target, = [p for p in paragraphs if old in p.text]
+                prefix = "Дней со значением:" if mutation == "denominator" else "Период:"
+                target, = [p for p in paragraphs if p.text.strip().startswith(prefix)
+                           and old in p.text]
                 target.children = [target.text.replace(old, new)]
             elif mutation == "duplicate value":
                 garmin.children.append(garmin.one("strong"))

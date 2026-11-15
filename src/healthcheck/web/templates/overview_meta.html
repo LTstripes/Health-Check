@@ -1,0 +1,13 @@
+{% import 'owner_ui.html' as owner %}
+{% macro value_meta(source, date_text=none, count=none, days=none, noun='days') -%}
+{{ owner.value_meta(source, date_text, count, days, noun, true) }}
+{%- endmacro %}
+{% macro card_window(start, end) -%}
+{%- if start and end and not ((start|string == brief.period.start_date|string and end|string == brief.period.end_date|string) or (start|string == overview.completed_window.start_date|string and end|string == overview.completed_window.end_date|string)) -%}{{ start|owner_date }} — {{ end|owner_date }}{%- endif -%}
+{%- endmacro %}
+{% macro window_details(start, end) -%}
+{% if start and end %}<p>Период: {{ start|owner_date }} — {{ end|owner_date }}.</p>{% endif %}
+{%- endmacro %}
+{% macro coverage_details(count, days, nights=false) -%}
+<p>{{ 'Ночей' if nights else 'Дней' }} со значением: {{ count if count is not none else '—' }} из {{ days if days is not none else '—' }}.</p>
+{%- endmacro %}

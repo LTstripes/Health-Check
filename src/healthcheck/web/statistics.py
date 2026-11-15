@@ -2,6 +2,7 @@
 
 from copy import deepcopy
 from datetime import UTC, date, datetime, timedelta
+from decimal import ROUND_CEILING, Decimal
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -20,6 +21,8 @@ from healthcheck.garmin.completed_steps_read import (
     read_completed_steps_all_time,
     read_completed_steps_window,
 )
+from healthcheck.garmin.daily_energy import read_daily_energy
+from healthcheck.garmin.intensity_minutes import read_intensity_minutes
 from healthcheck.garmin.storage import ContentAddressedGarminPayloadStore
 from healthcheck.google.steps_read import read_saved_steps_window
 from healthcheck.owner_time import owner_today
@@ -31,6 +34,7 @@ from healthcheck.web.owner_presentation import (
     owner_date,
     owner_distance,
     owner_duration,
+    register_owner_filters,
 )
 from healthcheck.web.pages import _persist_error, render_error
 from healthcheck.web.read_snapshot import ensure_read_snapshot
@@ -39,10 +43,12 @@ from healthcheck.web.steps_presentation import (
     garmin_steps_view,
     google_steps_view,
     steps_mean_display,
+    steps_whole_display,
 )
 
 router = APIRouter()
 templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
+register_owner_filters(templates.env)
 templates.env.filters.update(owner_activity_type=owner_activity_type,
                              owner_activity_count=owner_activity_count,
                              owner_activity_types=owner_activity_types)
@@ -94,6 +100,27 @@ def format_statistics_value(code: str, value: int | float | None) -> str:
     return owner_activity_count(value)
 
 
+def statistics_energy_chart(energy: dict | None) -> dict | None:
+    """Round the plot scale only; reported totals and components stay independent."""
+    if not energy or not energy['rows']:
+        return None
+    maximum = Decimal(1)
+    for row in energy['rows']:
+        if row['total'] is not None:
+            maximum = max(maximum, Decimal(str(row['total'])))
+        if row['split']:
+            maximum = max(maximum, Decimal(str(row['bmr'])) + Decimal(str(row['active'])))
+    magnitude = Decimal(10) ** max(0, (maximum / 3).adjusted())
+    step = next(factor * magnitude for factor in map(Decimal, ('1', '2', '2.5', '5', '10'))
+                if factor * magnitude >= maximum / 3)
+    top = (maximum / step).to_integral_value(rounding=ROUND_CEILING) * step
+    return {
+        'ticks': [step * index for index in range(int(top / step), -1, -1)],
+        'bars': [{key: Decimal(str(row[key])) / top * 100 if row[key] is not None else None
+                  for key in ('total', 'bmr', 'active')} for row in energy['rows']],
+    }
+
+
 @router.get("/statistics")
 def statistics(
     request: Request,
@@ -142,21 +169,30 @@ def statistics(
             steps_now = steps_evaluation_instant()
             steps_start = date.fromisoformat(packet["requested_window"]["start_date"])
             steps_end = date.fromisoformat(packet["requested_window"]["end_date"])
-            google_steps = None
-            if selected_period in {"7", "30"} and steps_period == "window":
-                google_steps = read_saved_steps_window(
-                    session, start_date=steps_start, end_date=steps_end,
-                    source_id=google_steps_source_id or None,
-                )
             # Default rolling Steps windows end yesterday in the explicit Owner
             # display zone. Explicit historical windows and other aggregates stay exact.
             if end_date is None and selected_period in {"7", "30", "trailing365"}:
                 steps_end = steps_now.astimezone(ZoneInfo(DISPLAY_ZONE)).date() - timedelta(days=1)
                 length = 365 if selected_period == "trailing365" else int(selected_period)
                 steps_start = steps_end - timedelta(days=length - 1)
+            google_steps = None
+            if selected_period in {"7", "30"} and steps_period == "window":
+                google_steps = read_saved_steps_window(
+                    session, start_date=steps_start, end_date=steps_end,
+                    source_id=google_steps_source_id or None,
+                )
             store = ContentAddressedGarminPayloadStore(
                 request.app.state.runtime_paths.root / "artifacts"
             )
+            energy_source = packet["sides"][0]["source_identity"]
+            energy = read_daily_energy(
+                session, source_id=energy_source["source_id"] if energy_source else None,
+                start=steps_start, end=steps_end,
+            ) if selected_period in {"7", "30"} else None
+            intensity = read_intensity_minutes(
+                session, source_id=energy_source["source_id"] if energy_source else None,
+                start=steps_start, end=steps_end,
+            ) if selected_period in {"7", "30"} else None
             if steps_period == "all_time":
                 steps = read_completed_steps_all_time(
                     session, payload_store=store, source_id=garmin_source_id or None,
@@ -189,6 +225,9 @@ def statistics(
             "packet": packet,
             "cycling_cell": cycling_cell,
             "steps": steps,
+            "energy": energy,
+            "energy_chart": statistics_energy_chart(energy),
+            "intensity": intensity,
             "google_steps": google_steps,
             "compact_steps": selected_period in {"7", "30"} and steps_period == "window",
             "garmin_steps_view": (garmin_steps_view(steps)
@@ -208,6 +247,7 @@ def statistics(
             "selected_period": selected_period,
             "selected_steps_period": steps_period,
             "format_steps_value": format_steps_value,
+            "steps_whole_display": steps_whole_display,
             "steps_mean_display": steps_mean_display,
             "selected_year": selected_year,
             "control_end_date": evaluated_date.isoformat(),

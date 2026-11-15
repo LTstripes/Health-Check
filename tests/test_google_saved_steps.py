@@ -1,14 +1,19 @@
 """Saved Google Steps through production persistence and actual Statistics GET."""
 
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
+from itertools import count
 
 import pytest
 from sqlalchemy import event, select
 
 from healthcheck.db.models import GoogleRecordInterval, GoogleRecordMetric
+from healthcheck.garmin.storage import ContentAddressedGarminPayloadStore
 from healthcheck.google.contracts import FAMILY_ALL_SOURCES, INT64_MAX
 from healthcheck.google.steps_read import read_saved_steps_window
 from healthcheck.google.storage import ContentAddressedGooglePayloadStore
+from healthcheck.web.owner_presentation import owner_date
+from overview_html import parse_overview
+from test_garmin_completed_steps import acquire
 from test_google_steps_countsum import MISSING, NOW, civil, payload, persist
 from test_google_steps_countsum import database as database
 from test_sleep_account_cohort import _google
@@ -181,6 +186,9 @@ def test_caps_withhold_all_values_not_prefix(database, monkeypatch, budget):
     _, session, _ = database
     persist(database, payload("5"))
     monkeypatch.setattr("healthcheck.google.steps_read." + budget, 0)
+    if budget == "COOPERATIVE_SECONDS":
+        ticks = count()
+        monkeypatch.setattr("healthcheck.google.steps_read.monotonic", lambda: next(ticks))
     result = read(session)
     assert not result["search_complete"] and not result["cells"]
 
@@ -293,18 +301,118 @@ def test_malformed_temporal_outer_shape_withholds_all_values(database, raw):
     assert not result["search_complete"] and not result["cells"]
 
 
-def test_google_default_window_precedes_independent_garmin_moscow_shift(statistics_ui, monkeypatch):
-    from datetime import UTC, datetime
+@pytest.fixture
+def completed_steps_sources(statistics_ui, monkeypatch):
+    # Moscow is already January 9 while UTC is still January 8.
+    now = datetime(2099, 1, 8, 21, 30, tzinfo=UTC)
+    today = date(2099, 1, 9)
+    monkeypatch.setattr("healthcheck.web.statistics.steps_evaluation_instant", lambda: now)
+    monkeypatch.setattr("healthcheck.web.statistics.owner_today", lambda _settings: today)
 
+    class FrozenDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now.astimezone(tz)
+
+    monkeypatch.setattr("healthcheck.web.pages.datetime", FrozenDatetime)
     session, paths, client = statistics_ui
-    monkeypatch.setattr(
-        "healthcheck.web.statistics.steps_evaluation_instant",
-        lambda: datetime(2099, 1, 9, tzinfo=UTC),
+    bundle = (paths, session, ContentAddressedGooglePayloadStore(paths.root / "artifacts"))
+    store = ContentAddressedGarminPayloadStore(paths.root / "artifacts")
+    for day, value in [(3, 0), (4, 20), (8, 40), (9, 200000)]:
+        garmin = acquire(session, store, value, day=date(2099, 1, day), at=now)
+        _, google = persist(bundle, payload(str(value), start=civil(day), end=civil(day + 1)))
+    return client, today, {
+        "garmin_source_id": garmin.source.id, "google_steps_source_id": google.source.id,
+    }
+
+
+def assert_google_window_labels(response, start, end, count, days):
+    panel = parse_overview(response.text).one(**{"data-google-steps": None})
+    label = f"{owner_date(start)} — {owner_date(end)}"
+    assert label in panel.one("caption").text
+    assert label in panel.one(classes={"owner-meta"}).text
+    assert label in panel.one(**{"data-steps-info": "google"}).text
+    assert panel.one(**{"data-coverage-qualifier": f"{count}/{days}"}).text == (
+        f"{count} из {days} дней"
     )
-    response = client.get("/statistics", params={"period": "7"})
+    axis = panel.one(classes={"owner-chart-x"})
+    assert axis.attrs["data-chart-start"] == start.isoformat()
+    assert axis.attrs["data-chart-end"] == end.isoformat()
+
+
+@pytest.mark.parametrize("selector,days", [
+    ({}, 7), ({"period": "7"}, 7), ({"days": 7}, 7),
+    ({"period": "30"}, 30), ({"days": 30}, 30),
+])
+def test_default_google_and_garmin_steps_share_completed_window(
+    completed_steps_sources, selector, days,
+):
+    client, today, sources = completed_steps_sources
+    end = today - timedelta(days=1)
+    start = end - timedelta(days=days - 1)
+    response = client.get("/statistics", params={**sources, **selector})
+    assert response.status_code == 200
+    google = response.context["google_steps"]
+    garmin = response.context["steps"]
+    assert google["start_date"] == garmin.start_date == start
+    assert google["end_date"] == garmin.end_date == end
+    expected_dates = [start + timedelta(days=offset) for offset in range(days)]
+    assert [cell["calendar_date"] for cell in google["cells"]] == expected_dates
+    assert [cell.calendar_date for cell in garmin.cells] == expected_dates
+    view = response.context["google_steps_view"]
+    # Zero participates; missing dates and today's unusual value do not.
+    assert (view["total"], view["mean"], view["count"], view["days"]) == ("60", "20.0", 3, days)
+    assert (view["start"], view["end"]) == (start, end)
+    assert all(
+        google[key] == "unknown" for key in ("coverage", "pagination", "timezone", "finality")
+    )
+    # Other Statistics aggregates retain their requested window including today.
+    requested = response.context["packet"]["requested_window"]
+    assert requested["end_date"] == today.isoformat()
+    assert requested["start_date"] == (today - timedelta(days=days - 1)).isoformat()
+    assert_google_window_labels(response, start, end, 3, days)
+    panel = parse_overview(response.text).one(**{"data-google-steps": None})
+    assert panel.one(**{"data-steps-mean": None}).text == "20"
+    assert not panel.find(**{"data-google-steps-date": today.isoformat()})
+
+
+@pytest.mark.parametrize("days", [7, 30])
+def test_google_explicit_historical_window_stays_exact(completed_steps_sources, days):
+    client, _, sources = completed_steps_sources
+    end = date(2099, 1, 5)
+    start = end - timedelta(days=days - 1)
+    response = client.get("/statistics", params={
+        **sources, "period": str(days), "end_date": str(end),
+    })
     assert response.status_code == 200
     google = response.context["google_steps"]
     requested = response.context["packet"]["requested_window"]
-    assert google["end_date"].isoformat() == requested["end_date"]
-    assert google["start_date"].isoformat() == requested["start_date"]
-    assert response.context["steps"].end_date == date(2099, 1, 8)
+    assert google["start_date"] == start == response.context["steps"].start_date
+    assert google["end_date"] == end == response.context["steps"].end_date
+    assert requested["start_date"] == start.isoformat()
+    assert requested["end_date"] == end.isoformat()
+    view = response.context["google_steps_view"]
+    assert (view["total"], view["mean"], view["count"], view["days"]) == ("20", "10.0", 2, days)
+    assert_google_window_labels(response, start, end, 2, days)
+
+
+def test_brief_and_statistics_share_google_mean_for_same_seven_days(completed_steps_sources):
+    client, _, sources = completed_steps_sources
+    statistics = client.get("/statistics", params={**sources, "period": "7"})
+    brief = client.get("/brief", params={
+        "preset": "7", "garmin_source_id": sources["garmin_source_id"],
+    })
+    assert statistics.status_code == brief.status_code == 200
+    view = statistics.context["google_steps_view"]
+    google, = [item for item in brief.context["overview"]["steps"]["items"]
+               if item["provider"] == "Google"]
+    assert google["technical"]["source_id"] == statistics.context["google_steps"]["source_id"]
+    assert google["technical"]["cells"] == statistics.context["google_steps"]["cells"]
+    assert (google["count"], google["days"], google["mean_display"]) == (
+        view["count"], view["days"], view["mean_display"],
+    ) == (3, 7, "20")
+    overview_panel = parse_overview(brief.text).one(**{"data-overview-steps": None})
+    statistics_panel = parse_overview(statistics.text).one(**{"data-google-steps": None})
+    assert overview_panel.one(**{"data-steps-provider": "Google"}).one("strong").text == (
+        statistics_panel.one(**{"data-steps-mean": None}).text
+    ) == "20"

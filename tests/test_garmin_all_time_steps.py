@@ -207,6 +207,48 @@ def test_cap_exhaustion_has_no_prefix_statistics(saved_database, monkeypatch, li
     result = read(session, store, saved.source.id)
     assert not result.search_complete and result.statistics is None
     assert result.cells == () and result.start_date is None
+    assert result.reason == {
+        "MAX_ALL_TIME_ARTIFACTS": "artifact_limit_exceeded",
+        "MAX_CANDIDATES": "candidate_limit_exceeded",
+        "MAX_PROVENANCE": "provenance_limit_exceeded",
+    }[limit]
+
+
+@pytest.mark.parametrize("cap", ["MAX_PROVENANCE", "MAX_CANDIDATES"])
+@pytest.mark.parametrize("reuse_raw", [False, True])
+def test_reprocess_does_not_spend_global_acquisition_bounds(
+    saved_database, monkeypatch, cap, reuse_raw
+):
+    session, store = saved_database
+    first_day = date(2098, 1, 1)
+    acquire(session, store, 0, day=first_day, at=BOUNDARY + timedelta(hours=1))
+    saved = acquire(session, store, 17, at=BOUNDARY + timedelta(hours=1))
+    for index in range(3):
+        acquire(session, store, 17 if reuse_raw else 100 + index, kind="garmin_reprocess")
+    monkeypatch.setattr(reader, cap, 2)
+
+    result = read(session, store, saved.source.id)
+
+    assert result.search_complete and result.reason is None
+    assert [(cell.calendar_date, cell.state, cell.value) for cell in result.cells] == [
+        (first_day, "value", 0), (DAY, "value", 17),
+    ]
+    assert result.provenance_examined == result.candidates_examined == 2
+    assert all(len(cell.evidence) == 1 for cell in result.cells)
+    assert result.statistics.total == 17 and result.statistics.eligible_day_count == 2
+
+
+@pytest.mark.parametrize("future", [False, True])
+def test_reprocess_only_history_preserves_empty_reason(saved_database, future):
+    session, store = saved_database
+    saved = acquire(session, store, kind="garmin_reprocess",
+                    at=NOW + timedelta(days=1) if future else BOUNDARY)
+
+    result = read(session, store, saved.source.id)
+
+    assert result.search_complete and result.cells == () and result.statistics is None
+    assert result.provenance_examined == result.candidates_examined == 0
+    assert result.reason == ("source_not_evidenced" if future else "no_completed_days")
 
 
 @pytest.mark.parametrize("field", ["MAX_TOTAL_BYTES", "MAX_ARTIFACT_BYTES"])

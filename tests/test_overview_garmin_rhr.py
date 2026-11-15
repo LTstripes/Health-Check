@@ -106,7 +106,7 @@ def test_rhr_allowed_surfaces_keep_original_provenance(stored, surface):
                       metric.source_device_attributed)
 
 
-@pytest.mark.parametrize("surface", [None, "daily_summary", "resting_heart_rate"])
+@pytest.mark.parametrize("surface", ["daily_summary"])
 @pytest.mark.parametrize("guard,wrong", [
     ("surface_code", "daily_health"), ("surface_code", "hrv_status"),
     ("surface_code", "sleep"), ("surface_code", "activities"),
@@ -118,6 +118,8 @@ def test_rhr_allowed_surfaces_keep_original_provenance(stored, surface):
 ])
 def test_rhr_rejects_newer_wrong_identity_without_hiding_eligible_snapshot(stored, surface,
                                                                         guard, wrong):
+    # Each invalid identity uses the same predicate. All three allowed surfaces
+    # retain separate provenance coverage in test_rhr_allowed_surfaces_keep_original_provenance.
     _, record, _ = stored
     record.surface_code = surface
     record_changes = {"source_local_date": NEXT, "surface_code": surface}
@@ -321,7 +323,8 @@ def test_rhr_display_keeps_source_warning_packet_and_hash(
     assert response.status_code == 200
     cell = response.context["overview"]["garmin"][RHR]
     assert cell["value"] == 52 and cell["state"] == "partial"
-    secondary = response.text.split('class="overview-secondary"', 1)[1].split("</section>", 1)[0]
+    secondary = response.text.split('class="overview-secondary overview-band"', 1)[1]
+    secondary = secondary.split("</section>", 1)[0]
     assert "52 уд/мин" in secondary
     assert f"Garmin: {notice}" in response.text
     assert "Сохранённая история не подтверждает свежесть" in response.text

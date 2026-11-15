@@ -1,11 +1,11 @@
 {% extends "base.html" %}
 {% block title %}Сессии за период — Health-Check{% endblock %}
+{% block styles %}<link rel="stylesheet" href="/static/owner_compact.css"><link rel="stylesheet" href="/static/activity_owner.css">{% endblock %}
 {% block content %}
 <section aria-labelledby="sessions-title">
   <p><a href="{{ back_href }}" data-statistics-return>{{ back_label }}</a></p>
   <h2 id="sessions-title">{{ sport_labels[packet.sport] }} · сессии за период</h2>
-  <p>{{ packet.start_date|owner_date }} — {{ packet.end_date|owner_date }}, включительно по локальным датам источника Garmin.</p>
-  <p>Исходный показатель: {{ metric_label }}. Показаны только сессии, допустимые для этого показателя.</p>
+  <p class="muted sessions-caption">Garmin · {{ packet.start_date|owner_date }} — {{ packet.end_date|owner_date }} · {{ metric_label }}</p>
   {% if can_filter %}
   <form method="get" action="/statistics/sessions" class="statistics-controls">
     {% for key, value in context_params.items() %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}
@@ -18,21 +18,21 @@
   {% elif not packet.sessions %}
   <p role="status">В сохранённых записях выбранного источника за этот период нет допустимых сессий.</p>
   {% endif %}
-  <p class="muted">Полнота списка относится только к допустимым сохранённым записям. Она не подтверждает полноту истории провайдера. Лимит списка: {{ packet.display_cap }} сессий. Отсутствующее значение не равно нулю.</p>
   {% if packet.sessions %}
   <div class="table-scroll" tabindex="0" role="region" aria-label="Сессии Garmin по локальным датам">
-    <table>
-      <thead><tr><th>Локальная дата</th><th>Вид</th><th>Длительность</th><th>Дистанция, км</th><th>Сохранённая сессия</th></tr></thead>
+    <table class="activity-period-table">
+      <thead><tr><th>Локальная дата</th><th>Вид</th><th>Длительность</th><th>Дистанция, км</th><th>Состояние записи</th></tr></thead>
       <tbody>{% for item in packet.sessions %}<tr data-session-record="{{ item.record_id }}">
-        <td>{{ item.source_local_date|owner_date }}</td>
-        <td>{{ item.activity_type | owner_activity_type }}</td>
+        <td>{{ item.source_local_date|owner_short_date }}</td>
+        <td><a href="{{ item.detail_href }}">{{ item.activity_type | owner_activity_type }}</a></td>
         {% for code, unit in [('duration_seconds', 'seconds'), ('distance_meters', 'meters')] %}
-        {% set metric = item.metrics[code] %}<td data-session-metric="{{ code }}" data-metric-state="{{ metric.state }}">{% if metric.displayable and metric.unit == unit %}{{ metric.value|owner_duration if code == "duration_seconds" else metric.value|owner_distance }}{% elif metric.state == 'missing' %}Поле отсутствует{% elif metric.state == 'null' %}Источник передал null{% elif metric.state == 'invalid' or not metric.displayable %}Некорректное значение{% else %}Единица недоступна{% if metric.unit %} ({{ metric.unit }}){% endif %}{% endif %}</td>
+        {% set metric = item.metrics[code] %}<td data-session-metric="{{ code }}" data-metric-state="{{ metric.state }}">{% if metric.displayable and metric.unit == unit %}{{ metric.value|owner_duration if code == "duration_seconds" else metric.value|owner_distance_cell }}{% elif metric.state == 'missing' %}Поле отсутствует{% elif metric.state == 'null' %}Источник передал null{% elif metric.state == 'invalid' or not metric.displayable %}Некорректное значение{% else %}Единица недоступна{% if metric.unit %} ({{ metric.unit }}){% endif %}{% endif %}</td>
         {% endfor %}
-        <td><a href="{{ item.detail_href }}">Открыть сессию {{ loop.index }}</a>{% if item.record_status == 'partial' %}<small> · частичная запись</small>{% endif %}</td>
+        <td>{% if item.record_status == 'partial' %}<span>частичная запись</span>{% else %}Сохранена{% endif %}</td>
       </tr>{% endfor %}</tbody>
     </table>
   </div>
+  <details class="owner-info"><summary>ⓘ О состоянии записи</summary><p>«Частичная запись» — часть полей источника отсутствует или недоступна. Доступные значения показаны отдельно; отсутствующее значение не равно нулю.</p></details>
   {% endif %}
   {% if packet.sessions %}<details class="statistics-details"><summary>Точные значения сессий</summary>
     {% for item in packet.sessions %}<p>Запись {{ item.record_id }} · {{ item.activity_type }} · дата {{ item.source_local_date }}:</p><dl>
@@ -40,6 +40,9 @@
       <dt>{{ code }}</dt><dd>{{ metric.value if metric.value is not none else 'Недоступно' }} · {{ metric.unit or 'Единица недоступна' }} · {{ metric.state }}</dd>{% endfor %}
     </dl>{% endfor %}
   </details>{% endif %}
-  <details class="statistics-details"><summary>Выбранный источник и пределы поиска</summary><p>Garmin: {{ packet.source_id }}. {{ packet.start_date }} — {{ packet.end_date }}. {{ packet.metric_code }}. Входные записи: не более {{ packet.candidate_cap }} с проверкой дополнительной записи. {{ packet.reason or 'Поиск сохранённых записей завершён.' }}</p></details>
+  <details class="statistics-details"><summary>Выбранный источник и пределы поиска</summary>
+    <p>Даты включительно по локальным датам источника Garmin. Исходный показатель: {{ metric_label }}. Показаны только сессии, допустимые для этого показателя.</p>
+    <p>Полнота списка относится только к допустимым сохранённым записям. Она не подтверждает полноту истории провайдера. Лимит списка: {{ packet.display_cap }} сессий. Отсутствующее значение не равно нулю.</p>
+    <p>Garmin: {{ packet.source_id }}. {{ packet.start_date }} — {{ packet.end_date }}. {{ packet.metric_code }}. Входные записи: не более {{ packet.candidate_cap }} с проверкой дополнительной записи. {{ packet.reason or 'Поиск сохранённых записей завершён.' }}</p></details>
 </section>
 {% endblock %}

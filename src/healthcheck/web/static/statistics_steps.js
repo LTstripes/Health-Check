@@ -17,8 +17,7 @@
       date.hidden = false;
       panel.querySelector("[data-steps-selected-separator]").hidden = false;
       date.dateTime = row.date;
-      const [year, month, day] = row.date.split("-");
-      date.textContent = `${day}.${month}.${year}`;
+      date.textContent = window.healthcheckOwnerShortDate(row.date);
       panel.querySelector("[data-steps-selected-value]").textContent = row.value === null ? "Нет допустимого значения" : row.display;
       panel.querySelector("[data-steps-selected-unit]").textContent = row.value === null ? "" : "шагов";
       const cursor = panel.querySelector("[data-steps-cursor]");
@@ -43,15 +42,18 @@
       event.preventDefault();
       show(target);
     });
-    svg.addEventListener("click", (event) => {
+    const choosePointer = (event) => {
       const rect = svg.getBoundingClientRect();
-      const x = (event.clientX - rect.left) * 900 / rect.width;
+      const box = svg.viewBox.baseVal;
+      const x = box.x + (event.clientX - rect.left) * box.width / rect.width;
       let nearest = 0;
       for (let index = 1; index < rows.length; index++) {
         if (Math.abs(rows[index].x - x) < Math.abs(rows[nearest].x - x)) nearest = index;
       }
       show(nearest);
-    });
+    };
+    svg.addEventListener("click", choosePointer);
+    svg.addEventListener("pointermove", choosePointer);
     panel.querySelector("[data-steps-day-controls]").hidden = false;
 
   }

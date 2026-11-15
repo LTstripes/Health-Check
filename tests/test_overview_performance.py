@@ -109,7 +109,7 @@ def test_batch_preserves_observation_errors(analytic_persistence_database, failu
     session.rollback()
 
 
-def test_exercise_discovery_uses_existing_context_index(demo):
+def test_exercise_discovery_uses_freshness_context_index(demo):
     from healthcheck.db.engine import session_scope
     from healthcheck.runtime import resolve_runtime_paths
 
@@ -121,7 +121,7 @@ def test_exercise_discovery_uses_existing_context_index(demo):
             sql, params = statements[0]
             plan = session.connection().exec_driver_sql("EXPLAIN QUERY PLAN " + sql, params)
             details = " ".join(row[3] for row in plan)
-            assert "ix_google_source_records_query_context" in details
+            assert "ix_google_source_records_freshness" in details
             assert "SCAN google_source_records" not in details
     finally:
         engine.dispose()
@@ -200,10 +200,11 @@ def test_observation_lookup_index_and_additive_migration(demo):
 
     try:
         before = snapshot()
-        command.upgrade(config, "head")
+        # Test the index-only revision independently of later body migrations.
+        command.upgrade(config, "0021_garmin_observation_lookup")
         assert snapshot() == before
-        # Reapplying head is harmless on an already migrated database.
-        command.upgrade(config, "head")
+        # Reapplying this revision is harmless on an already migrated database.
+        command.upgrade(config, "0021_garmin_observation_lookup")
         with engine.connect() as connection:
             plan = connection.execute(text(
                 "EXPLAIN QUERY PLAN SELECT * FROM garmin_payload_observations "

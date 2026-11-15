@@ -1,25 +1,29 @@
-<section class="overview-secondary" aria-label="Дополнительные показатели">
-  <article>
-    <h3>Пульс в покое</h3>
-    {% include 'overview_rhr.html' %}
-  </article>
-  <article>
-    {% include 'overview_steps.html' %}
-  </article>
-  <article>
-    {% include 'overview_stress.html' %}
+{% from 'overview_meta.html' import value_meta, card_window, window_details, coverage_details with context %}
+{% from 'overview_primary.html' import primary_card with context %}
+<section class="overview-secondary overview-band" aria-label="Сон и восстановление">
+  <h2 class="overview-band-title">Сон и восстановление</h2>
+  {{ primary_card('Сон', sleep, '/sleep', 'sleep') }}
+  <article>{% include 'overview_body_battery.html' %}</article>
+  <article><h3>Пульс в покое</h3>{% include 'overview_rhr.html' %}</article>
+  <article>{% include 'overview_stress.html' %}
     <div class="overview-hrv" data-overview-hrv>
       {% set code = 'hrv_weekly_average_ms' %}
       {% set unit = 'мс' %}
       {% set cell = overview.garmin.get(code) %}
     <h3{% if code == 'hrv_weekly_average_ms' and cell and cell.date %} title="Последнее сохранённое среднее за неделю · {{ cell.date | owner_date }}" aria-label="HRV Garmin · последнее среднее за неделю · {{ cell.date | owner_date }}"{% endif %}>{{ 'HRV Garmin · последнее среднее за неделю' if code == 'hrv_weekly_average_ms' else 'Пульс в покое' }}</h3>
-    {% if cell and cell.value is not none %}<strong>{{ overview_number(cell.value) }} {{ unit }}</strong>
-    {% elif source_selection.status == 'require_selection' %}<p>Выберите источник Garmin выше.</p>
+    {% if cell and cell.value is not none %}<strong>{{ overview_number(cell.value) }} {{ unit }}</strong><p>{{ value_meta("Garmin", cell.date|owner_date if cell.date else none) }}</p>
+    {% elif source_selection.status == 'require_selection' %}<p>Выбери источник Garmin выше.</p>
     {% else %}<p>{{ cell.note if cell and cell.note else "Нет пригодного сохранённого наблюдения." }}</p>{% endif %}
 
     </div>
   </article>
-  <article>
-    {% include 'overview_body_battery.html' %}
-  </article>
+{% if overview.period_sleep.figure or (overview.body_battery.figure and overview.body_battery.figure.points | selectattr('value', 'ne', none) | list) %}<p class="overview-band-hint">Выбери точку на графике, чтобы увидеть значение</p>{% endif %}
+</section>
+<section class="overview-secondary overview-band" aria-label="Активность и тело">
+  <h2 class="overview-band-title">Активность и тело</h2>
+  <article>{% include 'overview_steps.html' %}{% include 'overview_intensity.html' %}</article>
+  {{ primary_card('Сохранённые тренировки', activity, '/garmin', 'activity') }}
+  <article>{% include 'overview_energy.html' %}</article>
+  {{ primary_card('Вес', weight, '/weight', 'weight') }}
+<p class="overview-band-hint">Выбери точку на графике, чтобы увидеть значение</p>
 </section>
