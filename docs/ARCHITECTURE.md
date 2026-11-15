@@ -318,6 +318,7 @@ overrides bypass unrelated identities without fallback when empty. No pooling/pe
 | Consumer | Search scope |
 | --- | --- |
 | Overview Google RHR | 32 sources, 400 days, 4096 records/source, 256/day; selected packet/rational mean reused. |
+| Overview Garmin values | 16384 metric rows for the selected window, cap+1; exceeding withholds all five Garmin cells, Google/training unaffected. |
 | Data latest RHR | Opt-in `google_auto_select=True`; 32 sources, 32 date groups, 256 candidates. |
 | Data latest Sleep | 32 sources, 32 date groups, 256 candidates, 200/night; complete same-date groups. |
 | Statistics Sleep | Five summary windows, shared metric source-cell decision. |
