@@ -12,7 +12,7 @@ license = { file = "LICENSE" }
 dependencies = [
     "alembic>=1.20.1,<2",
     "cryptography>=50.0,<51",
-    "fastapi>=0.162.0,<1",
+    "fastapi>=0.162.5,<1",
     "garminconnect @ git+https://github.com/cyberjunky/python-garminconnect.git@3eee7a4db6c2242967aae1780b8839599ea7dcbb",
     "jinja2>=3.1,<4",
     "pydantic-settings>=2.16.2,<3",
