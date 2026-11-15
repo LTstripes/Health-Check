@@ -11,7 +11,7 @@ import pytest
 from alembic import command
 from sqlalchemy import func, inspect, select
 
-from fixture_database import copy_migrated_database
+from garmin_fixtures import garmin_database
 from healthcheck.config import Settings
 from healthcheck.db.engine import (
     _alembic_config,
@@ -48,7 +48,7 @@ from healthcheck.garmin.persistence import (
     GARMIN_COVERAGE_RULE_VERSION,
     GarminPersistenceRepository,
 )
-from healthcheck.garmin.storage import ContentAddressedGarminPayloadStore, serialize_garmin_payload
+from healthcheck.garmin.storage import serialize_garmin_payload
 from healthcheck.runtime import prepare_runtime
 
 FIXTURE_ROOT = Path(__file__).parent / "fixtures" / "garmin"
@@ -56,15 +56,7 @@ FIXTURE_ROOT = Path(__file__).parent / "fixtures" / "garmin"
 
 @pytest.fixture
 def persistence_database(tmp_path, request, tmp_path_factory):
-    paths = prepare_runtime(Settings(data_dir=tmp_path / "runtime"))
-    copy_migrated_database(paths, request, tmp_path_factory)
-    engine = create_sqlite_engine(paths)
-    try:
-        factory = create_session_factory(engine)
-        with factory() as session:
-            yield paths, session, ContentAddressedGarminPayloadStore(paths.root / "artifacts")
-    finally:
-        engine.dispose()
+    yield from garmin_database(tmp_path, request, tmp_path_factory)
 
 
 def fixture(name: str):

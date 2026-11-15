@@ -37,6 +37,7 @@ from healthcheck.owner_weight_screenshot_import import (
     import_owner_weight_screenshot,
 )
 from healthcheck.runtime import prepare_runtime
+from photo_fixtures import _structured_payload
 
 
 @pytest.fixture
@@ -65,22 +66,6 @@ def _save_image(tmp_path, payload: dict) -> object:
     path = tmp_path / "private-79.85-2026-01-14.png"
     path.write_bytes(encode_synthetic_png(payload))
     return path
-
-
-def _structured_payload(**kwargs) -> dict:
-    payload = json.loads(json.dumps(weigh_in_payload(**kwargs)))
-    payload.setdefault("source_timezone", None)
-    payload.setdefault("source_utc_offset_minutes", None)
-    for group in payload["groups"]:
-        group.setdefault("source_timestamp", None)
-        for field in group["fields"]:
-            field.setdefault("source_local_date", None)
-            field.setdefault("source_timestamp", None)
-            field.setdefault("temporal_precision", None)
-            field.setdefault("evidence_region", None)
-            field.setdefault("algorithm_code", None)
-            field.setdefault("algorithm_version", None)
-    return payload
 
 
 def _save_extraction_json(tmp_path, payload: object, name: str = "extraction.json"):
