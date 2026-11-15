@@ -11,14 +11,11 @@ from pathlib import Path
 import pytest
 from sqlalchemy import func, select
 
-from fixture_database import copy_migrated_database
 from healthcheck.analytics.sleep_pairing import (
     DEVICE_PAIR,
     SleepPairingQuery,
     read_persisted_sleep_pairing,
 )
-from healthcheck.config import Settings
-from healthcheck.db.engine import create_session_factory, create_sqlite_engine
 from healthcheck.db.models import GoogleSleepRecord, GoogleSource, GoogleSourceRecord
 from healthcheck.garmin.normalization import normalize_garmin_payload
 from healthcheck.garmin.persistence import GarminPersistenceRepository
@@ -35,7 +32,7 @@ from healthcheck.google.contracts import (
 from healthcheck.google.normalization import normalize_google_payload
 from healthcheck.google.persistence import GooglePersistenceRepository
 from healthcheck.google.storage import ContentAddressedGooglePayloadStore
-from healthcheck.runtime import prepare_runtime
+from sleep_fixtures import sleep_database
 
 GARMIN_SLEEP_FIXTURE = Path(__file__).parent / "fixtures" / "garmin" / "sleep.json"
 FITBIT_SOURCE = "users/me/dataSources/raw:com.google.sleep:com.fitbit.Fitbit:synthetic"
@@ -43,14 +40,7 @@ FITBIT_SOURCE = "users/me/dataSources/raw:com.google.sleep:com.fitbit.Fitbit:syn
 
 @pytest.fixture
 def pairing_database(tmp_path, request, tmp_path_factory):
-    paths = prepare_runtime(Settings(data_dir=tmp_path / "runtime"))
-    copy_migrated_database(paths, request, tmp_path_factory)
-    engine = create_sqlite_engine(paths)
-    try:
-        with create_session_factory(engine)() as session:
-            yield session, paths
-    finally:
-        engine.dispose()
+    yield from sleep_database(tmp_path, request, tmp_path_factory)
 
 
 def _persist_garmin(session, paths):

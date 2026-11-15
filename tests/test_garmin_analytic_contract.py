@@ -10,9 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from fixture_database import copy_migrated_database
-from healthcheck.config import Settings
-from healthcheck.db.engine import create_session_factory, create_sqlite_engine
+from garmin_fixtures import garmin_database
 from healthcheck.db.models import GarminSourceRecord
 from healthcheck.db.repositories import repositories_for
 from healthcheck.garmin.analytic_contract import (
@@ -46,9 +44,7 @@ from healthcheck.garmin.normalization import (
     normalize_garmin_payload,
 )
 from healthcheck.garmin.persistence import GarminPersistenceRepository
-from healthcheck.garmin.storage import ContentAddressedGarminPayloadStore
 from healthcheck.garmin.sync import _sample_temporal, _sample_token
-from healthcheck.runtime import prepare_runtime
 
 FIXTURE_ROOT = Path(__file__).parent / "fixtures" / "garmin"
 
@@ -397,15 +393,7 @@ def test_resolve_aggregate_kind_field_path_fallback() -> None:
 
 @pytest.fixture
 def analytic_persistence_database(tmp_path, request, tmp_path_factory):
-    paths = prepare_runtime(Settings(data_dir=tmp_path / "runtime"))
-    copy_migrated_database(paths, request, tmp_path_factory)
-    engine = create_sqlite_engine(paths)
-    try:
-        factory = create_session_factory(engine)
-        with factory() as session:
-            yield paths, session, ContentAddressedGarminPayloadStore(paths.root / "artifacts")
-    finally:
-        engine.dispose()
+    yield from garmin_database(tmp_path, request, tmp_path_factory)
 
 
 def _persist_fixture(session, store, name: str, *, payload=None, received_at=None):

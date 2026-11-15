@@ -8,9 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import func, inspect, select
 
-from fixture_database import copy_migrated_database
-from healthcheck.config import Settings
-from healthcheck.db.engine import create_sqlite_engine, session_scope
+from healthcheck.db.engine import session_scope
 from healthcheck.db.models import (
     CanonicalSelection,
     ImportCandidate,
@@ -27,22 +25,14 @@ from healthcheck.ingestion.photo.synthetic import (
     weigh_in_payload,
 )
 from healthcheck.logging import configure_logging
-from healthcheck.runtime import prepare_runtime
 from healthcheck.web.ingest_app import create_ingest_app
 from healthcheck.web.ui_app import create_ui_app
+from photo_fixtures import photo_environment
 
 
 @pytest.fixture
 def photo_env(tmp_path, request, tmp_path_factory):
-    settings = Settings(data_dir=tmp_path / "runtime")
-    paths = prepare_runtime(settings)
-    copy_migrated_database(paths, request, tmp_path_factory)
-    engine = create_sqlite_engine(paths)
-    extractor = FakeImageMeasurementExtractor()
-    try:
-        yield settings, paths, engine, extractor
-    finally:
-        engine.dispose()
+    yield from photo_environment(tmp_path, request, tmp_path_factory)
 
 
 def _service_call(engine, paths, extractor, callback):

@@ -7,6 +7,7 @@ from datetime import UTC, date, datetime
 import pytest
 
 from fixture_database import copy_migrated_database
+from google_fixtures import _fitbit_identity
 from healthcheck.config import Settings
 from healthcheck.db.engine import create_sqlite_engine, session_scope
 from healthcheck.db.models import GoogleSourceRecord
@@ -64,24 +65,6 @@ def google_database(tmp_path, request, tmp_path_factory):
             yield paths, session, ContentAddressedGooglePayloadStore(paths.root / "artifacts")
     finally:
         engine.dispose()
-
-
-def _fitbit_identity(**overrides) -> GoogleSourceIdentity:
-    values = {
-        "source_kind": GoogleSourceKind.DATA_SOURCE,
-        "source_instance_id": FITBIT_DATASOURCE,
-        "data_source_name": FITBIT_DATASOURCE,
-        "data_source_id": "raw:com.google.heart_rate.bpm:com.fitbit.Fitbit:ABC123",
-        "platform": "fitbit",
-        "recording_method": "automatic",
-        "device_attributed": True,
-        "device_code": "fitbit_air",
-        "device_manufacturer": "Fitbit",
-        "device_model": "Fitbit Air",
-        "device_uid": "ABC123",
-    }
-    values.update(overrides)
-    return GoogleSourceIdentity(**values)
 
 
 def _family_identity(family: str = FAMILY_GOOGLE_WEARABLES) -> GoogleSourceIdentity:

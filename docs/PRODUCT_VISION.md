@@ -150,7 +150,7 @@ weaken those gates.
 <a id="product-decisions--automatic-reviews"></a>
 ### Automatic reviews
 
-Еженедельный дайджест доставляется внешней автоматизацией по воскресеньям в 20:00 МСК; первая доставка — 25.10.2026. Адаптер формирует данные, но не содержит расписания. Месячные и годовые обзоры относятся к «Дальше» в [Wiki](PROJECT_WIKI.md). Неполное покрытие остаётся частью результата.
+Датированный статус доставки дайджеста и оставшиеся месячные/годовые обзоры — в [Wiki](PROJECT_WIKI.md). Адаптер формирует данные, но не содержит расписания. Неполное покрытие остаётся частью результата.
 
 <a id="product-decisions--ad-hoc-investigation"></a>
 ### Ad-hoc investigation
@@ -257,14 +257,15 @@ eligibility, privacy scope, frozen packet and size limits remain binding.
 <a id="owner-interface--observatory-visual-system"></a>
 ### Observatory visual and language system
 
-Интерфейс использует тёмную и светлую темы, боковую навигацию и общие обозначения для источников и состояний. Переключатель «Авто / Тёмная / Светлая» сохраняет выбор оформления в браузере; без JavaScript применяется системная цветовая схема. Цвета не оценивают здоровье. Роли и значения токенов определены в [Architecture](ARCHITECTURE.md#presentation).
+Интерфейс использует тёмную (базовую) и светлую темы, боковую навигацию и общие обозначения для источников и состояний. Переключатель «Авто / Тёмная / Светлая» сохраняет выбор оформления в браузере; без JavaScript применяется системная цветовая схема. Цвета не оценивают здоровье. Роли и значения токенов определены в [Architecture](ARCHITECTURE.md#presentation).
 
 Оболочка и основные страницы используют русский язык; отдельные старые страницы проверки загрузок могут оставаться на английском. Раскрытие в подвале называет режим запуска: в loopback — «Работает локально на этом компьютере», в home-server после входа владельца — «Домашний сервер · вход только для владельца»; дальше в обоих режимах: «Потребительский BIA — не клиническое измерение. Нет диагнозов и утверждений о причинах». В home-server дополнительно доступен выход. Надпись отражает режим текущего запроса, но сама не определяет сетевую доступность и не проверяет настройку home-server.
 
 <a id="owner-interface--visible-evidence-and-request-states"></a>
 ### Visible evidence and request states
 
-Interpretation-changing limitations stay visible. Missing/unknown/unavailable
+Interpretation-changing limitations, including conflict/search limits and incomplete
+periods, stay visible when a disclosure is closed. Missing/unknown/unavailable
 evidence is not zero; a genuine source zero remains a real observation. Loading
 and error describe requests. “No change” needs an explicit comparison, not absent
 evidence. Detailed provenance, hashes, exclusions, algorithms and diagnostics stay
@@ -373,6 +374,17 @@ primary text bounded. Formatting has its own magnitude-sized Decimal context;
 exact native values and units remain in technical disclosure. Missing, invalid,
 wrong-unit and partial states retain their existing meanings.
 
+
+| Value | Current display rule |
+| --- | --- |
+| Ordinary duration | Half-up to whole minute; positive <60 seconds shows `<1 мин`; zero `0 мин`; at ≥3.6e12 seconds scientific approximate hours. |
+| Distance | Meters to km, half-up 0.01; positive rounding to zero shows `<0,01 км`; at ≥1e12 meters scientific approximate km. |
+| Activity number | `owner_number` one decimal using Python formatting; invalid/missing “Не предоставлено”. |
+| Overview Sleep | Human duration formatter; mean preprocessing is defined in [Architecture](ARCHITECTURE.md#formatting-and-visual-system). |
+| Overview Stress/Body Battery and period RHR | Final-only whole-number half-up. |
+| Steps averages, including all-time | Exact integer-ratio half-up to whole steps, grouped narrow-space digits. |
+| Selected-day Stress delta | Unrounded reader result; positive magnitude <0.01 described as less than 0.01, never equal. |
+| Dates/times | Russian month names, retained source wall time/offset/precision; no browser timezone conversion of date-only data. |
 
 <a id="date-and-session-values--verification-meaning"></a>
 ### Verification meaning

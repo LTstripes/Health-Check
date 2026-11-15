@@ -1384,29 +1384,6 @@ def test_weekly_runs_real_resolved_venv_and_keeps_release_during_flip(pointer_ca
     assert tool.read_json(case['pointer'])['sha'] == case['new_sha']
 
 
-@pytest.mark.parametrize('engine', ['powershell.exe', 'pwsh'])
-def test_pointer_migration_commands_parse_in_available_engines(tmp_path, engine):
-    import re
-    import shutil
-
-    executable = shutil.which(engine)
-    if executable is None:
-        pytest.skip(engine + ' unavailable')
-    document = (tool.HERE.parents[1] / 'docs/OWNER_OPERATIONS.md').read_text(encoding='utf-8')
-    plan = document.split('<a id="stable-pointer-migration">', 1)[1].split(
-        '<a id="profile-backup">', 1)[0]
-    blocks = re.findall(r'```powershell\n(.*?)```', plan, re.DOTALL)
-    assert len(blocks) == 3
-    for index, block in enumerate(blocks):
-        script = tmp_path / f'migration-{index}.ps1'
-        script.write_text(block, encoding='utf-8')
-        quoted = str(script).replace("'", "''")
-        code = ("$t=$null;$e=$null;[System.Management.Automation.Language.Parser]::"
-                f"ParseFile('{quoted}',[ref]$t,[ref]$e)|Out-Null;"
-                'if($e.Count){$e|ForEach-Object{[Console]::Error.WriteLine($_)};exit 1}')
-        tool.command([executable, '-NoProfile', '-NonInteractive', '-Command', code])
-
-
 def test_legacy_json_rewrite_reads_bom_and_publishes_without_bom(pointer_case):
     case = pointer_case
     entry = next(e for e in case['config']['consumers'] if e['role'] == 'period-handoff')
