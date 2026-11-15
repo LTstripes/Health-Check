@@ -414,7 +414,32 @@ def preflight(manifest, config, now=None):
             == expected, "manifest_reality_mismatch")
 
 
+def prepare_output_dir(output):
+    directory = Path(output).parent
+    try:
+        require(directory.parent.exists(), "manifest_parent_missing")
+        directory.mkdir(exist_ok=True)
+        require(not any(path.exists() for path in
+                        (Path(output), directory / "manifest.json", directory / "preflight.json")),
+                "candidate_dir_not_fresh")
+        # Check write access without publishing or retaining a receipt.
+        probe = directory / ("." + uuid.uuid4().hex + ".tmp")
+        created = False
+        try:
+            with probe.open("xb") as stream:
+                created = True
+                stream.write(b"\n")
+            probe.unlink()
+            created = False
+        finally:
+            if created:
+                probe.unlink()
+    except OSError:
+        raise Refused("candidate_dir_unwritable") from None
+
+
 def prepare(config_path, target, ci_id, output, force_strict=False):
+    prepare_output_dir(output)
     config_path = absolute(str(Path(config_path).resolve()))
     config = read_json(config_path)
     manifest = candidate(config, target, ci_id, force_strict)

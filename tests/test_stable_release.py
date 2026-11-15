@@ -150,6 +150,70 @@ def prepare(case, strict=False):
                         case["manifest_path"], strict)
 
 
+@pytest.fixture
+def output_dir_case(release_case, monkeypatch):
+    case = release_case
+    case["manifest_path"] = case["root"] / "candidate" / "manifest.json"
+    before = {Path(entry["path"]): Path(entry["path"]).read_bytes()
+              for entry in case["config"]["consumers"]}
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("output directory handling must not touch services")
+
+    monkeypatch.setattr(tool.Runtime, "start", unexpected)
+    monkeypatch.setattr(tool.Runtime, "stop", unexpected)
+    yield case
+    assert all(path.read_bytes() == data for path, data in before.items())
+
+
+@pytest.mark.parametrize("existing", [False, True])
+def test_prepare_accepts_fresh_candidate_directory(output_dir_case, existing):
+    case = output_dir_case
+    assert not case["manifest_path"].parent.exists()
+    if existing:
+        case["manifest_path"].parent.mkdir()
+    assert prepare(case)["new_sha"] == case["new_sha"]
+    assert {p.name for p in case["manifest_path"].parent.iterdir()} == {
+        "manifest.json", "preflight.json"}
+
+
+@pytest.mark.parametrize("failure", ["parent", "manifest", "preflight", "mkdir", "open"])
+def test_prepare_output_directory_refusals(output_dir_case, monkeypatch, failure):
+    case = output_dir_case
+    directory = case["manifest_path"].parent
+    expected = "candidate_dir_unwritable"
+    if failure == "parent":
+        directory = directory / "nested"
+        case["manifest_path"] = directory / "manifest.json"
+        expected = "manifest_parent_missing"
+    elif failure in ("manifest", "preflight"):
+        directory.mkdir()
+        (directory / (failure + ".json")).write_bytes(b"old receipt\r\n")
+        expected = "candidate_dir_not_fresh"
+    before = {p: p.read_bytes() for p in directory.iterdir()} if directory.exists() else {}
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("directory refusal must precede expensive preparation")
+
+    monkeypatch.setattr(tool, "candidate", unexpected)
+    monkeypatch.setattr(tool, "autostart_dry_run", unexpected)
+    if failure in ("mkdir", "open"):
+        original = getattr(Path, failure)
+
+        def denied(path, *args, **kwargs):
+            if path == directory or path.parent == directory:
+                raise PermissionError("synthetic denial")
+            return original(path, *args, **kwargs)
+
+        monkeypatch.setattr(Path, failure, denied)
+    with pytest.raises(tool.Refused, match=f"^{expected}$"):
+        prepare(case)
+    assert ({p: p.read_bytes() for p in directory.iterdir()}
+            if directory.exists() else {}) == before
+    if failure == "parent":
+        assert not directory.parent.exists()
+
+
 AUTOSTART_STUB = r'''
 [CmdletBinding()]
 param([string]$OpsRoot, [switch]$DryRun, [int[]]$DryRunOccupiedPorts=@())
