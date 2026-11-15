@@ -54,7 +54,7 @@
         <p class="overview-value">{{ overview_number(current.value_kg) ~ ' кг' if current and current.value_kg is not none else '—' }}</p>{% if current and current.value_kg is not none %}<p>{{ value_meta(current.source_id, current.observed_date|owner_date) }}</p>{% endif %}
         {% if weight_observed %}
         {{ chart(charts.weight, kind, 'Измерения веса', 'кг') }}
-        {% else %}<p class="overview-qualifier" data-overview-empty="weight">Нет пригодных измерений веса за период. Пропуски — не ноль.</p>{% endif %}
+        {% else %}<p class="overview-qualifier" data-overview-empty="weight">Нет пригодных измерений веса за период.</p>{% endif %}
       {% elif kind == 'sleep' %}
         {% set period_sleep = overview.period_sleep %}
         <div data-overview-period-sleep>

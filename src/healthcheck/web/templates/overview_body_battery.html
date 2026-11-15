@@ -43,6 +43,6 @@
     </div>
   {% if bb.figure and bb.figure.points | selectattr('value', 'ne', none) | list %}
   {{ period_chart(bb.figure, 'body-battery', 'Максимумы Body Battery') }}
-  {% elif selected and selected.search.complete %}<p class="overview-qualifier" data-overview-empty="body-battery">Нет пригодных измерений Body Battery за период. Пропуски — не ноль.</p>{% endif %}
+  {% elif selected and selected.search.complete %}<p class="overview-qualifier" data-overview-empty="body-battery">Нет пригодных измерений Body Battery за период.</p>{% endif %}
 
 </div>
