@@ -490,7 +490,7 @@ def make_strict(case, head="r2"):
     write_json(Path(case["config"]["rehearsal_receipt"]), {
         "status": "PASS", "candidate_sha": case["new_sha"], "profile": case["config"]["profile"],
         "from_schema": "r1", "to_schema": head, "utc": NOW.isoformat(),
-        "recovery_sha256": rp["sha256"]})
+        "recovery_sha256": rp["sha256"], "migrate_seconds": 117})
 
 
 def test_strict_requires_fresh_recovery_and_linked_rehearsal(release_case):
@@ -504,6 +504,232 @@ def test_strict_requires_fresh_recovery_and_linked_rehearsal(release_case):
     write_json(rehearsal, value)
     with pytest.raises(tool.Refused, match="rehearsal_mismatch"):
         prepare(case)
+
+
+@pytest.mark.parametrize("value", [None, True, False, "1800", 59, 7201, 0, -1,
+                                       float("nan"), float("inf"), [], {}])
+def test_prepare_refuses_invalid_migrate_budget(release_case, value):
+    release_case["config"]["migrate_timeout_seconds"] = value
+    with pytest.raises(tool.Refused, match="^invalid_migrate_timeout$"):
+        prepare(release_case)
+
+
+@pytest.mark.parametrize("value", [60, 7200, 1800, 120.5])
+def test_migrate_budget_bounds_recorded_in_manifest(release_case, value):
+    release_case["config"]["migrate_timeout_seconds"] = value
+    # Code-only needs no rehearsal receipt, regardless of the migration budget.
+    manifest = prepare(release_case)
+    assert manifest["route"] == "code-only"
+    assert manifest["migrate_timeout_seconds"] == value
+
+
+@pytest.mark.parametrize("forced", [False, True])
+@pytest.mark.parametrize("seconds,error", [
+    (None, "rehearsal_duration_missing"),
+    (0, "rehearsal_duration_missing"),
+    (-1, "rehearsal_duration_missing"),
+    (True, "rehearsal_duration_missing"),
+    ("117", "rehearsal_duration_missing"),
+    (float("nan"), "rehearsal_duration_missing"),
+    (float("inf"), "rehearsal_duration_missing"),
+    (10 ** 400, "rehearsal_duration_exceeds_budget"),
+    (900.1, "rehearsal_duration_exceeds_budget"),
+    (900, None),
+    (117.5, None),
+])
+def test_strict_rehearsal_duration_gate(release_case, forced, seconds, error):
+    case = release_case
+    make_strict(case, head="r1" if forced else "r2")
+    path = Path(case["config"]["rehearsal_receipt"])
+    rehearsal = tool.read_json(path)
+    if seconds is None:
+        rehearsal.pop("migrate_seconds")
+    else:
+        rehearsal["migrate_seconds"] = seconds
+    write_json(path, rehearsal)
+    if error:
+        with pytest.raises(tool.Refused, match="^" + error + "$"):
+            prepare(case, strict=forced)
+    else:
+        manifest = prepare(case, strict=forced)
+        assert manifest["route"] == "strict"
+        assert manifest["migrate_timeout_seconds"] == 1800
+
+
+def test_rehearsal_gate_uses_configured_budget(release_case):
+    case = release_case
+    make_strict(case)
+    case["config"]["migrate_timeout_seconds"] = 200
+    with pytest.raises(tool.Refused, match="^rehearsal_duration_exceeds_budget$"):
+        prepare(case)
+
+
+@pytest.fixture
+def migrate_process(monkeypatch):
+    """Inject child waits and a clock; never launch a migration or wait in real time."""
+    real_popen = tool.subprocess.Popen
+
+    def install(waits):
+        state = {"clock": 0, "calls": [], "started": False, "returncode": None}
+        pending = iter(waits)
+
+        class Child:
+            def wait(self, timeout):
+                state["calls"].append(("wait", timeout))
+                elapsed, result = next(pending)
+                assert elapsed <= timeout
+                state["clock"] += elapsed
+                if result is None:
+                    raise subprocess.TimeoutExpired("synthetic-migrate", timeout,
+                                                    output=TOKEN, stderr=TOKEN)
+                state["returncode"] = result
+                return result
+
+            def terminate(self):
+                state["calls"].append(("terminate",))
+
+            def kill(self):
+                state["calls"].append(("kill",))
+
+            def poll(self):
+                return state["returncode"]
+
+        def popen(args, **kwargs):
+            if "healthcheck.cli" not in args or "migrate" not in args:
+                return real_popen(args, **kwargs)
+            assert kwargs["stdout"] == kwargs["stderr"] == subprocess.DEVNULL
+            state.update(started=True, args=args, kwargs=kwargs)
+            return Child()
+
+        monkeypatch.setattr(tool.subprocess, "Popen", popen)
+        monkeypatch.setattr(tool.time, "monotonic", lambda: state["clock"])
+        return state
+
+    return install
+
+
+@pytest.mark.parametrize("waits,revision,status,returncode", [
+    ([(600, 0)], None, "completed", 0),
+    ([(1800, None), (1, -15)], "r1", "timeout_not_at_target", -15),
+    ([(1800, None), (10, None), (1, -9)], "r2", "exited_or_timed_out_at_target", -9),
+    ([(1800, None), (1, 0)], "r2", "exited_or_timed_out_at_target", 0),
+    ([(1800, None), (10, None), (10, None)], "r1", "timeout_not_at_target", None),
+    ([(5, 2)], "r1", "failed_not_at_target", 2),
+    ([(5, 2)], "r2", "exited_or_timed_out_at_target", 2),
+    ([(5, 2)], None, "unknown", 2),
+    ([(1800, None), (1, 0)], None, "unknown", 0),
+])
+def test_migrate_observes_child_outcome(monkeypatch, migrate_process,
+                                       waits, revision, status, returncode):
+    state = migrate_process(waits)
+    monkeypatch.setattr(tool, "python", lambda code: "synthetic-python")
+    probes = []
+
+    def probe(code, profile, action):
+        probes.append((code, profile, action))
+        if revision is None:
+            raise tool.Refused("command_failed")
+        return revision
+
+    monkeypatch.setattr(tool, "probe", probe)
+    runtime = tool.Runtime({"profile": "synthetic-profile"})
+    outcome = runtime.migrate({"code": "new-release"}, "r2")
+    assert outcome == {"status": status, "seconds": sum(w[0] for w in waits),
+                       "returncode": returncode, "observed_revision": revision,
+                       "target_head": "r2"}
+    assert probes == ([] if status == "completed" else
+                      [("new-release", "synthetic-profile", "current")])
+    assert state["kwargs"]["cwd"] == "new-release"
+    assert state["kwargs"]["env"]["HEALTHCHECK_DATA_DIR"] == "synthetic-profile"
+    expected = [("wait", 1800)]
+    if waits[0][1] is None:
+        expected += [("terminate",), ("wait", 10)]
+        if len(waits) == 3:
+            expected += [("kill",), ("wait", 10)]
+    assert state["calls"] == expected
+    assert TOKEN not in json.dumps(outcome)
+
+
+def test_migrate_uses_configured_budget(monkeypatch, migrate_process):
+    state = migrate_process([(240, 0)])
+    monkeypatch.setattr(tool, "python", lambda code: "synthetic-python")
+    runtime = tool.Runtime({"profile": "synthetic-profile", "migrate_timeout_seconds": 300})
+    assert runtime.migrate({"code": "new-release"}, "r2")["status"] == "completed"
+    assert state["calls"] == [("wait", 300)]
+
+
+def test_short_commands_retain_120_second_timeout(monkeypatch):
+    def run(args, **kwargs):
+        assert kwargs["timeout"] == 120
+        return subprocess.CompletedProcess(args, 0, b'"r1"', b'')
+
+    monkeypatch.setattr(tool.subprocess, "run", run)
+    monkeypatch.setattr(tool, "python", lambda code: "synthetic-python")
+    assert tool.command(["synthetic-command"]) == '"r1"'
+    assert tool.probe("new-release", "synthetic-profile", "current") == "r1"
+
+
+@pytest.mark.parametrize("waits,revision,status", [
+    ([(600, 0)], None, "completed"),
+    ([(1800, None), (1, -15)], "r1", "timeout_not_at_target"),
+    ([(1800, None), (10, None), (1, -9)], "r2", "exited_or_timed_out_at_target"),
+    ([(5, 2)], "r1", "failed_not_at_target"),
+    ([(5, 2)], None, "unknown"),
+])
+def test_activation_records_migrate_outcome_and_preserves_safe_stop(
+        release_case, monkeypatch, migrate_process, waits, revision, status):
+    case = release_case
+    make_strict(case)
+    manifest = prepare(case)
+    original = {entry["path"]: Path(entry["path"]).read_bytes()
+                for entry in manifest["consumers"]}
+    state = migrate_process(waits)
+    original_probe = tool.probe
+
+    def probe(code, profile, action, *args):
+        if state["started"] and action == "current":
+            assert str(code) == str(case["new_code"])
+            if revision is None:
+                raise tool.Refused("command_failed")
+            return revision
+        return original_probe(code, profile, action, *args)
+
+    monkeypatch.setattr(tool, "probe", probe)
+    runtime = tool.Runtime(case["config"])
+    services = {"running": True, "starts": 0}
+
+    def start(release):
+        services.update(running=True, starts=services["starts"] + 1)
+        return release
+
+    monkeypatch.setattr(runtime, "idle", lambda: None)
+    monkeypatch.setattr(runtime, "smoke", lambda release: None)
+    monkeypatch.setattr(runtime, "stop", lambda release: services.update(running=False))
+    monkeypatch.setattr(runtime, "start", start)
+    monkeypatch.setattr(runtime, "cleanup_started", lambda: None)
+    monkeypatch.setattr(runtime, "finish_stop", lambda: None)
+    if status == "completed":
+        receipt = tool.activate(case["manifest_path"], runtime)
+        assert receipt["status"] == "PASS"
+        assert services == {"running": True, "starts": 1}
+        assert tool.read_json(case["pointer"])["sha"] == case["new_sha"]
+        assert "recovery_hint" not in receipt
+    else:
+        with pytest.raises(tool.Refused, match=(
+                "^migration_attempted_services_stopped_owner_recovery_required$")):
+            tool.activate(case["manifest_path"], runtime)
+        receipt = tool.read_json(case["manifest_path"].parent / "activation.json")
+        assert receipt["status"] == "FAIL" and "rollback" not in receipt
+        assert services == {"running": False, "starts": 0}
+        assert {path: Path(path).read_bytes() for path in original} == original
+        assert receipt["recovery_hint"] == (
+            "revision_at_target_verify_integrity_then_roll_forward"
+            if status == "exited_or_timed_out_at_target"
+            else "restore_recovery_point_or_rerun_migrate")
+    assert receipt["migrate_outcome"] == {
+        "status": status, "seconds": sum(w[0] for w in waits),
+        "returncode": waits[-1][1], "observed_revision": revision, "target_head": "r2"}
+    assert TOKEN not in json.dumps(receipt)
 
 
 def test_atomic_replace_keeps_original_bytes(tmp_path):
@@ -622,12 +848,14 @@ class SyntheticRuntime(tool.Runtime):
         if self.fail_after_first_stop:
             raise tool.Refused("synthetic_failure_after_stop")
 
-    def migrate(self, release):
+    def migrate(self, release, target_head):
         self.migrations += 1
         with sqlite3.connect(Path(self.config["profile"]) / "healthcheck.db") as db:
             db.execute("UPDATE alembic_version SET version_num='r2'")
-        if self.migration_fails:
-            raise tool.Refused("synthetic_partial_migration")
+        return {"status": "exited_or_timed_out_at_target" if self.migration_fails else "completed",
+                "seconds": 1, "returncode": 1 if self.migration_fails else 0,
+                "observed_revision": "r2" if self.migration_fails else None,
+                "target_head": target_head}
 
 
 @pytest.fixture

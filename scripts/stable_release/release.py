@@ -12,6 +12,7 @@ import contextlib
 import ctypes
 import hashlib
 import json
+import math
 import os
 import re
 import subprocess
@@ -31,6 +32,7 @@ CONSUMERS = {
 }
 SHA = re.compile(r"[0-9a-f]{40}")
 HASH = re.compile(r"[0-9a-f]{64}")
+MIGRATE_STOP_GRACE_SECONDS = 10
 
 
 class Refused(RuntimeError):
@@ -125,6 +127,13 @@ def classify(changed_paths, current, head, force_strict=False):
     return ("strict", reasons) if reasons else ("code-only", ["schema_and_models_unchanged"])
 
 
+def migrate_timeout(config):
+    value = config.get("migrate_timeout_seconds", 1800)
+    require(type(value) in (int, float) and 60 <= value <= 7200,
+            "invalid_migrate_timeout")
+    return value
+
+
 def recovery(config, route, old_schema, target, head, now):
     receipt = read_json(config["recovery_receipt"])
     required = {"path", "utc", "sha256", "schema", "profile", "status", "verified"}
@@ -149,6 +158,11 @@ def recovery(config, route, old_schema, target, head, now):
                 "migration_rehearsal_mismatch")
         require(timedelta(0) <= now - utc(rehearsal["utc"]) <= timedelta(hours=24),
                 "migration_rehearsal_expired_or_future")
+        seconds = rehearsal.get("migrate_seconds")
+        require(type(seconds) in (int, float) and seconds > 0
+                and (type(seconds) is int or math.isfinite(seconds)),
+                "rehearsal_duration_missing")
+        require(seconds <= migrate_timeout(config) / 2, "rehearsal_duration_exceeds_budget")
     return {k: receipt[k] for k in sorted(required | ({"candidate_sha"} & receipt.keys()))}
 
 
@@ -296,6 +310,7 @@ def autostart_dry_run(config, manifest, *, live=False):
 
 def candidate(config, target, ci_id, force_strict=False, now=None):
     now = now or datetime.now(UTC)
+    budget = migrate_timeout(config)
     require(SHA.fullmatch(target) is not None, "full_target_sha_required")
     require(re.fullmatch(r"[1-9][0-9]*(?:/attempts/[1-9][0-9]*)?", ci_id) is not None,
             "invalid_ci_run_id")
@@ -375,6 +390,7 @@ def candidate(config, target, ci_id, force_strict=False, now=None):
     return {"format": 1, "old_sha": old["sha"], "new_sha": target, "profile": str(profile),
             "route": route, "reasons": reasons, "force_strict": force_strict,
             "current_revision": current, "target_head": head, "recovery_point": rp,
+            "migrate_timeout_seconds": budget,
             "ci_id": ci_id, "old": dict(old, ui_binding=old_ui,
                                        mcp_binding=config["old_mcp_binding"]),
             "new": new, "rollback_target": old, "active_pointer": str(pointer),
@@ -768,10 +784,48 @@ class Runtime:
                 time.sleep(.2)
         raise Refused("service_smoke_timeout:" + reason)
 
-    def migrate(self, release):
-        command([python(release["code"]), "-I", "-B", "-m", "healthcheck.cli", "migrate",
+    def migrate(self, release, target_head):
+        budget = migrate_timeout(self.config)
+        started = time.monotonic()
+        child, returncode, timed_out = None, None, False
+        try:
+            child = subprocess.Popen(
+                [python(release["code"]), "-I", "-B", "-m", "healthcheck.cli", "migrate",
                  "--data-dir", self.config["profile"]], cwd=release["code"],
-                env=dict(os.environ, HEALTHCHECK_DATA_DIR=self.config["profile"]))
+                env=dict(os.environ, HEALTHCHECK_DATA_DIR=self.config["profile"]),
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                creationflags=0x08000000 if os.name == "nt" else 0)
+            try:
+                returncode = child.wait(timeout=budget)
+            except subprocess.TimeoutExpired:
+                timed_out = True
+                child.terminate()
+                try:
+                    returncode = child.wait(timeout=MIGRATE_STOP_GRACE_SECONDS)
+                except subprocess.TimeoutExpired:
+                    child.kill()
+                    returncode = child.wait(timeout=MIGRATE_STOP_GRACE_SECONDS)
+        except (Refused, OSError, subprocess.TimeoutExpired):
+            # A launch/stop failure is still an attempted migration, never a retry.
+            if child is not None:
+                returncode = child.poll()
+        seconds = round(time.monotonic() - started, 3)
+        observed = None
+        if returncode == 0 and not timed_out:
+            status = "completed"
+        else:
+            try:
+                observed = probe(release["code"], self.config["profile"], "current")
+                require(isinstance(observed, str) and bool(observed), "revision_probe_invalid")
+            except (Refused, OSError, ValueError):
+                observed, status = None, "unknown"
+            else:
+                if observed == target_head:
+                    status = "exited_or_timed_out_at_target"
+                else:
+                    status = "timeout_not_at_target" if timed_out else "failed_not_at_target"
+        return {"status": status, "seconds": seconds, "returncode": returncode,
+                "observed_revision": observed, "target_head": target_head}
 
 
 def activate(manifest_path, runtime=None):
@@ -800,6 +854,16 @@ def activate(manifest_path, runtime=None):
         finally:
             record["seconds"] = round(time.monotonic() - started, 3)
 
+    def migrate():
+        outcome = runtime.migrate(manifest["new"], manifest["target_head"])
+        receipt["migrate_outcome"] = outcome
+        if outcome["status"] != "completed":
+            receipt["recovery_hint"] = (
+                "revision_at_target_verify_integrity_then_roll_forward"
+                if outcome["status"] == "exited_or_timed_out_at_target"
+                else "restore_recovery_point_or_rerun_migrate")
+            raise Refused("migrate_" + outcome["status"])
+
     # Lock scope covers validation, stop, publication, smoke AND rollback.
     with autostart_lock(manifest_path.parent / ".activation.lock",
                         config.get("autostart_mutex", "Local\\HealthCheckAutostart")), \
@@ -820,7 +884,7 @@ def activate(manifest_path, runtime=None):
             if manifest["route"] == "strict":
                 # Even a failed migration may have committed partial SQLite DDL.
                 migration_attempted = True
-                stage("migrate", lambda: runtime.migrate(manifest["new"]))
+                stage("migrate", migrate)
             else:
                 stage("revision_without_migration", lambda: require(
                     probe(manifest["new"]["code"], config["profile"], "current")
