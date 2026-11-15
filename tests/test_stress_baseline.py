@@ -741,9 +741,10 @@ def test_source_calendar_boundary_respects_dst(day, expected):
 
 def test_unknown_midnight_and_ambiguous_midnight_are_conservative():
     assert adapter._day_end(date(2018, 11, 3), ZoneInfo("America/Sao_Paulo")) is None
-    # Havana repeats midnight; completion must use the second midnight.
-    assert adapter._day_end(date(2026, 10, 31), ZoneInfo("America/Havana")) == datetime(
-        2026, 11, 1, 5, tzinfo=UTC
+    # Havana repeated midnight on 2025-11-02; completion must use the second midnight.
+    # A past transition keeps the case stable across tzdata releases (2026.6 changed 2026).
+    assert adapter._day_end(date(2025, 11, 1), ZoneInfo("America/Havana")) == datetime(
+        2025, 11, 2, 5, tzinfo=UTC
     )
 
 
