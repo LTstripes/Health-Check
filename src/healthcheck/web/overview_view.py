@@ -26,6 +26,8 @@ from healthcheck.web.garmin_training_overview import training_overview_for_selec
 from healthcheck.web.owner_presentation import owner_duration, owner_number
 from healthcheck.web.sleep_view import google_vitals_view
 
+MAX_OVERVIEW_GARMIN_VALUE_ROWS = 16384
+
 # code, source capability, stored unit, Owner meaning
 GARMIN_OVERVIEW_METRICS = (
     ("resting_heart_rate_bpm", "resting_heart_rate", "bpm", "Пульс в покое"),
@@ -88,6 +90,7 @@ def read_overview_values(
     google_view["window_limited"] = google_start != start
     garmin: dict[str, Any] = {}
     technical: list[dict[str, Any]] = []
+    garmin_bound_exceeded = False
     if selected_id:
         rows = session.execute(
             select(GarminSourceRecord, GarminRecordMetric)
@@ -99,8 +102,19 @@ def read_overview_values(
                 GarminSourceRecord.source_local_date <= end,
                 GarminRecordMetric.metric_code.in_([item[0] for item in GARMIN_OVERVIEW_METRICS]),
             )
+            .order_by(
+                GarminSourceRecord.source_local_date, GarminSourceRecord.id, GarminRecordMetric.id,
+            )
+            .limit(MAX_OVERVIEW_GARMIN_VALUE_ROWS + 1)
         ).all()
+        garmin_bound_exceeded = len(rows) > MAX_OVERVIEW_GARMIN_VALUE_ROWS
         for code, capability, unit, label in GARMIN_OVERVIEW_METRICS:
+            if garmin_bound_exceeded:
+                garmin[code] = {
+                    "label": label, "state": "unavailable", "value": None, "date": None,
+                    "note": "Garmin: слишком много записей за период; значение не показано.",
+                }
+                continue
             candidates = [
                 (record, metric) for record, metric in rows
                 if overview_metric_matches(record, metric, code=code, capability=capability)
@@ -147,6 +161,7 @@ def read_overview_values(
             } for r, m in candidates)
     return {
         "google": google_view, "garmin": garmin,
+        "garmin_bound_exceeded": garmin_bound_exceeded,
         "training": training_overview_for_selection(
             session, source_selection={"selected_source_id": selected_id}, activity_limit=5,
         ),
