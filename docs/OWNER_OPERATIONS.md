@@ -23,7 +23,7 @@ completed-day and Google Steps catch-up policies remain fixed; stored dates are 
 | Run MCP | [MCP service](#mcp-service) | Explicit existing profile, host/auth/connection decision |
 | Run protected home UI | [Home-server setup](#home-server-setup) | Separate approval for TLS trust, real credentials, bind and firewall; no public exposure |
 | Use or retire a task checkout | [Lifecycle](#workspace-lifecycle), [v2 retirement](#workspace-retirement) | Actual accepted installed consumer, current claim and separate cleanup authority |
-| Install accepted code on Stable | [Code-only fast path](#code-only-stable-updates) or [backup/migration rehearsal](#release-preflight-2026-10-22) | Explicit Owner authorization, compatibility classification, actual loaded-code/profile proof |
+| Install accepted code on Stable | [Code-only fast path](#code-only-stable-updates) or [strict tooling](#stable-release-tooling-v1) with [backup/restore](#profile-backup) | Explicit Owner authorization, compatibility classification, actual loaded-code/profile proof |
 
 
 <a id="code-only-stable-updates"></a>
@@ -409,258 +409,12 @@ tool guide for receipt schemas, process identity checks and retry/crash limits.
 <a id="stable-pointer-migration"></a>
 ### One-time pointer-consumer migration (Owner execution only)
 
-This is an unexecuted plan, based on the supplied read-only reference files, not
-a current machine read-back. Use an accepted v2 tooling checkout and a separately
-installed Python 3.12+ bootstrap whose path does not name a release. Replace the
-three `<...>` inputs below before running. The task names and Ops paths below
-match those references. Inspect the actual scheduler action read-back first; an
-unexpected file/action is a stop for reconciliation, not permission to guess.
-Both Windows PowerShell 5.1 and pwsh 7 support these commands. Keep the same shell
-session/variables for verification and rollback. Do this with no active refresh,
-backup, release activation or service autostart; disabling a task does not stop an
-already running child. This migration does not start/stop services or alter data.
-
-Exact changes:
-
-| Local consumer | Before | After |
-| --- | --- | --- |
-| `ops\owner-refresh-scheduled.ps1` | Embedded checkout/Python/HEAD/SHA | Stable entry/config wrapper; same refresh arguments/logging |
-| `ops\maintenance\run-health-weekly.ps1` | Release allowlist and embedded SHA | Stable entry/config wrapper; CheckOnly/DryRun resolve only |
-| `ops\maintenance\health-data-only-backup.py` | Literal PROFILE/SHA; native package CODE | Pinned parent environment PROFILE/CODE/SHA; existing native-code/HEAD checks retained |
-| `ops\maintenance\active-code.private.json` | No MCP field | Same installed release plus validated `mcp_binding` |
-| Both `assistant-*-read-*\parent-handoff.private.json` | Release-specific live instructions | Stable resolver instructions; existing proofs/identity fields explicitly historical |
-| `ops\assistant-weekly-read-488\invocation-recipe.txt` | Literal Python/Binding/SHA header | Stable resolver header, existing digest/delivery rules retained |
-| `ops\Start-HealthCheckAtLogon.ps1` | UI pointer plus MCP path parsed from recipe | UI and MCP from the same pointer snapshot; BOM-free fresh JSON |
-| Owner refresh + weekly backup task actions | Pinned PS runners (inspect exported actions) | Stable bootstrap + consumers.py + private config; WorkingDirectory `ops\stable-release` |
-
-The logon task action stays unchanged: its existing script is migrated in place.
-The stable tooling files and consumer config are installed once under
-`D:\HealthCheck\ops\stable-release`; future releases change only the pointer for
-migrated consumers. Recovery/rehearsal/CI gates and exact MCP reenrollment remain.
-
-```powershell
-$ErrorActionPreference = 'Stop'
-$source = 'D:\<accepted-tooling-checkout>\scripts\stable_release'
-$bootstrap = 'C:\<standalone-Python-3.12-or-later>\python.exe'
-$releaseConfig = 'D:\HealthCheck\ops\<release-config>.private.json'
-$ops = 'D:\HealthCheck\ops'
-$toolHome = Join-Path $ops 'stable-release'
-$entry = Join-Path $toolHome 'consumers.py'
-$consumerConfig = Join-Path $toolHome 'consumers.private.json'
-$migration = Join-Path $ops ('pointer-migration-' + [DateTime]::UtcNow.ToString('yyyyMMddTHHmmssfffffffZ'))
-$utf8 = New-Object Text.UTF8Encoding($false)
-function Write-Utf8([string]$Path, [string]$Text) {
-    # In-place writes preserve existing file ACLs; no Set-Content encoding variance.
-    [IO.File]::WriteAllText($Path, $Text, $utf8)
-}
-function Replace-Once([string]$Text, [string]$Old, [string]$New) {
-    if ([regex]::Matches($Text, [regex]::Escape($Old)).Count -ne 1) {
-        throw 'reference drift: expected exactly one replacement; restore before retry'
-    }
-    return $Text.Replace($Old, $New)
-}
-if ($source.Contains('<') -or $bootstrap.Contains('<') -or $releaseConfig.Contains('<')) {
-    throw 'Replace the three private-path inputs first'
-}
-& $bootstrap -I -B -c 'import sys; assert sys.version_info >= (3,12)'
-if ($LASTEXITCODE -ne 0) { throw 'Bootstrap unavailable' }
-if (Test-Path -LiteralPath $toolHome) { throw 'Tooling destination exists: reconcile first' }
-$tasks = @(
-    Get-ScheduledTask -TaskName 'Health-Check owner refresh'
-    Get-ScheduledTask -TaskName 'Health-Check-weekly-data-backup'
-)
-$tasks | ForEach-Object { $_.Actions | Select-Object Execute,Arguments,WorkingDirectory }
-if (@($tasks | Where-Object { $_.State -eq 'Running' -or $_.Actions.Count -ne 1 }).Count) {
-    throw 'Running task or unexpected action count'
-}
-# Confirm separately that no child writer or activation is active before continuing.
-[void][IO.Directory]::CreateDirectory($migration)
-$files = @(
-    (Join-Path $ops 'owner-refresh-scheduled.ps1'),
-    (Join-Path $ops 'maintenance\run-health-weekly.ps1'),
-    (Join-Path $ops 'maintenance\health-data-only-backup.py'),
-    (Join-Path $ops 'maintenance\active-code.private.json'),
-    (Join-Path $ops 'assistant-period-read-507\parent-handoff.private.json'),
-    (Join-Path $ops 'assistant-weekly-read-488\parent-handoff.private.json'),
-    (Join-Path $ops 'assistant-weekly-read-488\invocation-recipe.txt'),
-    (Join-Path $ops 'Start-HealthCheckAtLogon.ps1'),
-    $releaseConfig
-)
-for ($i=0; $i -lt $files.Count; $i++) {
-    [IO.File]::WriteAllBytes((Join-Path $migration "file-$i.before"), [IO.File]::ReadAllBytes($files[$i]))
-}
-for ($i=0; $i -lt $tasks.Count; $i++) {
-    Write-Utf8 (Join-Path $migration "task-$i.before.xml") (Export-ScheduledTask -TaskName $tasks[$i].TaskName -TaskPath $tasks[$i].TaskPath)
-    Disable-ScheduledTask -InputObject $tasks[$i] | Out-Null
-}
-[void][IO.Directory]::CreateDirectory($toolHome)
-foreach ($name in @('consumers.py','release.py','probe.py')) {
-    Copy-Item -LiteralPath (Join-Path $source $name) -Destination (Join-Path $toolHome $name)
-}
-Copy-Item -LiteralPath (Join-Path $source 'consumers.example.json') -Destination $consumerConfig
-$pointer = $files[3]
-$p = Get-Content -LiteralPath $pointer -Raw -Encoding UTF8 | ConvertFrom-Json
-$recipe = Get-Content -LiteralPath $files[6] -Raw -Encoding UTF8
-$matches = [regex]::Matches($recipe, '(?m)^Binding:\s*(.+?)\s*$')
-if ($matches.Count -ne 1) { throw 'Expected one existing recipe binding' }
-$p | Add-Member -NotePropertyName mcp_binding -NotePropertyValue $matches[0].Groups[1].Value.Trim() -Force
-Write-Utf8 $pointer ($p | ConvertTo-Json -Depth 30)
-& $bootstrap -I -B $entry resolve-active --config $consumerConfig
-if ($LASTEXITCODE -ne 0) { throw 'Installed pointer enrollment failed; roll back' }
-
-# Adapt the existing backup only; keep its archive/filter/retention implementation.
-$backup = [IO.File]::ReadAllText($files[2])
-$oldProfile = "PROFILE = Path(r'D:\HealthCheck\stable')"
-$backup = Replace-Once $backup $oldProfile "PROFILE = Path(os.environ['HEALTHCHECK_DATA_DIR'])"
-$oldSha = "SHA = '$($p.sha)'"
-$backup = Replace-Once $backup $oldSha "SHA = os.environ['HEALTHCHECK_RELEASE_SHA']"
-$backup = Replace-Once $backup 'CODE = native._repository_root()' @'
-CODE = native._repository_root()
-if CODE.resolve() != Path(os.environ['HEALTHCHECK_RELEASE_CODE']).resolve():
-    raise RuntimeError('producer-code-mismatch')
-'@
-Write-Utf8 $files[2] $backup
-
-# Stable wrappers preserve the old manual PS entry points. Scheduled tasks below
-# invoke Python directly. No release-specific executable remains in either action.
-$wrapper = @'
-param([switch]$CheckOnly,[switch]$DryRun)
-$ErrorActionPreference = 'Stop'
-$a = @('-I','-B','__ENTRY__','__ACTION__','--config','__CONFIG__')
-if ($CheckOnly -or $DryRun) { $a += '--check-only' }
-& '__BOOTSTRAP__' @a
-exit $LASTEXITCODE
-'@
-$wrapper = $wrapper.Replace('__ENTRY__', $entry.Replace("'","''")).Replace('__CONFIG__', $consumerConfig.Replace("'","''")).Replace('__BOOTSTRAP__', $bootstrap.Replace("'","''"))
-Write-Utf8 $files[0] ($wrapper.Replace('__ACTION__','run-owner-refresh'))
-Write-Utf8 $files[1] ($wrapper.Replace('__ACTION__','run-weekly-backup'))
-
-# Retain semantic/delivery instructions after the old release-specific header.
-$body = [regex]::Replace($recipe, '(?m)^(CURRENT OPERATOR RECIPE:|Python:|Binding:)[^\r\n]*\r?\n', '')
-$resolverLine = '& "' + $bootstrap + '" -I -B "' + $entry + '" resolve-active --config "' + $consumerConfig + '"'
-$header = @"
-CURRENT OPERATOR RECIPE: resolve active Stable once per invocation; fail closed.
-Resolver: $resolverLine
-Require exit 0; parse the entire JSON snapshot. Use its python and mcp_binding
-with its sha/profile/ui_binding; keep that snapshot for the entire invocation.
-Never reuse a historical handoff SHA, Python path or Binding filename.
-"@
-Write-Utf8 $files[6] ($header + "`r`n" + $body)
-foreach ($handoffPath in @($files[4],$files[5])) {
-    $h = Get-Content -LiteralPath $handoffPath -Raw -Encoding UTF8 | ConvertFrom-Json
-    $descriptor = [ordered]@{
-        executable=$bootstrap
-        argv=@('-I','-B',$entry,'resolve-active','--config',$consumerConfig)
-        policy='Require exit 0; pin complete JSON per invocation; never fall back.'
-        historical_identity_fields=@('installed_code_sha','code_sha','python','binding','binding_sha256','new_binding','invocation_recipe_sha256')
-        historical_evidence='Existing identity/proof/status fields describe past runs, not active release readiness.'
-    }
-    $h | Add-Member -NotePropertyName active_release_resolver -NotePropertyValue $descriptor -Force
-    $h | Add-Member -NotePropertyName future_calls -NotePropertyValue $resolverLine -Force
-    $h | Add-Member -NotePropertyName deployment_change_policy -NotePropertyValue 'Resolve the active pointer once; exact binding reenrollment and validation remain mandatory.' -Force
-    Write-Utf8 $handoffPath ($h | ConvertTo-Json -Depth 40)
-}
-
-# Autostart already snapshots the pointer. Stop parsing the now-stable recipe.
-$logon = [IO.File]::ReadAllText($files[7])
-$oldLookup = @'
-        $recipe=Get-Content -LiteralPath (Join-Path $OpsRoot 'assistant-weekly-read-488\invocation-recipe.txt') -Raw
-        $match=[regex]::Match($recipe,'(?m)^Binding:\s*(.+?)\s*$')
-        if(-not $match.Success){throw 'FAIL: MCP binding absent from recipe'}
-        $assistant=$match.Groups[1].Value.Trim()
-'@
-$logon = Replace-Once ($logon.Replace("`r`n","`n")) ($oldLookup.Replace("`r`n","`n")) '        $assistant=$a.mcp_binding'
-$oldGuard = "if((Split-Path -Parent `$a.ui_start_script) -ne `$releaseOps -or -not (Test-Path -LiteralPath `$a.ui_start_script)){throw 'FAIL: release StartStable missing/misbound'}"
-$newGuard = "if(-not (Test-Path -LiteralPath `$a.ui_start_script -PathType Leaf)){throw 'FAIL: release StartStable missing'}"
-$logon = Replace-Once $logon $oldGuard $newGuard
-$logon = Replace-Once $logon 'Text.UTF8Encoding($true)' 'Text.UTF8Encoding($false)'
-Write-Utf8 $files[7] $logon
-
-# Migration declaration: all six nonpointer consumers now use the stable contract.
-$c = Get-Content -LiteralPath $releaseConfig -Raw -Encoding UTF8 | ConvertFrom-Json
-foreach ($e in $c.consumers) {
-    if ($e.role -ne 'active-pointer') {
-        $e | Add-Member -NotePropertyName mode -NotePropertyValue 'pointer-reading' -Force
-        $e.PSObject.Properties.Remove('replacements')
-    }
-}
-Write-Utf8 $releaseConfig ($c | ConvertTo-Json -Depth 40)
-$actions = @('run-owner-refresh','run-weekly-backup')
-for ($i=0; $i -lt $tasks.Count; $i++) {
-    $arguments = '-I -B "' + $entry + '" ' + $actions[$i] + ' --config "' + $consumerConfig + '"'
-    $action = New-ScheduledTaskAction -Execute $bootstrap -Argument $arguments -WorkingDirectory $toolHome
-    Set-ScheduledTask -TaskName $tasks[$i].TaskName -TaskPath $tasks[$i].TaskPath -Action $action | Out-Null
-}
-# Leave tasks disabled until the following checks and Owner live gate are complete.
-```
-
-Verification commands (read-only/check-only; no backup/provider calls):
-
-```powershell
-& $bootstrap -I -B $entry resolve-active --config $consumerConfig
-if ($LASTEXITCODE -ne 0) { throw 'Resolver failed' }
-& $bootstrap -I -B $entry run-owner-refresh --config $consumerConfig --check-only
-if ($LASTEXITCODE -ne 0) { throw 'Refresh preflight failed' }
-& $bootstrap -I -B $entry run-weekly-backup --config $consumerConfig --check-only
-if ($LASTEXITCODE -ne 0) { throw 'Weekly preflight failed' }
-foreach ($script in @($files[0],$files[1],$files[7])) {
-    $tokens=$null; $errors=$null
-    [void][System.Management.Automation.Language.Parser]::ParseFile($script,[ref]$tokens,[ref]$errors)
-    if ($errors.Count) { throw 'PowerShell parse failed' }
-}
-foreach ($script in @($files[0],$files[1])) {
-    & $script -CheckOnly
-    if ($LASTEXITCODE -ne 0) { throw 'Compatibility wrapper preflight failed' }
-}
-foreach ($task in $tasks) {
-    $readback = Get-ScheduledTask -TaskName $task.TaskName -TaskPath $task.TaskPath
-    $readback.Actions | Select-Object Execute,Arguments,WorkingDirectory
-    if ($readback.Actions[0].Execute -ne $bootstrap -or $readback.Actions[0].WorkingDirectory -ne $toolHome) {
-        throw 'Task action read-back mismatch'
-    }
-}
-# Do not run refresh/backup/autostart as a check-only substitute. With separate
-# Owner authority, verify one real refresh and weekly backup, their child
-# interpreter/SHA/profile and normal receipts; verify UI/MCP after the next
-# authorized restart and have the assistant executor confirm resolver support.
-# Re-enable only tasks that were enabled in the exported original XML:
-for ($i=0; $i -lt $tasks.Count; $i++) {
-    [xml]$xml = [IO.File]::ReadAllText((Join-Path $migration "task-$i.before.xml"))
-    if ($xml.Task.Settings.Enabled -eq 'true') {
-        Enable-ScheduledTask -TaskName $tasks[$i].TaskName -TaskPath $tasks[$i].TaskPath | Out-Null
-    }
-}
-```
-
-One-time migration rollback (before any subsequent activation; otherwise use the
-release's reviewed rollback evidence first). Keep tasks disabled and verify no
-writer is running before restoring. Restore exact file bytes and task XML; retain
-the newly installed directory and migration backups for diagnosis. No deletion,
-database restore or service stop/start is part of this rollback:
-
-```powershell
-foreach ($task in $tasks) {
-    Disable-ScheduledTask -TaskName $task.TaskName -TaskPath $task.TaskPath | Out-Null
-    if ((Get-ScheduledTask -TaskName $task.TaskName -TaskPath $task.TaskPath).State -eq 'Running') {
-        throw 'Wait for the exact running child before rollback'
-    }
-}
-for ($i=0; $i -lt $files.Count; $i++) {
-    [IO.File]::WriteAllBytes($files[$i], [IO.File]::ReadAllBytes((Join-Path $migration "file-$i.before")))
-}
-for ($i=0; $i -lt $tasks.Count; $i++) {
-    $xmlText = [IO.File]::ReadAllText((Join-Path $migration "task-$i.before.xml"))
-    Register-ScheduledTask -TaskName $tasks[$i].TaskName -TaskPath $tasks[$i].TaskPath -Xml $xmlText -Force | Out-Null
-    (Get-ScheduledTask -TaskName $tasks[$i].TaskName -TaskPath $tasks[$i].TaskPath).Actions |
-        Select-Object Execute,Arguments,WorkingDirectory
-}
-for ($i=0; $i -lt $files.Count; $i++) {
-    if ((Get-FileHash -LiteralPath $files[$i]).Hash -ne
-        (Get-FileHash -LiteralPath (Join-Path $migration "file-$i.before")).Hash) {
-        throw 'Rollback byte verification failed'
-    }
-}
-```
+**14.11.2026:** the one-time pointer-consumer migration was completed (Integrator
+record; releases since then switch only the pointer). Full
+commands, verification and one-time rollback remain in the [exact historical plan](https://github.com/LTstripes/Health-Check/blob/320ee4aaaa7f70ee0010c30d652fc20bbfe1b65d/docs/OWNER_OPERATIONS.md#stable-pointer-migration).
+The tool README links here for that archive, not for reapplying migration at each
+release. Current prepare/activate and recovery are described [above](#stable-release-tooling-v1);
+the following ordinary release rollback and local-executor requirements remain current.
 
 Normal **release rollback after migration** only restores the active pointer's
 previous bytes (plus runtime restart/verification), with no migrated consumer
@@ -843,170 +597,16 @@ uv run --locked pytest tests/test_profile_backup.py::test_large_sparse_profile_a
 <a id="release-preflight-2026-10-22"></a>
 ## Release rehearsal, migration and rollback — 22 October 2026
 
-This dated **migration-grade** procedure is historical unless the current
-data-affecting release explicitly selects it. Compatible code-only releases use
-[the short route](#code-only-stable-updates), without a full profile clone.
-
-[Wiki scope/release notes](https://github.com/LTstripes/Health-Check/blob/fbab16c1229f4362a7a7e42e2ca9fd73c3113ee5/docs/PROJECT_WIKI.md#release-2026-10-22) and
-[tracker #479](https://github.com/LTstripes/Health-Check/issues/479) own current status.
-This is a prepared runbook. **No real-profile backup, restore, migration, Stable
-deployment, provider request or release/tag publication was executed by this docs
-task.** Operations below require an assignment with exact private paths. Examples
-alone grant no authority.
-
-**Public closeout - 24 October:** [Health-Check v0.1.0](https://github.com/LTstripes/Health-Check/releases/tag/v0.1.0)
-is published at `6f3deeb47366befdfeee9760553ace560a7312ea`. The
-[23 October Owner authorization](https://github.com/LTstripes/Health-Check/issues/479#issuecomment-6373171627)
-and [Wiki source/CI/scope pointers](PROJECT_WIKI.md#current-canonical-state) record
-the public decision and released code. Publication does not prove a loaded runtime;
-current operational receipts remain private. Failed process PR #514 is excluded;
-future interface compactness is backlog #515. No new provider access, transport,
-automatic delivery or automatic history rewrite is implied.
-
-Historical rehearsal and gate records follow unchanged. Their earlier NO-GO and
-pending-UAT wording belongs to those dated candidates, not the later publication.
-
-The later separately authorized [technical rehearsal receipt](https://github.com/LTstripes/Health-Check/issues/479#issuecomment-6320839634)
-records backup/verify/restore, copy-only migration/integrity/FK/artifact closure,
-recovery and guarded offline UI PASS for candidate
-`6c82874efa6494d5ad1d9d6e51f8d962050f8888`. That evidence remains specific to that
-candidate. Temporary process guards altered outbound/decryption behavior and are
-recorded in its provenance; the run was not unrestricted runtime or Owner UAT.
-Original persistent-file fingerprints passed, while absence of the Stable process
-was recorded separately; Stable was not started. A later audit correction does not
-inherit an old candidate's code/UI result. The audit correction used synthetic
-validation; this historical receipt does not authorize a new real-profile operation.
-The #487/#489 quality corrections add no database migration or automatic raw/history
-replay. The supported schema ancestry below is unchanged; this does not turn the
-older candidate's runtime/UI rehearsal into a new-candidate pass.
-The final targeted audit returned NO-GO for old code `303450b`. Its #484/#485
-follow-up [#491](https://github.com/LTstripes/Health-Check/pull/491) completed exact
-review/CI/post-main gates on canonical `430a11e`. A separately attributed
-[Owner-supplied recheck](https://github.com/LTstripes/Health-Check/issues/479#issuecomment-6347157693)
-reports both high findings CLOSED and 55 unique synthetic checks PASS, with GO
-limited to isolated-copy preparation. That separately authorized preparation
-completed on exact `430a11e`; its [technical receipt](https://github.com/LTstripes/Health-Check/issues/479#issuecomment-6348040813)
-does not establish acceptance of the UI. The Owner ended UAT with UX NOT ACCEPTED;
-release #479 remains NO-GO pending repeat acceptance of the corrected presentation.
-The approved primary UX slices are now engineering accepted through #496, #497
-and #498: product-code baseline `c1295b69e16be62d20b4e2a6d491d756a35e8302`,
-tree `7c80ea0c96df90029439360d0edfa038b27afba8`; [latest post-main](https://github.com/LTstripes/Health-Check/actions/runs/39872257163)
-verified 5,622 passed / three declared skips, original ZIP and official validators.
-These presentation/summary changes add no schema migration or automatic replay.
-#380 wider-window capacity remains blocked and its new controls are not included.
-Repeat Owner UAT and a separately bound new candidate/profile/runtime remain
-required; the retained 430a11e UAT stays unchanged. Preserve old receipts without
-relabeling their code, process-guard provenance or test scope. Documentation gates
-and descendants are recorded separately in #479; none authorize profile writes.
-
-Forward v4 sleep metadata preserves independently parsed summary boundaries with
-or without phases. It does not recover lost End values from old typed v3 rows.
-Scalar validity and a proven duration/boundary check are separate; missing legacy
-boundary metadata must be disclosed as unverified, never guessed or silently
-reconstructed by raw-body reads. New normalization/offline-reprocess controls are
-synthetic engineering evidence, not authority to replay an Owner profile. Historical
-frozen packets retain their original rule/version/eligibility and are not rewritten.
-The Owner chose to retain scalar-valid old nights in calculations with the
-"boundaries not checked" disclosure. No night is removed solely for absent saved
-bounds; negatives and proven contradictions remain excluded. Receipts must state
-which new/reprocessed data has independent typed bounds and which old rows cannot
-prove TST <= session, without claiming complete retrospective validation.
-
-### Candidate and recovery point
-
-1. Freeze one full accepted main SHA/tree. Read live issues/PRs, independent review
-   and complete same-attempt exact candidate/main CI under
-   [Development](DEVELOPMENT_PROCESS.md#ci-gates). Reconcile target movement; never
-   deploy a moving main. Record current installed code/profile/process binding and
-   actual read-only schema identity privately.
-   Release #479 additionally requires the P1 sleep corrections #483/#484 and the
-   approved Garmin corrections #485/#486 to complete their review/exact-CI gates,
-   including targeted pipeline, UI and export regressions. Link their new exact
-   outcomes; preserve the older rehearsal as older evidence. These quality fixes
-   do not authorize raw/history replay, OAuth work or a new profile migration.
-2. Clean isolated candidate checkout, locked environment, explicit external profile.
-   Preserve matching old code/runtime. Select distinct private backup/UAT/recovery
-   targets outside Git/code; verify resolved identities before writes. Do not reuse
-   claims or retrospectively adopt a platform checkout into managed lifecycle.
-3. With selected profile writers idle, use installed matching code's supported
-   backup/verify/restore to a new disposable target. Retain archive/manifest digest,
-   code/schema, inventory and verification privately. Supported SQLite online backup
-   includes WAL state; a main-DB-only copy is insufficient. Follow
-   [backup contents/exclusions](#profile-backup) for protected auth/scheduler recovery;
-   do not change or test credentials for release preparation.
-
-### Reproducible clone rehearsal
-
-Bind variables below to approved private paths/full SHA first. $OldCode is installed
-matching code; $CandidateCode an isolated accepted checkout; $PreUpgradeBackup a new
-archive; $UatProfile a vacant external private target distinct from Stable/code.
-Verify native exit codes after each command; stop on failure. Future operator steps:
-
-```powershell
-Set-Location -LiteralPath $OldCode
-uv run --locked healthcheck backup-profile --data-dir $StableProfile --output $PreUpgradeBackup
-if ($LASTEXITCODE -ne 0) { throw 'pre-upgrade backup failed' }
-uv run --locked healthcheck verify-backup --backup $PreUpgradeBackup
-if ($LASTEXITCODE -ne 0) { throw 'backup verification failed' }
-uv run --locked healthcheck restore-profile --backup $PreUpgradeBackup --target-dir $UatProfile
-if ($LASTEXITCODE -ne 0) { throw 'clone restore failed' }
-
-Set-Location -LiteralPath $CandidateCode
-if ((git rev-parse HEAD).Trim() -cne $CandidateSha) { throw 'candidate SHA mismatch' }
-if (git status --porcelain) { throw 'candidate checkout is dirty' }
-uv sync --locked
-if ($LASTEXITCODE -ne 0) { throw 'locked environment failed' }
-$env:HEALTHCHECK_DATA_DIR = $UatProfile
-$env:HEALTHCHECK_INGEST_ENABLED = 'false'
-uv run --locked healthcheck migrate --data-dir $UatProfile
-if ($LASTEXITCODE -ne 0) { throw 'clone migration failed' }
-```
-
-For observed Stable startup revision 0016_garmin_daily_summary_receipts, accepted
-ancestry is 0016 -> 0017_lab_intake_v1 -> 0018_google_offline_steps.
-If actual schema differs, reconcile first. 0017 adds immutable lab entities/heads/
-receipts; 0018 recreates four Google stream CHECKs preserving rows/indexes/FKs/
-immutable triggers. Do not skip/reorder. See [migration 0017](../src/healthcheck/db/migrations/versions/0017_lab_intake_v1.py)
-and [migration 0018](../src/healthcheck/db/migrations/versions/0018_google_offline_steps.py).
-Neither migration acquires data, replays sleep history or certifies Google Steps.
-
-Before/after migration use a read-only SQLite connection (mode=ro) on the clone:
-exact alembic_version, PRAGMA integrity_check must be ok, PRAGMA foreign_key_check
-must return no rows; reconcile pre-existing domain counts/keys and artifact inventory.
-Record private results. A file hash/readiness banner does not prove integrity.
-Candidate supported backup/verify of migrated clone must pass lab artifact/hash/
-reference closure. Restore that archive into another new recovery target and repeat
-integrity/schema/closure checks. Preserve failures; synthetic migration CI does not
-replace real-profile rehearsal.
-
-Only then start separately approved candidate UI on a free loopback port against
-the clone, ingest/provider automation disabled, no scheduler targeting it. Verify
-process identity, loaded code, profile/listener; healthz alone is insufficient.
-Record the separately agreed final independent targeted recheck against the exact
-combined code candidate SHA; task review/CI do not close this additional gate.
-Its current receipt/status belongs in release tracker #479.
-Run [short Owner UAT](https://github.com/LTstripes/Health-Check/blob/fbab16c1229f4362a7a7e42e2ca9fd73c3113ee5/docs/PROJECT_WIKI.md#release-2026-10-22). Retain completed Steps UAT;
-no new consent/refresh/provider request/coverage investigation. Do not reuse old
-pinned Stable launcher unchanged: its assertions bind old code/schema.
-
-### Rollback and release decision
-
-- Failed migration/integrity/closure or blocking UAT: stop only candidate-owned
-  process/writer through approved lifecycle and preserve evidence. Stable stays on
-  prior code/profile during rehearsal.
-- Restore verified pre-upgrade backup into a new private recovery target with matching
-  old code. Verify integrity/schema/artifacts/loaded binding before any approved runtime
-  switch. Never run old code on upgraded profile, overwrite Stable ad hoc or force
-  downgrade. 0017 refuses to discard staged/accepted lab history; 0018 refuses downgrade
-  with immutable Steps evidence.
-- Pre-upgrade snapshots omit later writes. Preserve them; obtain explicit reconciliation
-  before switching. Never silently discard labs/Context/Weight/collection history.
-  Follow backup exclusions; no complete machine/credential recovery is claimed.
-- Record final SHA/tree, CI, backup/recovery receipts and UNVERIFIED items in #479.
-  After successful rehearsal/UAT obtain separate Stable rollout authorization before
-  stop/update/migrate/start. Verify loaded code/profile, schema/integrity and offline
-  smoke afterward; retain old recovery point. Tag/release publication is a separate
-  decision, not performed by merge or this checklist.
+The historical migration-grade runbook of **22 October 2026**, including
+backup/restore/migrate commands, recovery checks and dated decisions/UAT, remains
+in the [exact Operations revision](https://github.com/LTstripes/Health-Check/blob/320ee4aaaa7f70ee0010c30d652fc20bbfe1b65d/docs/OWNER_OPERATIONS.md#release-preflight-2026-10-22).
+Its results apply only to the candidates named there; old NO-GO and pending-UAT
+wording is not current status. Current classification belongs to
+[Development](DEVELOPMENT_PROCESS.md#10-release-integration-and-uat), operator
+commands to [Stable tooling](#stable-release-tooling-v1) and
+[backup/restore](#profile-backup), and dated status to [Wiki](PROJECT_WIKI.md).
+A new data-affecting release may explicitly select that historical rehearsal;
+it is not the default route for a compatible code-only update.
 
 <a id="offsite-backup"></a>
 
@@ -1556,9 +1156,7 @@ Envelope definitions and hashes are canonical in Architecture.
 <a id="combined-export--desktop-ui-local-analysis-downloads-451"></a>
 ### Desktop UI: local analysis downloads (#451)
 
-Bare `/` opens Overview (`/brief`); Weight has the canonical `/weight` route.
-Existing root links carrying query parameters retain their Weight destination
-and unchanged query string. Explicit section links and APIs keep their routes.
+Route identities and root-query compatibility are defined in [Architecture](ARCHITECTURE.md#presentation).
 
 **Данные → Скачать данные** (`/imports#analysis-export`) is a local fallback.
 Overview and Sleep no longer show download CTAs. Choose an end date and 7/30 days,
@@ -1631,16 +1229,15 @@ packet contract are in [Architecture](ARCHITECTURE.md#weekly-digest).
 Neither factory call installs or starts a service. Existing CLI/runtime settings
 are unchanged; choosing real source IDs or enabling access remains separate.
 
-The agreed target is Sunday 20:00 Europe/Moscow. **No schedule or automatic chat
-delivery is active.** Before enabling it, verify the authenticated end-to-end
+The adapter has no embedded schedule; dated external-delivery status is in [Wiki](PROJECT_WIKI.md#current-canonical-state). Before enabling a transport, verify the authenticated end-to-end
 bounded read and existing personal-chat destination, trusted source configuration,
 profile availability, privacy, and an explicit offline/late-delivery policy. An
 offline laptop cannot provide fresh evidence: report unavailability rather than
 inventing values. A late read must display actual as-of, never pretend to restore
 the earlier Sunday snapshot. Future transport must freeze the report before
 sending, reuse that exact packet/hash on retry, deduplicate delivery, and require
-an explicit revision for new evidence. Those transport behaviors are still
-unimplemented and require their own verification; the envelope is only their
+an explicit revision for new evidence. Those transport behaviors require their
+own verification; the envelope is only their
 connection contract. No new credentials, provider calls or Stable changes follow
 from this preview.
 

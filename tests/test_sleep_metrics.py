@@ -9,15 +9,12 @@ from pathlib import Path
 import pytest
 from sqlalchemy import func, select
 
-from fixture_database import copy_migrated_database
 from healthcheck.analytics.sleep_agreement import PersistedSleepAgreementService
 from healthcheck.analytics.sleep_agreement_report import SleepAgreementReportService
 from healthcheck.analytics.sleep_metrics import (
     EXCLUDED_SLEEP_METRIC_CODES,
     read_persisted_sleep_metric_projection,
 )
-from healthcheck.config import Settings
-from healthcheck.db.engine import create_session_factory, create_sqlite_engine
 from healthcheck.db.models import (
     AgreementRuleSet,
     AgreementRun,
@@ -38,7 +35,7 @@ from healthcheck.google.contracts import (
 from healthcheck.google.normalization import normalize_google_payload
 from healthcheck.google.persistence import GooglePersistenceRepository
 from healthcheck.google.storage import ContentAddressedGooglePayloadStore
-from healthcheck.runtime import prepare_runtime
+from sleep_fixtures import sleep_database
 
 GARMIN_SLEEP_FIXTURE = Path(__file__).parent / "fixtures" / "garmin" / "sleep.json"
 GARMIN_DAILY_FIXTURE = Path(__file__).parent / "fixtures" / "garmin" / "daily_health.json"
@@ -281,14 +278,7 @@ def test_invalid_tib_without_session_does_not_claim_boundary_proof(projection_da
 
 @pytest.fixture
 def projection_database(tmp_path, request, tmp_path_factory):
-    paths = prepare_runtime(Settings(data_dir=tmp_path / "runtime"))
-    copy_migrated_database(paths, request, tmp_path_factory)
-    engine = create_sqlite_engine(paths)
-    try:
-        with create_session_factory(engine)() as session:
-            yield session, paths
-    finally:
-        engine.dispose()
+    yield from sleep_database(tmp_path, request, tmp_path_factory)
 
 
 def _persist_garmin(session, paths, fixture: Path = GARMIN_SLEEP_FIXTURE):
