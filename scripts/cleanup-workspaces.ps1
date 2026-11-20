@@ -180,8 +180,7 @@ function Test-JanitorMarkers($Entries, [string]$Path) {
                 $name -match '^(config\.toml|collection-policy\.json|\.env|\.env\..+)$' -and $name -ne '.env.example' -or
                 $name -match '(?i)(credential|refresh.?token|access.?token|bind.?key|session|oauth).*(\.(json|bin|dat|enc|txt|toml))$') { throw 'private-runtime-marker' }
             if ($script:SourceIconHashes.ContainsKey($relative)) {
-                if ($entry.Length -gt 4096 -or
-                    (Get-FileHash -LiteralPath $entry.Path -Algorithm SHA256 -ErrorAction Stop).Hash -cne $script:SourceIconHashes[$relative]) {
+                if (-not [HealthCheck.WorkspaceCleanup.Tree]::MatchesSourceIcon($entry, $script:SourceIconHashes[$relative])) {
                     throw 'private-runtime-marker'
                 }
                 continue

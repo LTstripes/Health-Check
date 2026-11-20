@@ -146,7 +146,7 @@ try {
     Assert $failed 'source-directory allowance never bypasses private files'
     # Exercise Complete on a checkout containing the two actual versioned icons.
     $iconsRepo=Fixture 'source-icons'
-    $iconClaim=Get-LifecycleRecord $iconsRepo
+    $iconClaim=Invoke-WorkspaceLock { Get-LifecycleRecord $iconsRepo }
     $iconClaim=Invoke-WorkerLifecycle -Action Resume -Workspace $iconsRepo -Owner synthetic -ClaimId $iconClaim.Claim
     $assetDir='src\healthcheck\web\static'
     $dest=Join-Path $iconsRepo $assetDir

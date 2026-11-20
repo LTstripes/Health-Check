@@ -54,6 +54,16 @@ namespace HealthCheck.WorkspaceCleanup {
             return new Entry { Path=Full(path), Directory=directory, Identity=i.Volume+":"+i.IndexHigh+":"+i.IndexLow,
                 Length=((long)i.SizeHigh << 32) | i.SizeLow, Written=DateTime.FromFileTimeUtc(Ticks(i.Written)), Links=i.Links };
         }
+        public static bool MatchesSourceIcon(Entry scanned, string expectedHash) {
+            using (var handle = Open(scanned.Path, false, 0x80000000u, 1, 3)) {
+                var current = Inspect(scanned.Path, handle, false);
+                if (current.Stamp != scanned.Stamp || current.Length > 4096) return false;
+                using (var stream = new FileStream(handle, FileAccess.Read))
+                using (var hash = SHA256.Create()) {
+                    return BitConverter.ToString(hash.ComputeHash(stream)).Replace("-", "") == expectedHash;
+                }
+            }
+        }
         public void PinAncestors(string path) {
             string full = Full(path);
             string drive = System.IO.Path.GetPathRoot(full);
