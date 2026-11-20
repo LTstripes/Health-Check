@@ -8,7 +8,7 @@ Owner approval; no private data is migrated automatically.
 
 Personal health evidence from Garmin, Google and Xiaomi: preserved originals,
 source-specific observations and deterministic analytics with explicit provenance,
-coverage and uncertainty. Desktop A+ views and bounded evidence exports keep
+coverage and uncertainty. The Observatory desktop views and bounded evidence exports keep
 missing, unknown and genuine zero distinct. This is decision support, not diagnosis.
 
 ## Local bootstrap

@@ -1,11 +1,10 @@
 # Project Wiki
 
-Последняя редакция: **15 ноября 2026**; документация сверена локально на базе
-`a369650dfee487c251457e217e701bc2b464dfb7`. Статусы ниже сохранены из записанных
-результатов, включая запись «Установлено» от 15.11.2026; это не единый заново
-проверенный срез кода и runtime. При этой редакции проверены текст и локальные
-ссылки; GitHub, установленный runtime и Owner UAT повторно не проверялись.
-Это статус, не разрешение на запуск.
+**20.11.2026.** В `main` принят [#645](https://github.com/LTstripes/Health-Check/pull/645) с FastAPI 0.162.5.
+Для `8e1356a9` прошли [CI](https://github.com/LTstripes/Health-Check/actions/runs/43804583069)
+и [аудит зависимостей](https://github.com/LTstripes/Health-Check/actions/runs/43804583044).
+На момент сверки работающий UI, активный указатель и запись активации совпали с разделом «Установлено».
+Пользовательские сценарии в этом срезе повторно не проверялись.
 [Vision](PRODUCT_VISION.md) — назначение; [Architecture](ARCHITECTURE.md) — контракты;
 [Development](DEVELOPMENT_PROCESS.md) и [Operations](OWNER_OPERATIONS.md) — процедуры.
 
@@ -19,18 +18,26 @@
 - Garmin/Google: сохранённые типизированные данные, ограниченные sync/backfill,
   история исправлений, диагностика источников. Отдельно реализованы
   [Google Steps](GOOGLE_STEPS_ACQUISITION.md) и [exercise import](GOOGLE_EXERCISE_IMPORT.md).
-- Экраны Обзор, Вес, Сон, Статистика, Активность, Данные и Комментарии;
+- Экраны Обзор, Вес, Сон, Статистика, Активность, Анализы, Данные и Комментарии;
   источники/даты, 7/30-дневный сон и вариативность, сравнение занятий, Garmin Steps
   all-time и отдельные Google Steps; целочисленное отображение средних Steps
   ([#537](https://github.com/LTstripes/Health-Check/pull/537),
   [#549](https://github.com/LTstripes/Health-Check/pull/549)).
+- Обзор и Статистика показывают дневные оценки калорий Garmin (всего, активные, базовый обмен)
+  и минуты интенсивности с покрытием ([#593](https://github.com/LTstripes/Health-Check/pull/593),
+  [#594](https://github.com/LTstripes/Health-Check/pull/594)).
+- На экране сна доступны сдвиг середины сна между рабочими и свободными днями и сопоставление
+  события с ближайшей подходящей ночью ([#595](https://github.com/LTstripes/Health-Check/pull/595),
+  [#598](https://github.com/LTstripes/Health-Check/pull/598)).
 - Комментарии с ревизиями и явным временем/IANA; описательные сравнения с ближайшим
   сном, круговая регулярность и выбранные event/revision в экспорте
   ([#468](https://github.com/LTstripes/Health-Check/pull/468),
   [#539](https://github.com/LTstripes/Health-Check/pull/539)).
 - Локальный приём лабораторного PDF/структурированной транскрипции, review,
   подтверждение и ревизии ([#348](https://github.com/LTstripes/Health-Check/issues/348#issuecomment-6446273624));
-  этот результат не устанавливает факт долговременного импорта в Stable.
+  в «Анализах» доступна история показателя по подтверждённым отчётам с раздельным отображением единиц
+  ([#584](https://github.com/LTstripes/Health-Check/pull/584)).
+  Факт долговременного импорта в Stable требует отдельного подтверждения.
 - Аналитические JSON/text/compact выгрузки и MCP-адаптер 7/30 дней; фактическое
   аутентифицированное подключение ChatGPT ещё не подтверждено
   ([#543](https://github.com/LTstripes/Health-Check/pull/543)).
@@ -42,8 +49,9 @@
 
 ## Дальше
 
-- Измеренный проход по плотности/отступам [#515](https://github.com/LTstripes/Health-Check/issues/515);
-  общая продуктовая редакция после дизайн-PR [#552](https://github.com/LTstripes/Health-Check/pull/552).
+- В [#515](https://github.com/LTstripes/Health-Check/issues/515) осталось оценить плотность экранов
+  после [уплотнения Обзора, Статистики и Активности](https://github.com/LTstripes/Health-Check/pull/581)
+  и [переработки карточек Обзора](https://github.com/LTstripes/Health-Check/pull/628).
 - История/длинные периоды [#380](https://github.com/LTstripes/Health-Check/issues/380),
   доактивационная история Google Steps [#522](https://github.com/LTstripes/Health-Check/issues/522).
   Годовой Sleep range-reader остаётся на техническом HOLD после таймаутов;
@@ -51,10 +59,10 @@
 - Более широкие Context/recovery/workout-анализы и отдельные проверки реальных
   данных [#462](https://github.com/LTstripes/Health-Check/issues/462)/[#464](https://github.com/LTstripes/Health-Check/issues/464),
   оставшаяся Owner UAT Комментариев/карточек восстановления и прямого подключения.
-- Активные ккал [#319](https://github.com/LTstripes/Health-Check/issues/319):
+- Активные ккал отдельной тренировки [#319](https://github.com/LTstripes/Health-Check/issues/319):
   принятый `session_total_calories` — общий native total с неизвестной единицей,
   а не доказанные активные ккал. Recovery Time unit/producer также остаются неизвестными.
-- Месячные/годовые обзоры, последующая лабораторная аналитика и отдельные
+- Месячные/годовые обзоры, лабораторная аналитика сверх уже доступной истории показателя и отдельные
   medication/supplement-сценарии; они не следуют автоматически из готового intake.
 
 ## Установлено
