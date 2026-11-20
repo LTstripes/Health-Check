@@ -49,16 +49,11 @@
 
 ## Дальше
 
-- В [#515](https://github.com/LTstripes/Health-Check/issues/515) осталось оценить плотность экранов
-  после [уплотнения Обзора, Статистики и Активности](https://github.com/LTstripes/Health-Check/pull/581)
-  и [переработки карточек Обзора](https://github.com/LTstripes/Health-Check/pull/628).
 - История/длинные периоды [#380](https://github.com/LTstripes/Health-Check/issues/380),
   доактивационная история Google Steps [#522](https://github.com/LTstripes/Health-Check/issues/522).
   Годовой Sleep range-reader остаётся на техническом HOLD после таймаутов;
   готовность Garmin all-time не означает готовность этого чтения.
-- Более широкие Context/recovery/workout-анализы и отдельные проверки реальных
-  данных [#462](https://github.com/LTstripes/Health-Check/issues/462)/[#464](https://github.com/LTstripes/Health-Check/issues/464),
-  оставшаяся Owner UAT Комментариев/карточек восстановления и прямого подключения.
+- Отдельно остаётся пользовательская проверка прямого подключения ChatGPT к Stable.
 - Активные ккал отдельной тренировки [#319](https://github.com/LTstripes/Health-Check/issues/319):
   принятый `session_total_calories` — общий native total с неизвестной единицей,
   а не доказанные активные ккал. Recovery Time unit/producer также остаются неизвестными.
@@ -67,15 +62,17 @@
 
 ## Установлено
 
-**15.11.2026**: Stable **`3a7edbc3`**, schema **`0023_google_projection_compression`**,
-маршрут code-only: обновление зависимостей ([#564](https://github.com/LTstripes/Health-Check/pull/564): FastAPI 0.162.0,
-SQLAlchemy 2.1.8, tzdata 2026.6 и др.) и тест часового пояса ([#643](https://github.com/LTstripes/Health-Check/pull/643)); активация PASS. Источник записи —
-локальные активный указатель и квитанция активации, сверенные с запущенным кодом; частные пути и
-квитанции в репозиторий не переносятся. Если указатель и квитанция расходятся, запись
-помечается как неподтверждённая. Предыдущие записи: `fbcd58b8` (15.11.2026), `a95235ea` (15.11.2026), `15486c53` (14.11.2026), `1831b1ee` (06.11.2026).
+**20.11.2026** на Stable установлен `8e1356a9` с FastAPI 0.162.5. Штатное переключение code-only и проверка автозапуска прошли.
+После запуска подтверждены версия UI, открытие страницы анализов, инициализация MCP и схема `0023_google_projection_compression`.
+Предыдущая установка — `3a7edbc3` от 15.11.2026 ([#644](https://github.com/LTstripes/Health-Check/pull/644)).
 
 <a id="history"></a>
 ## История
+
+20.11.2026 по решению владельца закрыты задачи о событиях и сне
+([#462](https://github.com/LTstripes/Health-Check/issues/462), [#464](https://github.com/LTstripes/Health-Check/issues/464)),
+плотности интерфейса ([#515](https://github.com/LTstripes/Health-Check/issues/515))
+и повторных фотографиях взвешивания ([#228](https://github.com/LTstripes/Health-Check/issues/228)).
 
 R00–R10, прошлые SHA/CI/UAT и журналы выполнения остаются в
 [предыдущей Wiki](https://github.com/LTstripes/Health-Check/blob/fbab16c1229f4362a7a7e42e2ca9fd73c3113ee5/docs/PROJECT_WIKI.md),
