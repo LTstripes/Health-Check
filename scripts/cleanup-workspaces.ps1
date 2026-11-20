@@ -158,6 +158,12 @@ function Set-JanitorCacheProof($Tree, $Proof) {
         elseif ($null -ne $entry.CacheRoot) { throw 'generated-cache-unproven' }
     }
 }
+# SHA-256 of the two versioned UI assets. Pin the accepted bytes independently of
+# the task checkout. The normal Git cleanliness and publication checks still apply.
+$script:SourceIconHashes = @{
+    'src\healthcheck\web\static\favicon-16x16.png' = 'CF51AB4A98DE559F6C4EC18D642C355869049E0C2F0A83455442A31D36CD994E'
+    'src\healthcheck\web\static\favicon-32x32.png' = '744676F99AC22299AAD40F3EED8C826C6142C81BBDF00FC36DA65610C2EACB2E'
+}
 function Test-JanitorMarkers($Entries, [string]$Path) {
     foreach ($entry in $Entries) {
         $relative = $entry.Path.Substring($Path.Length).TrimStart('\')
@@ -173,6 +179,13 @@ function Test-JanitorMarkers($Entries, [string]$Path) {
             if ($name -match '(?i)\.(db|sqlite|sqlite3)(-|$)|\.(age|bak|backup|key|pfx|secret|token)$' -or
                 $name -match '^(config\.toml|collection-policy\.json|\.env|\.env\..+)$' -and $name -ne '.env.example' -or
                 $name -match '(?i)(credential|refresh.?token|access.?token|bind.?key|session|oauth).*(\.(json|bin|dat|enc|txt|toml))$') { throw 'private-runtime-marker' }
+            if ($script:SourceIconHashes.ContainsKey($relative)) {
+                if ($entry.Length -gt 4096 -or
+                    (Get-FileHash -LiteralPath $entry.Path -Algorithm SHA256 -ErrorAction Stop).Hash -cne $script:SourceIconHashes[$relative]) {
+                    throw 'private-runtime-marker'
+                }
+                continue
+            }
             if (-not $cache -and $name -match '(?i)\.(zip|7z|rar|tar|tgz|gz|bz2|xz|zst|pem|pdf|jpe?g|png|heic|webp|gif|bmp|tiff?|dcm)$') { throw 'private-runtime-marker' }
         }
     }
