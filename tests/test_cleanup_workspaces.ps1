@@ -144,6 +144,34 @@ try {
     $failed=$false
     try { Test-JanitorMarkers @([pscustomobject]@{ Path=(Join-Path $clean 'src\healthcheck\ingestion\photo\owner.db'); Directory=$false }) $clean } catch { $failed=$true }
     Assert $failed 'source-directory allowance never bypasses private files'
+    # Exercise Complete on a checkout containing the two actual versioned icons.
+    $iconsRepo=Fixture 'source-icons'
+    $iconClaim=Invoke-WorkspaceLock { Get-LifecycleRecord $iconsRepo }
+    $iconClaim=Invoke-WorkerLifecycle -Action Resume -Workspace $iconsRepo -Owner synthetic -ClaimId $iconClaim.Claim
+    $assetDir='src\healthcheck\web\static'
+    $dest=Join-Path $iconsRepo $assetDir
+    [void][IO.Directory]::CreateDirectory($dest)
+    foreach ($icon in 'favicon-16x16.png','favicon-32x32.png') {
+        Copy-Item -LiteralPath (Join-Path "$PSScriptRoot\..\$assetDir" $icon) -Destination $dest
+    }
+    [void](Git $iconsRepo @('add','--','src/healthcheck/web/static'))
+    Commit $iconsRepo 'versioned-icons'
+    $iconClaim=Invoke-WorkerLifecycle -Action Complete -Workspace $iconsRepo -Owner synthetic -ClaimId $iconClaim.Claim
+    Assert ($iconClaim.State -eq 'completed') 'clean checkout with both accepted source icons completes'
+    $iconClaim=Invoke-WorkerLifecycle -Action Resume -Workspace $iconsRepo -Owner synthetic -ClaimId $iconClaim.Claim
+    $iconPath=Join-Path $dest 'favicon-16x16.png'
+    $other=Join-Path $dest 'other.png'
+    Copy-Item -LiteralPath $iconPath -Destination $other
+    $reason=''; try { [void](Invoke-WorkerLifecycle -Action Complete -Workspace $iconsRepo -Owner synthetic -ClaimId $iconClaim.Claim) } catch { $reason=$_.Exception.Message }
+    Assert ($reason -eq 'private-runtime-marker') 'identical image at another path is preserved'
+    [IO.File]::Delete($other)
+    $bytes=[IO.File]::ReadAllBytes($iconPath)
+    $bytes[0]=$bytes[0] -bxor 1
+    [IO.File]::WriteAllBytes($iconPath,$bytes)
+    [void](Git $iconsRepo @('add','--','src/healthcheck/web/static/favicon-16x16.png'))
+    Commit $iconsRepo 'changed-icon'
+    $reason=''; try { [void](Invoke-WorkerLifecycle -Action Complete -Workspace $iconsRepo -Owner synthetic -ClaimId $iconClaim.Claim) } catch { $reason=$_.Exception.Message }
+    Assert ($reason -eq 'private-runtime-marker') 'committed same-size replacement is preserved'
     $dirty=Fixture 'dirty'
     [IO.File]::WriteAllText((Join-Path $dirty 'file.txt'),'modified')
     [void](Check $dirty 'dirty-or-untracked')
