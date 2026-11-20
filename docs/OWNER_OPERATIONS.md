@@ -230,6 +230,7 @@ Canonical local filesystem layout for the Owner Windows machine. This page owns 
 ```text
 D:\HealthCheck\
   main\
+  releases\
   stable\
   uat\
   ops\
@@ -242,7 +243,8 @@ D:\HealthCheck\
 
 | Path | Role | May agents implement here? |
 | --- | --- | --- |
-| `D:\HealthCheck\main` | Clean trusted checkout of canonical Git `main`; Owner/control operations | **No** |
+| `D:\HealthCheck\main` | Owner code/control checkout; verify its HEAD against canonical GitHub `main` before use | **No** |
+| `D:\HealthCheck\releases` | Versioned Stable code snapshots selected by the active pointer | **No** |
 | `D:\HealthCheck\stable` | Durable private Owner runtime/data | **Never** |
 | `D:\HealthCheck\uat` | Disposable Owner-only UAT/recovery profiles | **No** |
 | `D:\HealthCheck\ops` | Owner-local scheduler wrappers and operational files | Only when an explicit ops task authorizes it |
@@ -280,7 +282,7 @@ Do not implement by switching branches in `main`. Never place real Owner health 
 - `main` is code/control only. Keep it clean and fast-forward it only through the accepted Owner/Integrator flow.
 - `stable` is the canonical private profile. Do not reset, repurpose or attach it to Worker branches.
 - `uat` is disposable. Create private UAT/recovery state through supported backup/restore rather than copying or mutating Stable ad hoc.
-- `ops` contains local operational wrappers. The Windows task `Health-Check owner refresh` uses this root and targets the canonical `main` + `stable` paths.
+- `ops` contains local operational wrappers. The Windows task `Health-Check owner refresh` uses the [pointer-reading consumer](#stable-pointer-migration) to select the release and profile at startup.
 - Agent client defaults should point new Health-Check work at their matching `workspaces\<client>` root.
 
 <a id="machine-layout--workspace-lifecycle-and-cleanup"></a>
@@ -294,7 +296,7 @@ Task workspaces are disposable after delivery. The historical #256 deployment us
 - considers only immediate task children under the four canonical `workspaces\<client>` roots;
 - used the then-accepted Git, age, process and private-material guards.
 
-This source description is not a live task read-back or authorization to register/enable it. The current source adds the [managed lifecycle contract](#workspace-lifecycle): only explicitly completed enrolled standalone clones may reach fetch/deletion. Retention is at least seven days since both completion and file/commit activity. Active, paused, legacy/unknown claims and all shared worktrees are preserved. Installing the matching helper/janitor pair and any scheduler change require separate acceptance; historical Apply is superseded and refused by current v2.
+This source description is not a live task read-back or authorization to register/enable it. The current source adds the [managed lifecycle contract](#workspace-lifecycle): only explicitly completed enrolled standalone clones may reach fetch and recoverable retirement. Retention is at least seven days since both completion and file/commit activity. Active, paused, legacy/unknown claims and all shared worktrees are preserved. Installing the matching helper/janitor pair and any scheduler change require separate acceptance; historical Apply is superseded and refused by current v2.
 
 The janitor must never treat `main`, `stable`, `uat`, `ops` or a path outside the four approved workspace roots as a cleanup root. Unknown, active, young, wrong-origin or otherwise ambiguous task directories are preserved.
 
@@ -846,9 +848,10 @@ The historical Google HR gap is intentionally not a backfill target while disabl
 
 | Role | Owner-local location |
 | --- | --- |
-| Accepted-code operation checkout | `D:\HealthCheck\main` |
+| Release and profile selector | `D:\HealthCheck\ops\maintenance\active-code.private.json` |
 | Durable private data | `D:\HealthCheck\stable` |
-| Operational wrapper | `D:\HealthCheck\ops\owner-refresh-scheduled.ps1` |
+| Scheduled action | `ops\stable-release\consumers.py run-owner-refresh` with the installed consumer config |
+| Manual wrapper for the same consumer | `D:\HealthCheck\ops\owner-refresh-scheduled.ps1` |
 | Enable Google sample HR | `D:\HealthCheck\ops\google-hr.enabled` |
 | Private operational logs | `D:\HealthCheck\stable\logs\owner-refresh-*.log` |
 | Task name | `Health-Check owner refresh` |
@@ -859,7 +862,7 @@ and loaded-code/profile binding must be read back before an authorized operation
 do not infer them from a merge or an old rollout. Dated installed/accepted/UAT
 status is maintained once in [Wiki](PROJECT_WIKI.md#current-canonical-state).
 
-Before an explicit safe code update verify accepted target SHA, clean local state and idle relevant Owner processes, including refresh and application processes using that checkout. Do not switch/pull mid-run. This closeout does not itself modify the task, wrapper, checkout or Stable data.
+To check the current binding without contacting providers, run `D:\HealthCheck\ops\owner-refresh-scheduled.ps1 -CheckOnly`. To update the installed code, follow the [Stable release procedure](#code-only-stable-updates).
 
 <a id="refresh--manual-controls-using-the-existing-task"></a>
 ### Manual controls using the existing task
@@ -1818,7 +1821,9 @@ projection-version `--reprocess` retain their existing skip rules.
 
 Set a UAT-only data dir outside Git, for example:
 
-`HEALTHCHECK_DATA_DIR=%LOCALAPPDATA%\Health-Check\uat`
+```powershell
+$env:HEALTHCHECK_DATA_DIR = Join-Path $env:LOCALAPPDATA ("Health-Check\uat-" + [guid]::NewGuid())
+```
 
 Do not reuse the production/profile database across branches.
 
@@ -1834,14 +1839,16 @@ From the UAT checkout:
 <a id="windows-uat--4-mandatory-windows-fresh-start-smoke-ac-01"></a>
 ### 4. Mandatory Windows fresh-start smoke (AC-01)
 
-Run:
+From the UAT checkout, choose free loopback ports and pass the external UAT directory explicitly. For a check of both listeners, run:
 
-`scripts/start.ps1`
+```powershell
+.\scripts\start.ps1 -DataDir $env:HEALTHCHECK_DATA_DIR -Port 8126 -EnableIngest -IngestPort 8127
+```
 
 Expectations:
 
 - fresh empty runtime migrates cleanly;
-- loopback UI and ingest listener start with the documented binds;
+- the UI listens on `127.0.0.1:8126` and the explicitly enabled ingest listener on `127.0.0.1:8127`;
 - no secrets printed.
 
 **Status rule:** a required Windows fresh-start gate needs actual Windows evidence for its assigned code/profile. Linux/CLI substitutes do not establish that gate; use the active issue, not the old R01 release status.
@@ -1864,27 +1871,27 @@ uv run python -m healthcheck.cli seed-demo --reset
 
 An existing non-empty directory without the synthetic manifest is refused, including with `--reset`. This prevents a private-looking profile from being overwritten; choose a new empty directory instead. The reset removes only the marked demo database and `artifacts` tree, and leaves unknown files in place. The manifest and all runtime artifacts stay outside Git.
 
-After seeding, run the mandatory owner start from this checkout (the helper does not replace AC-01):
+After seeding, start the demo UI on its own free port:
 
 ```powershell
-.\scripts\start.ps1 -DataDir $env:HEALTHCHECK_DATA_DIR
+.\scripts\start.ps1 -DataDir $env:HEALTHCHECK_DATA_DIR -Port 8126
 ```
 
 In another PowerShell window, run the read-only helper:
 
 ```powershell
-.\scripts\uat-smoke.ps1
+.\scripts\uat-smoke.ps1 -UiUrl "http://127.0.0.1:8126"
 ```
 
-If the optional ingest listener is running, include its URL:
+If the demo was started with `-EnableIngest -IngestPort 8127`, include both URLs:
 
 ```powershell
-.\scripts\uat-smoke.ps1 -IngestUrl "http://127.0.0.1:8121"
+.\scripts\uat-smoke.ps1 -UiUrl "http://127.0.0.1:8126" -IngestUrl "http://127.0.0.1:8127"
 ```
 
 The helper prints only endpoint paths, statuses, and sanitized shape/readiness assertions. It checks UI/ingest liveness, dashboard/API reachability, ingest route isolation, and that the UI does not mount the openScale write route. It never prints response bodies or secrets and never reports AC-01 PASS.
 
-Open the populated dashboard at `http://127.0.0.1:8120/`.
+Open the populated demo at `http://127.0.0.1:8126/`. If you chose other ports, use those same ports for the smoke check and the browser.
 
 When finished, stop `start.ps1` with `Ctrl+C`, then remove only the dedicated synthetic profile after confirming its path:
 
