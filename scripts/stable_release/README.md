@@ -80,6 +80,23 @@ inspecting the run. All four jobs must belong to that SHA and run attempt:
 }
 ```
 
+For a code-only switch whose installed-to-target diff touches root `pyproject.toml`
+or `uv.lock`, add `dependency_review` to that same target-bound CI receipt:
+
+```json
+{
+  "installed_sha": "<full currently installed SHA>",
+  "reason": "<one line explaining runtime and rollback compatibility>",
+  "audit_url": "https://github.com/LTstripes/Health-Check/actions/runs/<audit-run-id>"
+}
+```
+
+The example shows the value of `dependency_review`. Inspect the successful
+Dependency audit for the dependency inputs being shipped. The offline CLI records
+the operator's assessment and run link in the manifest and checks them again
+during activation. A run link alone does not prove the audit passed. Existing
+receipts remain valid for other code-only changes and the strict route.
+
 `recovery_receipt` is the existing verified weekly recovery-point record, normalized
 to the following fields if its original wrapper uses other names. The tool trusts
 the prior verification receipt and checks archive accessibility, profile/schema,

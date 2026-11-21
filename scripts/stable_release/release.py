@@ -127,6 +127,19 @@ def classify(changed_paths, current, head, force_strict=False):
     return ("strict", reasons) if reasons else ("code-only", ["schema_and_models_unchanged"])
 
 
+def dependency_review(ci, installed_sha):
+    review = ci.get("dependency_review")
+    require(isinstance(review, dict) and review.get("installed_sha") == installed_sha,
+            "dependency_review_missing_or_stale")
+    reason, url = review.get("reason"), review.get("audit_url")
+    require(isinstance(reason, str) and reason.strip() and reason.isprintable(),
+            "dependency_compatibility_reason_required")
+    require(isinstance(url, str) and re.fullmatch(
+        r"https://github\.com/LTstripes/Health-Check/actions/runs/[1-9][0-9]*"
+        r"(?:/attempts/[1-9][0-9]*)?", url), "dependency_audit_run_url_required")
+    return {"installed_sha": installed_sha, "reason": reason.strip(), "audit_url": url}
+
+
 def migrate_timeout(config):
     value = config.get("migrate_timeout_seconds", 1800)
     require(type(value) in (int, float) and 60 <= value <= 7200,
@@ -348,6 +361,9 @@ def candidate(config, target, ci_id, force_strict=False, now=None):
     require(old_head == current and old.get("schema") == current, "installed_schema_mismatch")
     head = probe(new_code, profile, "head")
     route, reasons = classify(changed, current, head, force_strict)
+    dependency_evidence = {}
+    if route == "code-only" and {"pyproject.toml", "uv.lock"}.intersection(changed):
+        dependency_evidence["dependency_review"] = dependency_review(ci, old["sha"])
     rp = recovery(config, route, current, target, head, now)
     require(1 <= config.get("ui_port", 8120) <= 65535
             and 1 <= config.get("mcp_port", 8787) <= 65535
@@ -387,7 +403,8 @@ def candidate(config, target, ci_id, force_strict=False, now=None):
     script_hash = None
     if config.get("autostart_dry_run_script"):
         script_hash = digest(absolute(config["autostart_dry_run_script"]).read_bytes())
-    return {"format": 1, "old_sha": old["sha"], "new_sha": target, "profile": str(profile),
+    return {**dependency_evidence,
+            "format": 1, "old_sha": old["sha"], "new_sha": target, "profile": str(profile),
             "route": route, "reasons": reasons, "force_strict": force_strict,
             "current_revision": current, "target_head": head, "recovery_point": rp,
             "migrate_timeout_seconds": budget,
