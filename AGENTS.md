@@ -84,4 +84,4 @@ Detailed evidence lives in issue/PR; Integrator-maintained Wiki recent outcomes 
 
 ## Delivery
 
-Worker delivers the pushed task branch and report. Integrator checks the actual diff/evidence, accepts or returns findings, and alone performs canonical integration under [Development Process](docs/DEVELOPMENT_PROCESS.md). Orchestrated queues add only their [queue report](docs/DEVELOPMENT_PROCESS.md#orchestration--final-queue-report), not batch project acceptance.
+Worker delivers the pushed task branch and report. When an offline assignment delegates publication to the Integrator, deliver the assigned checkout and identify the checks and Git operations still pending. Integrator checks the actual diff/evidence, accepts or returns findings, and alone performs canonical integration under [Development Process](docs/DEVELOPMENT_PROCESS.md). Orchestrated queues add only their [queue report](docs/DEVELOPMENT_PROCESS.md#orchestration--final-queue-report), not batch project acceptance.
