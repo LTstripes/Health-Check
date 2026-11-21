@@ -360,7 +360,8 @@ need no extra form or repeated Owner approval.
 ## 13. CI evidence and complete-suite gates
 
 The workflow in [ci.yml](../.github/workflows/ci.yml) runs on every
-`pull_request` and on pushes except `task/**` branches. Task pushes supply no
+`pull_request`, on tag pushes, and on branch pushes except `task/**` and
+`dependabot/**`. Task and Dependabot branch pushes supply no
 acceptance signal; the Integrator opens the PR and verifies its current base,
 head and tested merge commit before acceptance. PR runs cancel only older runs
 for the same PR. Push runs do not cancel integration/main gates.
