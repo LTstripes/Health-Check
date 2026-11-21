@@ -2,9 +2,10 @@ name: CI
 
 on:
   push:
-    # Task candidates are tested by their mandatory exact PR gate.
+    # Task and Dependabot candidates are tested on pull requests.
     branches-ignore:
       - "task/**"
+      - "dependabot/**"
     tags:
       - "**"
   pull_request:

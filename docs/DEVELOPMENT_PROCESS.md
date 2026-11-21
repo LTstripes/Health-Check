@@ -93,7 +93,7 @@ Add dependency/parallel/early-contract/queue details only when applicable. For a
 <a id="book--6-launch-prompt-convention"></a>
 ## 6. Launch prompt convention
 
-Use the [Owner task proposal](#c4--critical--architecture--owner-task-proposal): short Russian explanation/model recommendation outside a copyable locator prompt. The prompt gives the issue/note, role, base/target, branch/workspace and authorized delivery. Resolve safety-critical omissions; omit unused process fields rather than expanding every launch into a checklist.
+Use the [Owner task proposal](#c4--critical--architecture--owner-task-proposal): short Russian explanation/model recommendation outside a copyable locator prompt. The prompt gives the issue/note, role, base/target, branch/workspace and authorized delivery. Give an offline Worker a readable local copy of the issue or its acceptance criteria. If the Worker lacks tools for checks, commit or push, name the Integrator responsible for those steps at handoff. Link the shared [local verification limit](#verification-by-change) instead of restating it in each prompt.
 
 <a id="book--7-worker--orchestrator-completion---integrator-review"></a>
 ## 7. Worker / Orchestrator completion -> Integrator review
@@ -279,6 +279,8 @@ claim acquisition must be atomic. Never steal a claim because a timer elapsed or
 adopt another chat's identity. A paused task retains ownership until handed off.
 If occupied, use a fresh authorized checkout; read-only remote review can continue.
 The helper is cooperative coordination, not an OS lock against arbitrary editors.
+
+When the Integrator provisions a managed clone for an offline Worker, the Integrator owns its lifecycle: Create the directory, clone, Bind, and CheckActive before handing it to the sole writer. The Worker returns the checkout before the Integrator verifies or publishes it. The Integrator checks the same claim before delivery and calls Complete after delivery. Keep the claim token with its owner.
 If the helper is unavailable, use a freshly created uniquely named checkout and
 record its owner once; do not turn missing tooling into repeated approval requests.
 This fallback never permits resuming/reusing an enrolled checkout. Such unmanaged
@@ -360,8 +362,9 @@ need no extra form or repeated Owner approval.
 ## 13. CI evidence and complete-suite gates
 
 The workflow in [ci.yml](../.github/workflows/ci.yml) runs on every
-`pull_request` and on pushes except `task/**` branches. Task pushes supply no
-acceptance signal; the Integrator opens the PR and verifies its current base,
+`pull_request`, on tag pushes, and on branch pushes except `task/**` and
+`dependabot/**`. Task and Dependabot branch pushes supply no
+acceptance signal. The Integrator opens task PRs and verifies the current base,
 head and tested merge commit before acceptance. PR runs cancel only older runs
 for the same PR. Push runs do not cancel integration/main gates.
 
@@ -1223,7 +1226,8 @@ focused product, workspace-operation and CLI smoke coverage. The separate
 ##### Repository protection / #126
 
 - Recheck current visibility/plan/capability before settings changes; private-data boundaries remain regardless of visibility.
-- #126 remains an Owner/capability decision. Exact-SHA checks SUCCESS is required regardless of server enforcement.
+- On 21 November 2026 the private repository reported an unprotected main and required-check enforcement off. The rules endpoint returned HTTP 403 for the current plan. See [#126](https://github.com/LTstripes/Health-Check/issues/126) for the current capability decision.
+- Before merging, the Integrator verifies the current PR head and base against the tested merge candidate and checks the final `checks` result. If the target moved, apply the [parallel work policy](#book--parallel-work) to the intervening diff. For dependency or audit-policy changes, also verify the applicable `Dependency audit` on the candidate. Verify post-merge CI on the actual main SHA before release.
 - No force-push/deletion of canonical history, billing/settings/visibility change or implicit public-data clearance.
 - #167 historical metadata rewrite is deferred and requires an explicit coordinated freeze.
 
