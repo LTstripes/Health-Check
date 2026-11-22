@@ -1,0 +1,10 @@
+interface:
+  display_name: "Health-Check"
+  short_description: "Чтение сохранённых данных за 7 или 30 дней"
+  default_prompt: "Используй $health-check-read и покажи мой сон за последние семь дней."
+
+dependencies:
+  tools:
+    - type: "mcp"
+      value: "health-check"
+      description: "Private Health-Check period reader installed in this workspace"

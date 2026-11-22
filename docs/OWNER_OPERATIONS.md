@@ -1569,10 +1569,9 @@ Canonical tool/transport and gateway auth requirements are in [Architecture](ARC
 <a id="assistant-period-mcp-setup"></a>
 ### Connect the bound 7/30-day reader through Secure MCP Tunnel
 
-This is a preparation/runbook, not a live-access receipt. The implementation adds
-one optional adapter of [the existing assistant reader](#assistant-period-runner).
-It does not update Stable, enroll a profile, create credentials, start a tunnel or
-install a plugin. Real-data access and Owner UAT require separate authorization.
+The ChatGPT plugin reads through a loopback OAuth gateway and the separately
+running [bound assistant reader](#assistant-period-runner). Use an authorized
+synthetic profile first. Enabling a real profile is a separate Owner decision.
 
 First verify the candidate with synthetic fixtures only, from its isolated checkout:
 
@@ -1608,14 +1607,9 @@ After the connection phase is explicitly authorized:
    `HEALTHCHECK_MCP_GATEWAY_TOKEN` secret supplied privately to the process.
    This internal token is neither the tunnel runtime key nor the Owner OAuth token.
    Never enter it in ChatGPT, a URL, command argument, tracked file or a log.
-3. For Owner data, retain the [OAuth gateway contract](ARCHITECTURE.md#assistant-mcp):
-   authenticate only the Owner and check token issuer, audience/resource, expiry
-   and `health.evidence:read` on every request. The gateway strips external
-   authorization and supplies the internal credential, sets upstream Host to
-   loopback, preserves Origin and forwards only approved MCP/auth routes. Keep
-   content logs/caches disabled. A tunnel aimed directly at an anonymously exposed
-   Owner profile is not a supported shortcut. If this gateway is absent, access
-   setup remains BLOCKED; no gateway implementation is included here.
+3. Run the [Owner OAuth gateway](#owner-chatgpt-gateway) for the selected reader.
+   Point the tunnel's HTTP target at the gateway, normally `http://127.0.0.1:8788/mcp`.
+   The reader has a separate loopback port and keeps its internal authentication.
 4. Follow the current official [Secure MCP Tunnel guide](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels).
    It connects outbound; no inbound port is needed. Choose the correct Platform
    organization and ChatGPT workspace association, with the required tunnel
@@ -1643,7 +1637,9 @@ After the connection phase is explicitly authorized:
    responses and real binding/identity receipts out of GitHub/CI. Record actual
    success or the exact blocker; local synthetic PASS never means CONNECTED.
 
-For revocation, stop the identified tunnel client and facade, disconnect/remove
+For immediate shutdown of ChatGPT access, stop the identified gateway or tunnel client.
+The separately running local reader can continue serving its authorized desktop clients.
+For grant revocation, disconnect/remove
 the ChatGPT plugin, revoke the Owner OAuth grant/tokens and remove the approved
 workspace/tunnel access as appropriate. Separately revoke the tunnel runtime key
 and replace the internal gateway credential if invalidating those capabilities is
@@ -1652,10 +1648,85 @@ old internal credential is rejected after replacement. Removing a plugin alone
 does not prove all tokens or tunnel grants were revoked. No background service
 or automatic restart is installed by the adapter.
 
-Official transport/UI references checked 2026-11-01. Account entitlement, gateway
+Official transport/UI references checked 2026-11-22. Account entitlement, gateway
 OAuth, tunnel operation, real ChatGPT calls and Owner-data UAT remain UNVERIFIED
 until their individual checks have actually succeeded. Keep the supported local
 export fallback while any of those steps is unavailable.
+
+<a id="owner-chatgpt-gateway"></a>
+#### Single-owner OAuth setup
+
+Start at [ChatGPT Plugins](https://chatgpt.com/plugins) in a web browser. Select
+**+ → Add custom MCP server → Tunnel**. The empty `tunnel_…` box accepts the
+identifier from [Platform Tunnels](https://platform.openai.com/settings/organization/tunnels).
+Select the intended organization and ChatGPT workspace. The ID selects a tunnel.
+The runtime key with Tunnels Read + Use stays on the tunnel host. The separate
+browser login grants the named Owner access to the reader. An active tunnel
+client, gateway and reader are needed for requests from ChatGPT.
+
+Use an existing HTTPS authorization server that supports authorization code with
+PKCE S256, resource indicators and authenticated token introspection. Pin the
+issuer, immutable Owner subject, exact connector-facing HTTPS resource, and a
+pre-registered ChatGPT OAuth client ID. Copy the **exact redirect URI shown
+in the plugin management screen** into that client's redirect allowlist.
+Use OAuth with the predefined client in the ChatGPT form. Give the Owner
+the `health.evidence:read` permission for this resource. Keep the ChatGPT
+client secret separate from the introspection client and the local reader secret.
+[OpenAI authentication](https://developers.openai.com/plugins/build/auth)
+
+For example, a Keycloak realm can expose
+`<issuer>/protocol/openid-connect/token/introspect`. Enable its resource-indicators
+feature on a version that supports it. Register the resource server with its exact
+HTTPS resource URI as the client ID and `resource_url`. Give the pre-registered
+ChatGPT client an Audience mapper for that client and a dedicated optional client
+scope named `health.evidence:read`. Enable the corresponding scope/audience in
+introspection results and restrict the permission to the Owner. The introspection
+client authenticates with HTTP Basic. The issuer must verify token signature and
+live state and return `active`, `token_type` (Bearer for access tokens), `iss`,
+`sub`, `client_id`, `aud`, `exp` and `scope`. A Keycloak deployment and successful
+login are operational prerequisites for this example.
+[Keycloak MCP setup](https://www.keycloak.org/securing-apps/mcp-authz-server)
+
+Save the following example as a private JSON file outside Git. Replace every
+example identity with the assigned value. Set `reader_port` to the port of the
+chosen synthetic or authorized real assistant reader. Tunnel rewrites protected
+resource discovery for clients. Pin the exact external resource reported through
+that tunnel in both the issuer and the gateway. The local gateway port serves
+the metadata source used by the tunnel client.
+[Tunnel OAuth routing](https://github.com/openai/tunnel-client/blob/master/docs/architecture.md)
+
+```json
+{
+  "issuer": "https://identity.example/realms/health",
+  "resource": "https://connector.example/mcp",
+  "introspection_endpoint": "https://identity.example/realms/health/protocol/openid-connect/token/introspect",
+  "introspection_client_id": "https://connector.example/mcp",
+  "chatgpt_client_id": "health-check-chatgpt",
+  "owner_subject": "replace-with-owner-subject",
+  "reader_port": 8787,
+  "listen_port": 8788
+}
+```
+
+In a separate gateway checkout/terminal, provide the existing internal reader
+credential in `HEALTHCHECK_MCP_GATEWAY_TOKEN` and the issuer's resource-server
+credential in `HEALTHCHECK_OAUTH_INTROSPECTION_SECRET` through the operator's
+secret store. PowerShell 7 can prompt for a missing secret without echoing it:
+
+```powershell
+$env:HEALTHCHECK_OAUTH_INTROSPECTION_SECRET = Read-Host 'Secret for token introspection' -MaskInput
+$hcGatewayConfig = Read-Host 'Full path to your gateway configuration JSON'
+uv run --locked --extra chatgpt-gateway python -m healthcheck.chatgpt_gateway --config $hcGatewayConfig
+```
+
+The gateway validates every grant online. Revoking the session/grant at the issuer
+must make the old access token fail on the next MCP call. An unavailable issuer
+returns 503 and an unavailable reader returns 502. Logs and receipts should
+contain status and stage only. After an authorized successful ChatGPT test,
+the [Health-Check skill](../skills/health-check-read/SKILL.md) gives the model
+the date and evidence rules. In a workspace with skill upload, install it under
+**Plugins → Skills → Create → Upload**. Example question in the connected chat:
+«Какие данные о сне есть в Health-Check за последние семь дней?».
 
 
 <a id="garmin-auth"></a>

@@ -457,6 +457,11 @@ dependencies = [
     { name = "uvicorn", extra = ["standard"] },
 ]
 
+[package.optional-dependencies]
+chatgpt-gateway = [
+    { name = "httpx" },
+]
+
 [package.dev-dependencies]
 dev = [
     { name = "httpx" },
@@ -471,6 +476,7 @@ requires-dist = [
     { name = "cryptography", specifier = ">=50.0,<51" },
     { name = "fastapi", specifier = ">=0.162.5,<1" },
     { name = "garminconnect", git = "https://github.com/cyberjunky/python-garminconnect.git?rev=3eee7a4db6c2242967aae1780b8839599ea7dcbb" },
+    { name = "httpx", marker = "extra == 'chatgpt-gateway'", specifier = ">=0.27,<1" },
     { name = "jinja2", specifier = ">=3.1,<4" },
     { name = "pydantic-settings", specifier = ">=2.16.2,<3" },
     { name = "python-multipart", specifier = ">=0.0.33,<1" },
@@ -478,6 +484,7 @@ requires-dist = [
     { name = "tzdata", specifier = ">=2026.6" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.54.0,<1" },
 ]
+provides-extras = ["chatgpt-gateway"]
 
 [package.metadata.requires-dev]
 dev = [

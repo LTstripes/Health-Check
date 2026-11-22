@@ -1250,8 +1250,13 @@ checked before protocol/discovery/read. Internal bearer is not a ChatGPT API key
 must authenticate only Owner, validate issuer/signature/resource-audience/expiry/health.evidence:read
 every request, publish OAuth metadata/challenges, support authorization-code/PKCE, replace external
 Authorization with internal bearer, forward only MCP/required metadata and permit revocation without
-content logging. Loopback/tunnel/profile label does not replace authorization. Facade supplies no OAuth
-issuer/gateway/tunnel/live connection.
+content logging. The optional `healthcheck.chatgpt_gateway` is a separate loopback resource server
+for the bound period reader. It publishes protected-resource discovery and checks every MCP request
+through the pinned issuer's HTTPS token introspection endpoint. The issuer verifies signature and
+revocation. The gateway requires an active bearer access token, the configured Owner subject,
+ChatGPT client, exact resource as its sole audience, expiry and read scope. The gateway exposes one
+tool and passes only its requests to the trusted local facade with the internal credential.
+The browser-facing authorization server owns login, consent, PKCE, token issuance and revocation.
 [Connection procedure](OWNER_OPERATIONS.md#assistant-period-mcp-setup) owns setup.
 
 <a id="weekly-digest"></a>
