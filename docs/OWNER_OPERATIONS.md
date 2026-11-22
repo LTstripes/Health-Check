@@ -1676,7 +1676,7 @@ client secret separate from the introspection client and the local reader secret
 
 For example, a Keycloak realm can expose
 `<issuer>/protocol/openid-connect/token/introspect`. Enable its resource-indicators
-feature on a version that supports it. Register the resource server with its exact
+feature (currently experimental) on a version that supports it. Register the resource server with its exact
 HTTPS resource URI as the client ID and `resource_url`. Give the pre-registered
 ChatGPT client an Audience mapper for that client and a dedicated optional client
 scope named `health.evidence:read`. Enable the corresponding scope/audience in

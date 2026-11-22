@@ -19,7 +19,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.responses import JSONResponse, Response
 
 from healthcheck.assistant_period_read import _load_json
-from healthcheck.chat_evidence_mcp import MAX_OUTPUT_BYTES, MAX_REQUEST_BYTES, READ_SCOPE
+from healthcheck.chat_evidence_mcp import MAX_OUTPUT_BYTES, MAX_REQUEST_BYTES, READ_SCOPE, _error
 
 _METADATA = "/.well-known/oauth-protected-resource"
 _READ = "read_assistant_period"
@@ -178,6 +178,14 @@ def create_gateway(
         token = match[1]
         if hmac.compare_digest(token, internal):
             return denied(401, "invalid_token")
+        # Receive the bounded POST before checking the live grant. A slow body must
+        # not extend an earlier authorization decision into a later reader call.
+        raw = b""
+        if request.method == "POST":
+            try:
+                raw = await _bounded(request.stream(), MAX_REQUEST_BYTES)
+            except _TooLarge:
+                return Response(status_code=413)
         try:
             status = await _introspect(config, introspection_secret, token, issuer_transport)
         except (httpx.HTTPError, ValueError, RecursionError):
@@ -191,14 +199,11 @@ def create_gateway(
         if request.method != "POST":
             return Response(status_code=405, headers={"Allow": "POST"})
         try:
-            raw = await _bounded(request.stream(), MAX_REQUEST_BYTES)
             message = _load_json(raw.decode("utf-8"))
-        except _TooLarge:
-            return Response(status_code=413)
         except (ValueError, RecursionError):
-            return Response(status_code=400)
+            return _error(None, -32700, "invalid_json", 400)
         if not isinstance(message, dict):
-            return Response(status_code=400)
+            return _error(None, -32600, "invalid_request", 400)
         method, params = message.get("method"), message.get("params", {})
         if (not isinstance(method, str) or method not in _RPC or not isinstance(params, dict)
                 or (method == "tools/call" and params.get("name") != _READ)):
@@ -209,10 +214,9 @@ def create_gateway(
                 try:
                     request_id.encode("utf-8")
                 except UnicodeError:
-                    return Response(status_code=400)
-            return JSONResponse({"jsonrpc": "2.0",
-                                 "id": request_id if type(request_id) in (int, str) else None,
-                                 "error": {"code": -32601, "message": "unsupported_method"}})
+                    return _error(None, -32600, "invalid_request", 400)
+            return _error(request_id if type(request_id) in (int, str) else None,
+                          -32601, "unsupported_method")
         # Forward the original bytes, a fresh internal bearer and only protocol headers.
         # In particular preserve Origin for the reader's exact allowlist.
         forwarded = {}
@@ -228,12 +232,14 @@ def create_gateway(
                 transport=reader_transport, trust_env=False, timeout=60,
             ) as http:
                 async with http.stream("POST", reader_url, headers=forwarded, content=raw) as read:
-                    if read.status_code != 200:
-                        if read.status_code == 202 or read.status_code in (400, 403, 406, 413, 415):
+                    media = read.headers.get("content-type", "").split(";")[0]
+                    if read.status_code not in (200, 429) and not (
+                        read.status_code == 400 and media == "application/json"
+                    ):
+                        if read.status_code in (202, 400, 403, 406, 413, 415):
                             return Response(status_code=read.status_code)
-                        if read.status_code != 429:
-                            return Response(status_code=502)
-                    if (read.headers.get("content-type", "").split(";")[0] != "application/json"
+                        return Response(status_code=502)
+                    if (media != "application/json"
                             or read.headers.get("content-encoding", "identity") != "identity"):
                         return Response(status_code=502)
                     body = await _bounded(read.aiter_bytes(), MAX_OUTPUT_BYTES)

@@ -151,6 +151,29 @@ def test_forwarding_and_revocation():
         assert response.status_code == 401 and len(issuer_calls) == 2 and len(reader_calls) == 1
 
 
+@pytest.mark.anyio
+async def test_grant_checked_after_body_receipt(anyio_backend):
+    active = True
+
+    class CompletedUpload(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            nonlocal active
+            yield json.dumps(LIST).encode()
+            active = False
+
+    def issuer(_):
+        return httpx.Response(200, json={**grant(), "active": active})
+
+    app = gateway.create_gateway(
+        CFG, SecretStr(TOKEN), SecretStr(SECRET), issuer_transport=httpx.MockTransport(issuer),
+        reader_transport=httpx.MockTransport(forbidden),
+    )
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app)) as http:
+        response = await http.post("http://127.0.0.1:8788/mcp", content=CompletedUpload(),
+                                   headers=AUTH)
+        assert response.status_code == 401
+
+
 @pytest.mark.parametrize("days", [7, 30])
 def test_complete_bound_period_from_gateway(bound, days):
     config = mcp.MCPConfig(
@@ -168,6 +191,10 @@ def test_complete_bound_period_from_gateway(bound, days):
         assert [tool["name"] for tool in tools] == ["read_assistant_period"]
         assert tools[0]["securitySchemes"] == [{"type": "oauth2", "scopes": [mcp.READ_SCOPE]}]
         assert tools[0]["_meta"]["securitySchemes"] == tools[0]["securitySchemes"]
+        malformed = http.post("/mcp", json={**LIST, "jsonrpc": "1.0"}, headers=AUTH)
+        assert malformed.status_code == 400
+        assert malformed.json() == {"jsonrpc": "2.0", "id": None,
+                                    "error": {"code": -32600, "message": "invalid_request"}}
         args = {"days": days, "end_date": str(DAY)}
         call = {**LIST, "method": "tools/call",
                 "params": {"name": "read_assistant_period", "arguments": args}}
