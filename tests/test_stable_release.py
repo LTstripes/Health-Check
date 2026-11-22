@@ -34,7 +34,7 @@ def free_port():
 
 
 @pytest.fixture
-def release_case(tmp_path, monkeypatch):
+def release_case(tmp_path, monkeypatch, request):
     # The task always passes an external --basetemp. Never silently create a profile in Git.
     assert not tmp_path.resolve().is_relative_to(Path(__file__).resolve().parents[1])
     monkeypatch.setenv("HEALTHCHECK_MCP_GATEWAY_TOKEN", TOKEN)
@@ -49,6 +49,8 @@ def release_case(tmp_path, monkeypatch):
     tool.git(repo, "add", ".")
     tool.git(repo, "commit", "-m", "synthetic old")
     old_sha = tool.git(repo, "rev-parse", "HEAD")
+    if hasattr(request, "param"):
+        (repo / request.param).write_text("synthetic dependency input\n")
     (repo / "page.py").write_text("new = True\n")
     tool.git(repo, "add", ".")
     tool.git(repo, "commit", "-m", "synthetic target")
@@ -519,6 +521,39 @@ def test_preflight_rejects_manifest_drift(release_case, field):
     manifest[field] = "another-value"
     with pytest.raises(tool.Refused):
         tool.preflight(manifest, release_case["config"])
+
+
+@pytest.mark.parametrize("release_case", ["uv.lock", "pyproject.toml"], indirect=True)
+def test_code_only_dependency_review(release_case):
+    case = release_case
+    ci_path = Path(case["config"]["ci_receipt"])
+    ci = tool.read_json(ci_path)
+    with pytest.raises(tool.Refused, match="dependency_review_missing_or_stale"):
+        tool.candidate(case["config"], case["new_sha"], "123/attempts/1", now=NOW)
+    review = {"installed_sha": case["old_sha"], "reason": "Runtime and rollback verified.",
+              "audit_url": "https://github.com/LTstripes/Health-Check/actions/runs/42/attempts/1"}
+    ci["dependency_review"] = review
+    write_json(ci_path, ci)
+    manifest = prepare(case)
+    assert manifest["route"] == "code-only" and manifest["dependency_review"] == review
+    review["audit_url"] = "https://github.com/LTstripes/Health-Check/actions/runs/43"
+    write_json(ci_path, ci)
+    with pytest.raises(tool.Refused, match="manifest_reality_mismatch"):
+        tool.preflight(manifest, case["config"], now=NOW)
+
+
+@pytest.mark.parametrize(("field", "bad", "refusal"), [
+    ("installed_sha", "stale", "dependency_review_missing_or_stale"),
+    ("reason", "  ", "dependency_compatibility_reason_required"),
+    ("reason", "line\nbreak", "dependency_compatibility_reason_required"),
+    ("audit_url", "https://example.org/42", "dependency_audit_run_url_required"),
+])
+def test_dependency_review_refusals(field, bad, refusal):
+    review = {"installed_sha": "old", "reason": "Reviewed", "audit_url":
+              "https://github.com/LTstripes/Health-Check/actions/runs/42"}
+    review[field] = bad
+    with pytest.raises(tool.Refused, match=refusal):
+        tool.dependency_review({"dependency_review": review}, "old")
 
 
 def test_exact_ci_and_main_ancestry(release_case):
