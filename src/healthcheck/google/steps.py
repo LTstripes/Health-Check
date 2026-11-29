@@ -6,6 +6,7 @@ import json
 import re
 import time
 from collections.abc import Mapping
+from contextlib import nullcontext
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING
@@ -39,7 +40,7 @@ from healthcheck.google.normalization import (
     normalize_google_payload,
 )
 from healthcheck.google.persistence import google_persistence_for
-from healthcheck.google.sync import _google_execution_resources
+from healthcheck.google.sync import GoogleStepsPhaseTiming, _google_execution_resources
 from healthcheck.runtime import resolve_runtime_paths
 
 if TYPE_CHECKING:
@@ -229,11 +230,13 @@ def acquire_steps(
     sleeper=time.sleep,
     clock=lambda: datetime.now(UTC),
     refresh_progress: StepsRefreshProgress | None = None,
+    phase_timing: GoogleStepsPhaseTiming | None = None,
 ) -> dict:
     """Explicit apply: cached grant preflight, one startup refresh, bounded data POST."""
     # Validate direct callers too, before accessing credentials.
     StepsPlan.build(plan.day.isoformat(), FAMILY_GOOGLE_WEARABLES)
-    cached_token, cached_auth = auth_service.load_steps_access_token()
+    with phase_timing.measure("authorization") if phase_timing else nullcontext():
+        cached_token, cached_auth = auth_service.load_steps_access_token()
     if not cached_token or not cached_auth.ok:
         return _report(
             "blocked", "steps_grant_required", 0,
@@ -247,14 +250,16 @@ def acquire_steps(
         return _acquire_steps_locked(
             settings, plan, auth_service=auth_service, transport=transport,
             sleeper=sleeper, clock=clock, refresh_progress=refresh_progress,
+            phase_timing=phase_timing,
         )
 
 
 def _acquire_steps_locked(
-    settings, plan, *, auth_service, transport, sleeper, clock, refresh_progress=None,
+    settings, plan, *, auth_service, transport, sleeper, clock, refresh_progress, phase_timing,
 ) -> dict:
     # Reload the grant under the shared profile lock before any mutable auth/HTTP.
-    token, auth = auth_service.load_steps_access_token(refresh_if_needed=True)
+    with phase_timing.measure("authorization") if phase_timing else nullcontext():
+        token, auth = auth_service.load_steps_access_token(refresh_if_needed=True)
 
     def report(status: str, reason: str, requests: int, **counts) -> dict:
         return _report(
@@ -274,13 +279,14 @@ def _acquire_steps_locked(
     for attempt in range(MAX_REQUESTS):
         count = attempt + 1
         try:
-            response = http.request(
-                "POST",
-                STEPS_URL,
-                headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
-                json_body=plan.body(),
-                timeout=30.0,
-            )
+            with phase_timing.measure("data_http") if phase_timing else nullcontext():
+                response = http.request(
+                    "POST",
+                    STEPS_URL,
+                    headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
+                    json_body=plan.body(),
+                    timeout=30.0,
+                )
         except (OSError, GoogleOAuthError) as exc:
             # Never copy transport/provider text into diagnostics.
             if isinstance(exc, GoogleOAuthError) and exc.error_code != "provider_unavailable":
@@ -292,7 +298,8 @@ def _acquire_steps_locked(
                 break
             if count == MAX_REQUESTS:
                 return report("failed", "retry_exhausted", count, http_status=response.status)
-        sleeper((0.25, 0.5)[attempt])
+        with phase_timing.measure("retry_backoff") if phase_timing else nullcontext():
+            sleeper((0.25, 0.5)[attempt])
     assert response is not None
     if not 200 <= response.status < 300:
         return report(
@@ -307,7 +314,11 @@ def _acquire_steps_locked(
     context = plan.context(count)
     result = normalize_acquired_steps(response.body, context=context)
     try:
-        with _google_execution_resources(settings) as resources, resources.factory() as session:
+        with (
+            phase_timing.measure("persistence") if phase_timing else nullcontext(),
+            _google_execution_resources(settings) as resources,
+            resources.factory() as session,
+        ):
             repos = repositories_for(session)
             provider = repos.providers.get_or_create(
                 GOOGLE_PROVIDER_CODE, "Google Health", "health_api"

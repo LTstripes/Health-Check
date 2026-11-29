@@ -21,7 +21,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from healthcheck.config import Settings
-from healthcheck.db.engine import create_session_factory, create_sqlite_engine, migrate_database
+from healthcheck.db.engine import create_session_factory, ingestion_database
 from healthcheck.db.models import (
     GarminPayloadObservation,
     GarminRecordMetric,
@@ -31,7 +31,6 @@ from healthcheck.db.models import (
     GarminTrainingSnapshot,
 )
 from healthcheck.db.repositories import repositories_for, restore_stored_utc
-from healthcheck.external_runtime_lock import ExternalRuntimeOperationLock
 from healthcheck.garmin.auth import (
     GarminAuthResult,
     _silence_provider_logging,
@@ -702,88 +701,83 @@ class GarminTrainingSync:
         if self.client is None or not self.auth_result.ok:
             return _safe_report("reauth_required", 0, 0, 0, 0)
         paths = prepare_runtime(self.settings)
-        with ExternalRuntimeOperationLock(paths):
-            migrate_database(paths)
-            engine = create_sqlite_engine(paths)
+        with ingestion_database(paths) as engine:
             factory = create_session_factory(engine)
             store = ContentAddressedGarminPayloadStore(paths.root / "artifacts")
-            try:
-                start_utc = datetime.combine(first, datetime.min.time(), UTC)
-                end_utc = datetime.combine(last + timedelta(days=1), datetime.min.time(), UTC)
-                with factory() as session:
-                    provenance = repositories_for(session)
-                    provider = provenance.providers.get_or_create(
-                        "garmin_connect", "Garmin Connect", "wearable"
-                    )
-                    run = provenance.sync.create_run(
-                        provider_id=provider.id,
-                        stream_code="garmin_training",
-                        requested_start=start_utc,
-                        requested_end=end_utc,
-                    )
-                    session.commit()
-                    run_id = run.id
-                inserted = updated = requests = 0
-                failures = accepted = 0
-                with _disable_provider_retries(self.client):
-                    for surface, day in [("training_status", last)] + [
-                        ("training_readiness", first + timedelta(days=index))
-                        for index in range((last - first).days + 1)
-                    ]:
-                        method = getattr(self.client, f"get_{surface}", None)
-                        if not callable(method):
-                            failures += 1
-                            continue
-                        requests += 1
-                        try:
-                            with _silence_provider_logging():
-                                payload = method(day.isoformat())
-                            with factory() as session:
-                                new, changed, parse_status = persist_training_payload(
-                                    session,
-                                    store,
-                                    surface=surface,
-                                    requested_date=day,
-                                    payload=payload,
-                                    received_at=datetime.now(UTC),
-                                    sync_run_id=run_id,
-                                )
-                                session.commit()
-                            inserted += new
-                            updated += changed
-                            if parse_status in {"invalid", "partial"}:
-                                failures += 1
-                            else:
-                                accepted += 1
-                        except Exception as exc:
-                            error = classify_garmin_error(exc)
-                            failures += 1
-                            if error.error_class == "authentication":
-                                break
-                status = "succeeded" if failures == 0 else "partial" if accepted else "failed"
-                with factory() as session:
-                    repositories_for(session).sync.finish_run(
-                        run_id,
-                        status=status,
-                        item_count=requests,
-                        received_count=requests,
-                        accepted_count=accepted,
-                        failed_count=failures,
-                        error_category="surface_failure" if failures else None,
-                        diagnostic_reason="surface_failure" if failures else None,
-                        actual_start=start_utc,
-                        actual_end=end_utc,
-                    )
-                    session.commit()
-                return _safe_report(
-                    status,
-                    requests,
-                    inserted,
-                    updated,
-                    (last - first).days + 1,
+            start_utc = datetime.combine(first, datetime.min.time(), UTC)
+            end_utc = datetime.combine(last + timedelta(days=1), datetime.min.time(), UTC)
+            with factory() as session:
+                provenance = repositories_for(session)
+                provider = provenance.providers.get_or_create(
+                    "garmin_connect", "Garmin Connect", "wearable"
                 )
-            finally:
-                engine.dispose()
+                run = provenance.sync.create_run(
+                    provider_id=provider.id,
+                    stream_code="garmin_training",
+                    requested_start=start_utc,
+                    requested_end=end_utc,
+                )
+                session.commit()
+                run_id = run.id
+            inserted = updated = requests = 0
+            failures = accepted = 0
+            with _disable_provider_retries(self.client):
+                for surface, day in [("training_status", last)] + [
+                    ("training_readiness", first + timedelta(days=index))
+                    for index in range((last - first).days + 1)
+                ]:
+                    method = getattr(self.client, f"get_{surface}", None)
+                    if not callable(method):
+                        failures += 1
+                        continue
+                    requests += 1
+                    try:
+                        with _silence_provider_logging():
+                            payload = method(day.isoformat())
+                        with factory() as session:
+                            new, changed, parse_status = persist_training_payload(
+                                session,
+                                store,
+                                surface=surface,
+                                requested_date=day,
+                                payload=payload,
+                                received_at=datetime.now(UTC),
+                                sync_run_id=run_id,
+                            )
+                            session.commit()
+                        inserted += new
+                        updated += changed
+                        if parse_status in {"invalid", "partial"}:
+                            failures += 1
+                        else:
+                            accepted += 1
+                    except Exception as exc:
+                        error = classify_garmin_error(exc)
+                        failures += 1
+                        if error.error_class == "authentication":
+                            break
+            status = "succeeded" if failures == 0 else "partial" if accepted else "failed"
+            with factory() as session:
+                repositories_for(session).sync.finish_run(
+                    run_id,
+                    status=status,
+                    item_count=requests,
+                    received_count=requests,
+                    accepted_count=accepted,
+                    failed_count=failures,
+                    error_category="surface_failure" if failures else None,
+                    diagnostic_reason="surface_failure" if failures else None,
+                    actual_start=start_utc,
+                    actual_end=end_utc,
+                )
+                session.commit()
+            return _safe_report(
+                status,
+                requests,
+                inserted,
+                updated,
+                (last - first).days + 1,
+            )
 
 
 def _safe_report(
