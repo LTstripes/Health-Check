@@ -677,7 +677,14 @@ def test_production_registries_do_not_enable_steps():
         parse_google_streams(["steps"])
 
 
-def test_retry_success_uses_same_request_and_still_has_unknown_coverage(tmp_path):
+def test_retry_success_uses_same_request_and_still_has_unknown_coverage(tmp_path, monkeypatch):
+    from itertools import count
+
+    from healthcheck.google import sync as google_sync
+
+    ticks = count(step=1_000_000)
+    monkeypatch.setattr(google_sync, "monotonic_ns", lambda: next(ticks))
+    phase_timing = google_sync.GoogleStepsPhaseTiming()
     transport = Transport(
         OSError(SECRET),
         GoogleHttpResponse(429, SECRET.encode()),
@@ -686,11 +693,15 @@ def test_retry_success_uses_same_request_and_still_has_unknown_coverage(tmp_path
     waits = []
     settings = _existing_settings(tmp_path / "synthetic-runtime")
     report = acquire_steps(
-        settings, plan(), auth_service=granted(), transport=transport, sleeper=waits.append
+        settings, plan(), auth_service=granted(), transport=transport, sleeper=waits.append,
+        phase_timing=phase_timing,
     )
     assert report["status"] == "observed" and report["record_count"] == 0
     assert report["coverage"] == report["pagination"] == "unknown"
     assert report["request_count"] == 3 and waits == [0.25, 0.5]
+    assert phase_timing.as_dict() == {
+        "authorization_ms": 2, "data_http_ms": 3, "retry_backoff_ms": 2, "persistence_ms": 1,
+    }
     assert all(call[2]["json_body"] == plan().body() for call in transport.calls)
     paths = resolve_runtime_paths(settings)
     engine = create_sqlite_engine(paths)

@@ -23,7 +23,7 @@ from urllib.parse import parse_qs, urlencode, urlparse
 from sqlalchemy import select
 
 from healthcheck.config import Settings
-from healthcheck.db.engine import create_session_factory, create_sqlite_engine, migrate_database
+from healthcheck.db.engine import create_session_factory, ingestion_database
 from healthcheck.db.models import (
     GooglePayloadObservation,
     GoogleRawPayload,
@@ -31,7 +31,6 @@ from healthcheck.db.models import (
     SyncStreamState,
 )
 from healthcheck.db.repositories import repositories_for, restore_stored_utc
-from healthcheck.external_runtime_lock import ExternalRuntimeOperationLock
 from healthcheck.google.auth import (
     ALLOWED_SCOPES,
     SCOPE_METRICS,
@@ -347,15 +346,10 @@ class GoogleSyncReport:
         return json.dumps(self.as_dict(), ensure_ascii=True, indent=2, sort_keys=True) + "\n"
 
 
-class GoogleHrPhaseTiming:
-    """Optional, bounded monotonic totals for one owner-refresh HR civil day."""
+class _GooglePhaseTiming:
+    """Optional monotonic totals for a fixed set of operational phases."""
 
-    _PHASES = (
-        "provider_acquisition",
-        "retry_backoff",
-        "page_processing_staging",
-        "promotion_apply",
-    )
+    _PHASES: tuple[str, ...]
 
     def __init__(self) -> None:
         self._nanoseconds: dict[str, int | None] = {name: None for name in self._PHASES}
@@ -385,6 +379,20 @@ class GoogleHrPhaseTiming:
             f"{name}_ms": None if value is None or name in self._unavailable else value // 1_000_000
             for name, value in self._nanoseconds.items()
         }
+
+
+class GoogleHrPhaseTiming(_GooglePhaseTiming):
+    """Timings for one Owner HR civil day."""
+
+    _PHASES = (
+        "provider_acquisition", "retry_backoff", "page_processing_staging", "promotion_apply",
+    )
+
+
+class GoogleStepsPhaseTiming(_GooglePhaseTiming):
+    """Accumulate Steps subphases across the dates in a single refresh."""
+
+    _PHASES = ("authorization", "data_http", "retry_backoff", "persistence")
 
 
 class _RequestBudget:
@@ -802,16 +810,11 @@ def _google_execution_resources(settings: Settings) -> Iterator[_GoogleExecution
     """Own the existing runtime, lock and database lifecycle for one operation."""
 
     paths = prepare_runtime(settings)
-    with ExternalRuntimeOperationLock(paths):
-        migrate_database(paths)
-        engine = create_sqlite_engine(paths)
-        try:
-            yield _GoogleExecutionResources(
-                factory=create_session_factory(engine),
-                store=ContentAddressedGooglePayloadStore(paths.root / "artifacts"),
-            )
-        finally:
-            engine.dispose()
+    with ingestion_database(paths) as engine:
+        yield _GoogleExecutionResources(
+            factory=create_session_factory(engine),
+            store=ContentAddressedGooglePayloadStore(paths.root / "artifacts"),
+        )
 
 
 class GoogleHealthSync:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Sequence
+from contextlib import ExitStack
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from enum import StrEnum
@@ -11,6 +12,7 @@ from time import monotonic_ns
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from alembic.util.exc import CommandError
 from sqlalchemy.exc import SQLAlchemyError
 
 from healthcheck.collection_policy import (
@@ -19,7 +21,7 @@ from healthcheck.collection_policy import (
     resolve_collection_policy,
 )
 from healthcheck.config import Settings
-from healthcheck.db.engine import database_readiness
+from healthcheck.db.engine import database_readiness, ingestion_database
 from healthcheck.external_runtime_lock import (
     ExternalRuntimeOperationBusyError,
     ExternalRuntimeOperationLock,
@@ -48,6 +50,7 @@ from healthcheck.google.sync import (
     PRODUCTION_SYNC_SURFACES,
     GoogleHrPhaseTiming,
     GoogleRunKind,
+    GoogleStepsPhaseTiming,
     GoogleSyncAttempt,
     GoogleSyncReport,
     GoogleSyncStatus,
@@ -301,6 +304,7 @@ def _steps_operational_status(report: dict[str, Any]) -> str:
 
 def _run_steps_catchup(
     settings: Settings, progress: StepsRefreshProgress, *, as_of: date,
+    phase_timing: GoogleStepsPhaseTiming,
 ) -> dict[str, Any]:
     """Run an oldest-first finite acquisition batch; never claim coverage."""
     selected = progress.dates(as_of)
@@ -316,6 +320,7 @@ def _run_steps_catchup(
             continue
         acquisition = acquire_steps(
             settings, StepsPlan(day), auth_service=auth, refresh_progress=progress,
+            phase_timing=phase_timing,
         )
         request_count += acquisition["request_count"]
         refresh_count += int(acquisition.get("auth_refresh_attempted", False))
@@ -737,7 +742,7 @@ def run_owner_refresh(
     steps_progress = None
     window_start, window_end = compute_sync_window(as_of_date, window_days)
 
-    with OwnerRefreshLock(paths):
+    with OwnerRefreshLock(paths), ExitStack() as resources:
         collection_policy = resolve_collection_policy(collection_policy_path(paths))
         if collection_policy.status is CollectionPolicyStatus.INVALID:
             raise OwnerRefreshPolicyError("collection_policy_invalid")
@@ -771,6 +776,13 @@ def run_owner_refresh(
                 for item in parse_google_streams(streams)
             ):
                 raise OwnerRefreshPolicyError("collection_policy_conflict")
+
+        preflight_started_ns = monotonic_ns()
+        try:
+            resources.enter_context(ingestion_database(paths))
+        except (OSError, ValueError, SQLAlchemyError, CommandError, RuntimeError) as exc:
+            raise OwnerRefreshRuntimeError("database_preparation_failed") from exc
+        preflight_duration_ms = _elapsed_milliseconds(preflight_started_ns)
 
         if google_steps_catchup:
             try:
@@ -838,14 +850,18 @@ def run_owner_refresh(
         )
         if steps_plan is not None:
             steps_started_ns = monotonic_ns()
+            steps_timing = GoogleStepsPhaseTiming()
             if steps_progress is not None:
-                google_steps = _run_steps_catchup(settings, steps_progress, as_of=steps_as_of)
+                google_steps = _run_steps_catchup(
+                    settings, steps_progress, as_of=steps_as_of, phase_timing=steps_timing,
+                )
                 steps_status = google_steps["status"]
                 steps_request_count = google_steps["request_count"]
             else:
                 steps_report = acquire_steps(
                     settings, steps_plan,
                     auth_service=GoogleAuthService(settings, include_steps=True),
+                    phase_timing=steps_timing,
                 )
                 steps_status = _steps_operational_status(steps_report)
                 steps_request_count = steps_report["request_count"]
@@ -892,6 +908,7 @@ def run_owner_refresh(
             "clock": "monotonic",
             "unit": "milliseconds",
             "phases": {
+                "sqlite_preflight": {"duration_ms": preflight_duration_ms},
                 "garmin_normal": {"duration_ms": garmin_duration_ms},
                 "garmin_training": {"duration_ms": garmin_training_duration_ms},
                 "google_normal": {
@@ -905,6 +922,7 @@ def run_owner_refresh(
                 **({"google_steps": {
                     "duration_ms": steps_duration_ms,
                     "request_count": steps_request_count,
+                    **steps_timing.as_dict(),
                 }} if google_steps is not None else {}),
                 "freshness_evaluation": {"duration_ms": freshness_duration_ms},
                 "owner_refresh_total": {

@@ -1,14 +1,16 @@
 """Synthetic-only fail-closed bounds for the Overview Garmin value read."""
 
+import re
 from datetime import date
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import event, select
+from sqlalchemy import event, inspect, select
 from sqlalchemy.orm import Session
 
 from healthcheck.db.engine import create_sqlite_engine
 from healthcheck.db.models import GarminRecordMetric, GarminSourceRecord
+from healthcheck.garmin.capabilities import GarminStream
 from healthcheck.web import overview_view
 from test_garmin_query_dashboard import _ui
 from test_period_brief_ui import seed_overview_v2
@@ -156,8 +158,11 @@ def test_no_selected_source_does_not_exceed_bound(stored):
     assert result["technical"]["garmin"] == []
 
 
-@pytest.mark.parametrize("case", ["exact", "hidden_overflow", "collision", "legacy", "mixed"])
-def test_visible_hrv_matches_full_reader_with_shared_cap(stored, monkeypatch, case):
+@pytest.mark.parametrize("case", [
+    "exact", "hidden_overflow", "collision", "legacy", "mixed", "outside_window", "unselected",
+])
+@pytest.mark.parametrize("sole_source", [True, False])
+def test_visible_hrv_matches_full_reader_with_shared_cap(stored, monkeypatch, case, sole_source):
     from datetime import UTC, datetime
 
     session, rows = stored
@@ -170,7 +175,15 @@ def test_visible_hrv_matches_full_reader_with_shared_cap(stored, monkeypatch, ca
         two.source_timestamp_utc = None if case == "mixed" else rows[HRV][0].source_timestamp_utc
     elif case == "legacy":
         rows[HRV][0].surface_code = None
-    full = _read(stored)
+    elif case == "outside_window":
+        _duplicate(stored, HRV, day=date(2099, 1, 4), value=77)
+        _duplicate(stored, HRV, day=None, value=88)
+        retired = _duplicate(stored, HRV, day=NEXT, value=99)
+        retired.projection_status = "retired"
+        retired.retired_at = datetime(2099, 1, 4, tzinfo=UTC)
+    selected = "absent-source" if case == "unselected" else rows[HRV][0].garmin_source_id
+    session.flush()
+    full = overview_view.read_overview_values(session, start=DAY, end=NEXT, selected_id=selected)
 
     def unexpected(*args, **kwargs):
         pytest.fail("a hidden diagnostic was read after primary evidence was established")
@@ -178,9 +191,45 @@ def test_visible_hrv_matches_full_reader_with_shared_cap(stored, monkeypatch, ca
     monkeypatch.setattr(overview_view, "_google_values", unexpected)
     monkeypatch.setattr(overview_view, "training_overview_for_selection", unexpected)
     visible, present = overview_view.read_overview_card(
-        session, start=DAY, end=NEXT, selected_id=rows[HRV][0].garmin_source_id,
-        known_evidence=True,
+        session, start=DAY, end=NEXT, selected_id=selected, known_evidence=True,
+        sole_source=sole_source,
     )
     assert present and visible == {HRV: full["garmin"][HRV]}
     if case in {"hidden_overflow", "collision", "mixed"}:
         assert visible[HRV]["value"] is None
+
+
+@pytest.mark.parametrize("sole_source", [True, False])
+def test_compact_card_uses_selective_index_for_both_queries(stored, sole_source):
+    session, rows = stored
+    selected = rows[HRV][0].garmin_source_id
+    statements = []
+
+    def capture(_connection, _cursor, statement, parameters, *_args):
+        statements.append((statement, parameters))
+
+    event.listen(session.bind, "before_cursor_execute", capture)
+    try:
+        overview_view.read_overview_card(
+            session, start=DAY, end=NEXT, selected_id=selected, known_evidence=True,
+            sole_source=sole_source,
+        )
+    finally:
+        event.remove(session.bind, "before_cursor_execute", capture)
+
+    assert len(statements) == 2  # shared limit, then visible HRV
+    for sql, parameters in statements:
+        plan = session.connection().exec_driver_sql("EXPLAIN QUERY PLAN " + sql, parameters)
+        steps = [step[3] for step in plan]
+        if sole_source:
+            assert "SEARCH garmin_record_metrics" in steps[0] and "metric_code=?" in steps[0]
+        else:
+            assert any("ix_garmin_source_records_stream_date" in step
+                       and "stream_code=?" in step and "source_local_date>?" in step
+                       and "source_local_date<?" in step for step in steps)
+
+
+def test_compact_card_stream_probe_includes_every_persistable_stream(values_engine):
+    checks = inspect(values_engine).get_check_constraints(GarminSourceRecord.__tablename__)
+    check = next(check for check in checks if check["name"].endswith("stream_code_allowed"))
+    assert set(GarminStream) == set(re.findall(r"'([^']+)'", check["sqltext"]))

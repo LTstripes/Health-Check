@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from threading import local
 
 from alembic import command
 from alembic.config import Config
@@ -12,7 +13,10 @@ from sqlalchemy import Engine, create_engine, event
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session, sessionmaker
 
+from healthcheck.external_runtime_lock import ExternalRuntimeOperationLock
 from healthcheck.runtime import RuntimePaths
+
+_ingestion_state = local()
 
 
 def create_sqlite_engine(paths: RuntimePaths) -> Engine:
@@ -81,6 +85,27 @@ def migrate_database(paths: RuntimePaths) -> None:
 
     paths.root.mkdir(parents=True, exist_ok=True)
     command.upgrade(_alembic_config(paths), "head")
+
+
+@contextmanager
+def ingestion_database(paths: RuntimePaths) -> Iterator[Engine]:
+    """Prepare once per synchronous ingestion and profile. Each caller owns its transactions."""
+    with ExternalRuntimeOperationLock(paths):
+        engines = getattr(_ingestion_state, "engines", None)
+        if engines is None:
+            engines = _ingestion_state.engines = {}
+        key = paths.database.resolve()
+        if key in engines:
+            yield engines[key]
+            return
+        migrate_database(paths)
+        engine = create_sqlite_engine(paths)
+        engines[key] = engine
+        try:
+            yield engine
+        finally:
+            del engines[key]
+            engine.dispose()
 
 
 

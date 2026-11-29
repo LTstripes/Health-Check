@@ -1272,6 +1272,7 @@ def period_brief_page(
                     session, start=start, end=end,
                     selected_id=source_selection.get("selected_source_id"),
                     known_evidence=known_evidence,
+                    sole_source=len(source_selection["sources"]) == 1,
                 )
     except GarminQueryError as exc:
         return error(

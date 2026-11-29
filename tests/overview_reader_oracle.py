@@ -19,7 +19,7 @@ def detailed_for_response(response):
         )
 
 
-def reference_card(session, *, start, end, selected_id, known_evidence):
+def reference_card(session, *, start, end, selected_id, known_evidence, sole_source=False):
     full = read_overview_values(session, start=start, end=end, selected_id=selected_id)
     present = (
         known_evidence or any(cell["value"] is not None for cell in full["garmin"].values())

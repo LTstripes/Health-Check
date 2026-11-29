@@ -20,6 +20,7 @@ from sqlalchemy.engine import Engine
 
 from healthcheck import cli
 from healthcheck.config import Settings
+from healthcheck.db import engine as db_engine
 from healthcheck.db.engine import create_session_factory, create_sqlite_engine
 from healthcheck.db.models import (
     CoverageInterval,
@@ -2117,19 +2118,19 @@ def test_owner_hr_day_context_reuses_setup_and_matches_standalone_continuation(
         _read_tokens=lambda: SimpleNamespace(granted_scopes=lambda: ALLOWED_SCOPES),
     )
     counts = {name: 0 for name in ("prepare", "migrate", "engine", "factory", "store", "dispose")}
-    for name, key in (
-        ("prepare_runtime", "prepare"),
-        ("migrate_database", "migrate"),
-        ("create_session_factory", "factory"),
+    for module, name, key in (
+        (google_sync, "prepare_runtime", "prepare"),
+        (db_engine, "migrate_database", "migrate"),
+        (google_sync, "create_session_factory", "factory"),
     ):
-        original = getattr(google_sync, name)
+        original = getattr(module, name)
 
         def counted(*args, _original=original, _key=key, **kwargs):
             counts[_key] += 1
             return _original(*args, **kwargs)
 
-        monkeypatch.setattr(google_sync, name, counted)
-    original_engine = google_sync.create_sqlite_engine
+        monkeypatch.setattr(module, name, counted)
+    original_engine = db_engine.create_sqlite_engine
 
     def counted_engine(*args, **kwargs):
         counts["engine"] += 1
@@ -2143,7 +2144,7 @@ def test_owner_hr_day_context_reuses_setup_and_matches_standalone_continuation(
         engine.dispose = dispose
         return engine
 
-    monkeypatch.setattr(google_sync, "create_sqlite_engine", counted_engine)
+    monkeypatch.setattr(db_engine, "create_sqlite_engine", counted_engine)
     original_store = google_sync.ContentAddressedGooglePayloadStore
 
     def counted_store(*args, **kwargs):
@@ -2319,7 +2320,7 @@ def test_owner_hr_day_context_cleans_up_on_continuation_and_setup_errors(
         _read_tokens=lambda: SimpleNamespace(granted_scopes=lambda: ALLOWED_SCOPES),
     )
     disposals = 0
-    original_engine = google_sync.create_sqlite_engine
+    original_engine = db_engine.create_sqlite_engine
 
     def counted_engine(*args, **kwargs):
         nonlocal disposals
@@ -2334,7 +2335,7 @@ def test_owner_hr_day_context_cleans_up_on_continuation_and_setup_errors(
         engine.dispose = dispose
         return engine
 
-    monkeypatch.setattr(google_sync, "create_sqlite_engine", counted_engine)
+    monkeypatch.setattr(db_engine, "create_sqlite_engine", counted_engine)
 
     def fail_continuation(*_args, **_kwargs):
         raise RuntimeError("synthetic continuation failure")
