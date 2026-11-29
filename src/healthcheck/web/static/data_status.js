@@ -193,13 +193,13 @@
   }
   button.hidden = false;
   button.addEventListener("click", () => refresh());
-  const disclosure = document.getElementById("saved-diagnostics");
+  const savedDetails = document.getElementById("saved-diagnostics");
   function readWhenOpen() {
-    if (!disclosure.open) return;
-    disclosure.removeEventListener("toggle", readWhenOpen);
+    if (!savedDetails.open) return;
+    savedDetails.removeEventListener("toggle", readWhenOpen);
     refresh();
   }
-  disclosure.addEventListener("toggle", readWhenOpen);
+  savedDetails.addEventListener("toggle", readWhenOpen);
   readWhenOpen();
 })();
 /* Owner presentation of source-freshness-v1. No thresholds or provider calls here. */

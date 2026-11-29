@@ -368,8 +368,9 @@ def test_data_saved_rhr_production_script_synthetic_dom(data_ui):
     repo = Path(__file__).resolve().parents[1]
     result = subprocess.run(
         ["node", str(repo / "scripts/check_data_saved_rhr.cjs")], cwd=repo,
-        input=json.dumps(packet), capture_output=True, text=True, encoding="utf-8", check=True,
+        input=json.dumps(packet), capture_output=True, text=True, encoding="utf-8", check=False,
     )
+    assert result.returncode == 0, result.stderr
     assert result.stdout.startswith("PASS:")
 
 
@@ -544,7 +545,7 @@ def test_daily_refresh_keeps_windows_failure_separate_from_log_success(data_ui, 
         "operation": "owner-refresh", "refresh": {"status": "succeeded"},
         "unrelated": "synthetic-sensitive",
     }))
-    with TestClient(app, base_url="http://127.0.0.1") as client:
+    with TestClient(app, base_url="http://127.0.0.1:8120") as client:
         result = client.get("/api/owner-refresh/status")
         assert result.status_code == 200
         assert result.json() == {
@@ -564,7 +565,7 @@ def test_daily_refresh_without_receipts(data_ui, monkeypatch):
 
     app, _, _ = data_ui
     monkeypatch.setattr(daily_refresh, "_scheduler", lambda profile: None)
-    with TestClient(app, base_url="http://127.0.0.1") as client:
+    with TestClient(app, base_url="http://127.0.0.1:8120") as client:
         assert client.get("/api/owner-refresh/status").json() == {
             "latest": None, "last_success": None, "task": None,
         }
