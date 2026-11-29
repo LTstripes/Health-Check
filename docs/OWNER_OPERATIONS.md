@@ -867,6 +867,12 @@ To check the current binding without contacting providers, run `D:\HealthCheck\o
 <a id="refresh--manual-controls-using-the-existing-task"></a>
 ### Manual controls using the existing task
 
+Open **Данные → Ежедневное обновление** to inspect the installed Windows task's last
+attempt and the application's most recent refresh log. If the task failed and the
+application log predates it, use the scheduler and runner diagnostics below. The
+card can report the latest successful run among the 30 newest application logs.
+The saved sleep and resting-pulse diagnostics load when their section is opened.
+
 Run under the same Windows account that established protected sessions:
 
 ```powershell
