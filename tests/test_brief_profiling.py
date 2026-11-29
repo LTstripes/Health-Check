@@ -27,6 +27,7 @@ from healthcheck.garmin.storage import ContentAddressedGarminPayloadStore
 from healthcheck.logging import JsonFormatter
 from healthcheck.web import pages, period_brief_query
 from healthcheck.web.brief_timing import BriefTiming
+from overview_reader_oracle import detailed_for_response
 from test_garmin_activity_comparison import _activity_payload
 from test_garmin_query_dashboard import _ui
 from test_period_brief_ui import seed_overview_v2
@@ -84,13 +85,14 @@ def test_normalized_entire_brief_html_and_packets_match_single_reader(synthetic,
     assert " ".join(after.text.split()) == " ".join(before.text.split())
     assert after.context["packet"] == before.context["packet"]
     assert after.context["overview"] == before.context["overview"]
+    detailed = detailed_for_response(after)
     if empty:
-        assert after.context["overview"]["garmin"]["stress_daily_average"]["value"] is None
-        assert not after.context["overview"]["google"]["sources"]
+        assert detailed["garmin"]["stress_daily_average"]["value"] is None
+        assert not detailed["google"]["sources"]
     else:
         overview = after.context["overview"]
-        assert overview["garmin"]["stress_daily_average"]["value"] == 0
-        assert overview["google"]["sources"]  # Separate Google source series are retained.
+        assert detailed["garmin"]["stress_daily_average"]["value"] == 0
+        assert detailed["google"]["sources"]  # Separate Google source series are retained.
         packet = after.context["packet"]
         # The selected activities exercise the optimized path and real zero.
         # Sparse saved-day coverage is retained separately from completeness.

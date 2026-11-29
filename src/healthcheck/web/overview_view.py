@@ -73,9 +73,7 @@ def overview_whole_number(value: int | float | Decimal) -> str:
     return str(int(Decimal(str(value)).to_integral_value(rounding=ROUND_HALF_UP)))
 
 
-def read_overview_values(
-    session: Session, *, start: date, end: date, selected_id: str | None,
-) -> dict[str, Any]:
+def _google_values(session, start, end):
     # Bound only this display read; /brief analytics retain the selected period.
     google_start = start
     if (end - start).days + 1 > MAX_GOOGLE_DAILY_VITALS_CALENDAR_DAYS:
@@ -88,11 +86,14 @@ def read_overview_values(
     ]
     google_view = google_vitals_view(google_results)
     google_view["window_limited"] = google_start != start
+    return google_view, google_results
+
+
+def _garmin_values(session, start, end, selected_id, *, hrv_only=False, technical=None):
     garmin: dict[str, Any] = {}
-    technical: list[dict[str, Any]] = []
     garmin_bound_exceeded = False
     if selected_id:
-        rows = session.execute(
+        query = (
             select(GarminSourceRecord, GarminRecordMetric)
             .join(GarminRecordMetric, GarminRecordMetric.record_id == GarminSourceRecord.id)
             .where(
@@ -105,10 +106,22 @@ def read_overview_values(
             .order_by(
                 GarminSourceRecord.source_local_date, GarminSourceRecord.id, GarminRecordMetric.id,
             )
-            .limit(MAX_OVERVIEW_GARMIN_VALUE_ROWS + 1)
+        )
+        metrics = GARMIN_OVERVIEW_METRICS
+        if hrv_only:
+            # Other codes count against the shared cap even on the compact card.
+            # Probe one integer without loading their ORM objects or provenance.
+            guard = query.order_by(None).with_only_columns(GarminRecordMetric.id)
+            garmin_bound_exceeded = session.scalar(
+                guard.offset(MAX_OVERVIEW_GARMIN_VALUE_ROWS).limit(1)
+            ) is not None
+            metrics = [item for item in metrics if item[0] == "hrv_weekly_average_ms"]
+            query = query.where(GarminRecordMetric.metric_code == "hrv_weekly_average_ms")
+        rows = [] if garmin_bound_exceeded else session.execute(
+            query.limit(MAX_OVERVIEW_GARMIN_VALUE_ROWS + 1)
         ).all()
-        garmin_bound_exceeded = len(rows) > MAX_OVERVIEW_GARMIN_VALUE_ROWS
-        for code, capability, unit, label in GARMIN_OVERVIEW_METRICS:
+        garmin_bound_exceeded = garmin_bound_exceeded or len(rows) > MAX_OVERVIEW_GARMIN_VALUE_ROWS
+        for code, capability, unit, label in metrics:
             if garmin_bound_exceeded:
                 garmin[code] = {
                     "label": label, "state": "unavailable", "value": None, "date": None,
@@ -152,13 +165,24 @@ def read_overview_values(
                             else "Снимок; суточное среднее не подтверждено"
                         )
             garmin[code] = cell
-            technical.extend({
-                "metric_code": code, "record_id": r.id, "state": m.state,
-                "value": m.value_number, "unit": m.unit, "field_path": m.field_path,
-                "source_local_date": r.source_local_date.isoformat(),
-                "source_timestamp_utc": r.source_timestamp_utc.isoformat()
-                if r.source_timestamp_utc else None,
-            } for r, m in candidates)
+            if technical is not None:
+                technical.extend({
+                    "metric_code": code, "record_id": r.id, "state": m.state,
+                    "value": m.value_number, "unit": m.unit, "field_path": m.field_path,
+                    "source_local_date": r.source_local_date.isoformat(),
+                    "source_timestamp_utc": r.source_timestamp_utc.isoformat()
+                    if r.source_timestamp_utc else None,
+                } for r, m in candidates)
+    return garmin, garmin_bound_exceeded
+
+
+def read_overview_values(
+    session: Session, *, start: date, end: date, selected_id: str | None,
+) -> dict[str, Any]:
+    google_view, google_results = _google_values(session, start, end)
+    technical = []
+    garmin, garmin_bound_exceeded = _garmin_values(session, start, end, selected_id,
+                                                   technical=technical)
     return {
         "google": google_view, "garmin": garmin,
         "garmin_bound_exceeded": garmin_bound_exceeded,
@@ -167,3 +191,19 @@ def read_overview_values(
         ),
         "technical": {"google": [r.as_dict() for r in google_results], "garmin": technical},
     }
+
+
+def read_overview_card(session, *, start, end, selected_id, known_evidence):
+    """Return the visible HRV cell and the original global empty-state decision."""
+    garmin, _ = _garmin_values(session, start, end, selected_id, hrv_only=known_evidence)
+    visible = {code: cell for code, cell in garmin.items() if code == "hrv_weekly_average_ms"}
+    if known_evidence or any(cell["value"] is not None for cell in garmin.values()):
+        return visible, True
+    google, _ = _google_values(session, start, end)
+    if any(cell["latest"] is not None for source in google["sources"]
+           for cell in source["metrics"].values()):
+        return visible, True
+    training = training_overview_for_selection(
+        session, source_selection={"selected_source_id": selected_id}, activity_limit=5,
+    )
+    return visible, training["status"] == "available"
