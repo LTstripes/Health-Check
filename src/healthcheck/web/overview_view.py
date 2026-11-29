@@ -8,10 +8,11 @@ from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from healthcheck.db.models import GarminRecordMetric, GarminSourceRecord
+from healthcheck.garmin.capabilities import GarminStream
 from healthcheck.garmin.overview_values import (
     latest_overview_snapshots,
     overview_metric_is_usable,
@@ -89,15 +90,21 @@ def _google_values(session, start, end):
     return google_view, google_results
 
 
-def _garmin_values(session, start, end, selected_id, *, hrv_only=False, technical=None):
+def _garmin_values(session, start, end, selected_id, *, hrv_only=False, sole_source=False,
+                  technical=None):
     garmin: dict[str, Any] = {}
     garmin_bound_exceeded = False
     if selected_id:
+        source_match = GarminSourceRecord.garmin_source_id == selected_id
+        if hrv_only and sole_source:
+            # The source predicate matches the whole profile. SQLite's likelihood
+            # hint lets the planner use the more selective metric-code index.
+            source_match = func.likely(source_match)
         query = (
             select(GarminSourceRecord, GarminRecordMetric)
             .join(GarminRecordMetric, GarminRecordMetric.record_id == GarminSourceRecord.id)
             .where(
-                GarminSourceRecord.garmin_source_id == selected_id,
+                source_match,
                 GarminSourceRecord.projection_status == "current",
                 GarminSourceRecord.source_local_date >= start,
                 GarminSourceRecord.source_local_date <= end,
@@ -109,8 +116,10 @@ def _garmin_values(session, start, end, selected_id, *, hrv_only=False, technica
         )
         metrics = GARMIN_OVERVIEW_METRICS
         if hrv_only:
-            # Other codes count against the shared cap even on the compact card.
-            # Probe one integer without loading their ORM objects or provenance.
+            if not sole_source:
+                # Seek each (source, stream, date range) instead of scanning other
+                # sources' history. All persisted streams participate in the limit.
+                query = query.where(GarminSourceRecord.stream_code.in_(tuple(GarminStream)))
             guard = query.order_by(None).with_only_columns(GarminRecordMetric.id)
             garmin_bound_exceeded = session.scalar(
                 guard.offset(MAX_OVERVIEW_GARMIN_VALUE_ROWS).limit(1)
@@ -193,9 +202,11 @@ def read_overview_values(
     }
 
 
-def read_overview_card(session, *, start, end, selected_id, known_evidence):
+def read_overview_card(session, *, start, end, selected_id, known_evidence, sole_source=False):
     """Return the visible HRV cell and the original global empty-state decision."""
-    garmin, _ = _garmin_values(session, start, end, selected_id, hrv_only=known_evidence)
+    garmin, _ = _garmin_values(
+        session, start, end, selected_id, hrv_only=known_evidence, sole_source=sole_source,
+    )
     visible = {code: cell for code, cell in garmin.items() if code == "hrv_weekly_average_ms"}
     if known_evidence or any(cell["value"] is not None for cell in garmin.values()):
         return visible, True
