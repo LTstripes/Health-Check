@@ -757,6 +757,17 @@ Under the established-runtime overlap lock the command runs:
 3. Normal Google refresh, using default production streams/list semantics unless optional CLI stream/query overrides select this layer.
 4. Fixed sleep-only Google refresh with `query_mode=reconcile` and `dataSourceFamily=google-wearables`, maintaining the R05 exploratory sleep layer.
 
+The combined run prepares SQLite and checks all foreign keys once under the profile lock before
+contacting providers. Its collectors share the database engine and keep their own transactions.
+Each successful Steps date commits its observation and cursor together, so a later retry can
+resume after the last committed date. A new run, including a standalone collector invocation
+that needs the database, prepares the database again.
+
+The refresh report records SQLite preparation in `timing.phases.sqlite_preflight.duration_ms`.
+When Steps is enabled, `timing.phases.google_steps` includes time spent on authorization, data
+HTTP requests, retry waits and persistence. Use these phases to diagnose a slow run. The total
+also includes work outside the individual phases.
+
 `owner-refresh --include-google-steps` explicitly adds one bounded Steps acquisition
 for the civil date before `--date`. Without `--date`, only Steps selects today's
 `Europe/Moscow` date as its basis; the existing normal seven-day window keeps its

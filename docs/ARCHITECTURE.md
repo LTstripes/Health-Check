@@ -332,7 +332,10 @@ overrides bypass unrelated identities without fallback when empty. No pooling/pe
 
 On the initial Overview page, when the main cards already establish that the page has data,
 the extra Garmin read loads only the visible HRV cell. A bounded probe still checks the shared
-limit across all five Garmin metric codes. When the main cards have no evidence, the page
+limit across all five Garmin metric codes. For a single Garmin source, the compact read favors
+the metric-code index. With several sources, it uses the selected source, all supported record
+streams and the date range. Both paths count the same rows toward the limit and use the same
+ordering and ambiguity rules for the visible value. When the main cards have no evidence, the page
 checks all five Garmin cells, then Google daily vitals and then Garmin training, stopping as
 soon as one establishes that the Overview has data. These reads share the page's snapshot.
 
