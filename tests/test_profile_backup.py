@@ -336,26 +336,35 @@ def test_create_backup_reuses_preflighted_manifest_bytes(
         assert handle.read("manifest.json") == written["manifest"]
 
 
-def test_create_backup_rejects_oversized_manifest_before_archive_write(
-    external_tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(("limit", "error"), [
+    pytest.param("MAX_MANIFEST_BYTES", "manifest is too large", id="manifest"),
+    pytest.param("MAX_ARCHIVE_TOTAL_BYTES", "too large", id="expanded-total"),
+])
+def test_create_backup_enforces_cap_before_archive_write(
+    external_tmp_path: Path, monkeypatch: pytest.MonkeyPatch, limit: str, error: str,
 ) -> None:
     import healthcheck.profile_backup as profile_backup
 
     source = _synthetic_profile(external_tmp_path)
     archive = external_tmp_path / "profile.zip"
-    monkeypatch.setattr(profile_backup, "MAX_MANIFEST_BYTES", 1)
+    monkeypatch.setattr(profile_backup, limit, 1)
 
     def unexpected_write(*args, **kwargs):
-        pytest.fail("archive write started before manifest-size preflight")
+        pytest.fail(f"archive write started before {limit} preflight")
 
     monkeypatch.setattr(profile_backup, "_write_archive", unexpected_write)
-    with pytest.raises(ProfileBackupError, match="manifest is too large"):
+    with pytest.raises(ProfileBackupError, match=error):
         create_backup(source, archive)
     assert not archive.exists()
 
 
-def test_verify_backup_rejects_manifest_over_the_configured_cap(
-    external_tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(("limit", "error"), [
+    pytest.param("MAX_MANIFEST_BYTES", "manifest is too large", id="manifest"),
+    pytest.param("MAX_ARCHIVE_MEMBER_BYTES", "oversized", id="member"),
+    pytest.param("MAX_ARCHIVE_TOTAL_BYTES", "too large", id="expanded-total"),
+])
+def test_verify_backup_enforces_configured_cap(
+    external_tmp_path: Path, monkeypatch: pytest.MonkeyPatch, limit: str, error: str,
 ) -> None:
     import healthcheck.profile_backup as profile_backup
 
@@ -363,8 +372,8 @@ def test_verify_backup_rejects_manifest_over_the_configured_cap(
     archive = external_tmp_path / "profile.zip"
     create_backup(source, archive)
 
-    monkeypatch.setattr(profile_backup, "MAX_MANIFEST_BYTES", 1)
-    with pytest.raises(ProfileBackupError, match="manifest is too large"):
+    monkeypatch.setattr(profile_backup, limit, 1)
+    with pytest.raises(ProfileBackupError, match=error):
         verify_backup(archive)
 
 
@@ -402,24 +411,6 @@ def test_staged_size_preflight_rejects_member_and_total_overages(
         profile_backup._preflight_staged_sizes([{"size": 7}, {"size": 7}, {"size": 7}])
 
 
-def test_create_backup_preflights_staged_sizes_before_archive_write(
-    external_tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    import healthcheck.profile_backup as profile_backup
-
-    source = _synthetic_profile(external_tmp_path)
-    archive = external_tmp_path / "profile.zip"
-    monkeypatch.setattr(profile_backup, "MAX_ARCHIVE_TOTAL_BYTES", 1)
-
-    def unexpected_write(*args, **kwargs):
-        pytest.fail("archive write started before staged-size preflight")
-
-    monkeypatch.setattr(profile_backup, "_write_archive", unexpected_write)
-    with pytest.raises(ProfileBackupError, match="too large"):
-        create_backup(source, archive)
-    assert not archive.exists()
-
-
 def test_member_over_hard_max_fails_closed_against_production_cap() -> None:
     from healthcheck.profile_backup import MAX_ARCHIVE_MEMBER_BYTES, _validate_zip_members
 
@@ -445,34 +436,6 @@ def test_total_over_hard_max_fails_closed_against_production_cap() -> None:
     _validate_total_expanded_size(MAX_ARCHIVE_TOTAL_BYTES)
     with pytest.raises(ProfileBackupError, match="too large"):
         _validate_total_expanded_size(MAX_ARCHIVE_TOTAL_BYTES + 1)
-
-
-def test_total_expanded_size_cap_enforced_during_verify(
-    external_tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    import healthcheck.profile_backup as profile_backup
-
-    source = _synthetic_profile(external_tmp_path)
-    archive = external_tmp_path / "profile.zip"
-    create_backup(source, archive)
-
-    monkeypatch.setattr(profile_backup, "MAX_ARCHIVE_TOTAL_BYTES", 1)
-    with pytest.raises(ProfileBackupError, match="too large"):
-        verify_backup(archive)
-
-
-def test_oversized_member_cap_enforced_during_verify(
-    external_tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    import healthcheck.profile_backup as profile_backup
-
-    source = _synthetic_profile(external_tmp_path)
-    archive = external_tmp_path / "profile.zip"
-    create_backup(source, archive)
-
-    monkeypatch.setattr(profile_backup, "MAX_ARCHIVE_MEMBER_BYTES", 1)
-    with pytest.raises(ProfileBackupError, match="oversized"):
-        verify_backup(archive)
 
 
 def test_zip64_round_trip_when_zip64_limit_is_forced(
