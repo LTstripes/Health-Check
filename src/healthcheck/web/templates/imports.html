@@ -20,6 +20,10 @@
   </table>
 </div>
 {% endmacro %}
+<section class="card" aria-labelledby="daily-refresh-heading">
+  <h2 id="daily-refresh-heading">Ежедневное обновление</h2>
+  <div id="daily-refresh-summary" role="status">Для проверки запуска нужен JavaScript.</div>
+</section>
 <section class="data-status-section" aria-labelledby="sources-heading" id="data-status">
   <div class="section-heading">
     <h2 id="sources-heading">Источники и свежесть данных</h2>
@@ -81,7 +85,7 @@
   </aside></div>
 </section>
 {% include "analysis_export.html" %}
-<details class="owner-details data-saved-diagnostics"><summary>Дополнительные сохранённые показатели</summary>
+<details id="saved-diagnostics" class="owner-details data-saved-diagnostics"><summary>Дополнительные сохранённые показатели</summary>
 <section class="card" aria-labelledby="saved-rhr-heading" id="saved-rhr">
   <div class="section-heading">
     <h2 id="saved-rhr-heading">Сохранённый пульс в покое</h2>
@@ -142,4 +146,4 @@
 {% endcall %}
 {% endif %}
 {% endblock %}
-{% block scripts %}<script src="/static/analysis_export.js" defer></script><script src="/static/data_status.js" defer></script><script src="/static/data_saved_sleep.js" defer></script>{% endblock %}
+{% block scripts %}<script src="/static/daily_refresh.js" defer></script><script src="/static/analysis_export.js" defer></script><script src="/static/data_status.js" defer></script><script src="/static/data_saved_sleep.js" defer></script>{% endblock %}

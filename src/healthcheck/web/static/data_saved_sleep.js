@@ -131,5 +131,14 @@
       if (mine === generation) host.setAttribute("aria-busy", "false");
     }
   }
-  button.hidden = false; button.addEventListener("click", () => refresh()); refresh();
+  button.hidden = false;
+  button.addEventListener("click", () => refresh());
+  const disclosure = document.getElementById("saved-diagnostics");
+  function readWhenOpen() {
+    if (!disclosure.open) return;
+    disclosure.removeEventListener("toggle", readWhenOpen);
+    refresh();
+  }
+  disclosure.addEventListener("toggle", readWhenOpen);
+  readWhenOpen();
 })();

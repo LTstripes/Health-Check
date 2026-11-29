@@ -527,3 +527,45 @@ def test_freshness_internal_failure_never_returns_exception_details(tmp_path, mo
         })
         assert response.status_code == 500
         assert response.json() == {"code": "internal_error", "message": "request failed"}
+
+
+def test_daily_refresh_keeps_windows_failure_separate_from_log_success(data_ui, monkeypatch):
+    import json
+    from datetime import UTC, datetime
+
+    from healthcheck.web import daily_refresh
+
+    app, _, paths = data_ui
+    monkeypatch.setattr(daily_refresh, "_scheduler", lambda profile: {
+        "at": datetime(2026, 11, 28, 8, 3, tzinfo=UTC), "running": False, "code": 2,
+    })
+    success = paths.logs / "owner-refresh-20261127T073025123456Z-abc.log"
+    success.write_text(json.dumps({
+        "operation": "owner-refresh", "refresh": {"status": "succeeded"},
+        "unrelated": "synthetic-sensitive",
+    }))
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        result = client.get("/api/owner-refresh/status")
+        assert result.status_code == 200
+        assert result.json() == {
+            "latest": {"at": "2026-11-27T10:30:25+03:00", "status": "succeeded"},
+            "last_success": "2026-11-27T10:30:25+03:00",
+            "task": {"at": "2026-11-28T11:03:00+03:00", "code": 2, "running": False},
+        }
+        (paths.logs / "owner-refresh-20261128T073025Z-abc.log").write_text("broken")
+        result = client.get("/api/owner-refresh/status")
+        assert result.json()["latest"]["status"] == "unknown"
+        assert result.json()["last_success"] == "2026-11-27T10:30:25+03:00"
+        assert "synthetic-sensitive" not in result.text
+
+
+def test_daily_refresh_without_receipts(data_ui, monkeypatch):
+    from healthcheck.web import daily_refresh
+
+    app, _, _ = data_ui
+    monkeypatch.setattr(daily_refresh, "_scheduler", lambda profile: None)
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        assert client.get("/api/owner-refresh/status").json() == {
+            "latest": None, "last_success": None, "task": None,
+        }
+        assert "Ежедневное обновление" in client.get("/imports").text

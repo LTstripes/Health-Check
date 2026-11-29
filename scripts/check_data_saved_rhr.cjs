@@ -12,6 +12,7 @@ class Element {
   replaceChildren(...items) { this.text = ''; this.children = items; }
   setAttribute(key, value) { this.attrs[key] = value; }
   addEventListener(key, callback) { this.events[key] = callback; }
+  removeEventListener(key) { delete this.events[key]; }
   focus() { this.focused = true; }
 }
 function tree(root) { return [root, ...root.children.flatMap(tree)]; }
@@ -52,7 +53,7 @@ function fixture(params, mode = 'saved') {
   return result;
 }
 function setup(mode = 'saved') {
-  const elements = Object.fromEntries(['saved-rhr-results', 'saved-rhr-feedback', 'saved-rhr-refresh', 'saved-rhr-clock'].map(id => [id, new Element('div')]));
+  const elements = Object.fromEntries(['saved-diagnostics', 'saved-rhr-results', 'saved-rhr-feedback', 'saved-rhr-refresh', 'saved-rhr-clock'].map(id => [id, new Element('div')]));
   const requests = [];
   const doc = {activeElement: null, querySelectorAll: () => [], createElement: tag => new Element(tag),
     getElementById: id => elements[id] || tree(elements['saved-rhr-results']).find(item => item.id === id)};
@@ -61,6 +62,11 @@ function setup(mode = 'saved') {
   vm.createContext(context);
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../src/healthcheck/web/static/owner_dates.js'), 'utf8'), context);
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../src/healthcheck/web/static/data_status.js'), 'utf8'), context);
+  const detail = elements['saved-diagnostics'];
+  assert.equal(requests.length, 0);
+  detail.open = true; detail.events.toggle();
+  assert.equal(requests.length, 1);
+  assert.equal(detail.events.toggle, undefined);
   async function finish(index, mutate, status = 200) {
     const request = requests[index], params = new URL(request.url, 'http://localhost').searchParams;
     const body = fixture(params, mode); if (mutate) mutate(body);
