@@ -228,6 +228,12 @@ Voluntary Weight is non-alert by default. Required/optional scopes differ; unava
 do not alone fail provider health. Unresolved/future chronology is not fresh; read success is not
 recovery.
 
+During one owner-facing freshness evaluation, each Garmin or Google provider is looked up once
+and its terminal sync history is shared across that provider's streams. Each stream still reads
+its own evidence, failures and recovery. A clean session uses one physical SQLite snapshot.
+A session with pending edits keeps the existing per-stream reads with autoflush disabled.
+The next evaluation reads the provider history again.
+
 Compound reads pin one physical SQLite transaction including queue/freshness.
 Pre-BEGIN/prior-transaction ORM caches must align: reject pending new/dirty/ deleted state before cache
 actions, retain flushed writes, expire clean caches for new/reused physical transactions, preserve
@@ -323,6 +329,12 @@ overrides bypass unrelated identities without fallback when empty. No pooling/pe
 | Data latest Sleep | 32 sources, 32 date groups, 256 candidates, 200/night; complete same-date groups. |
 | Statistics Sleep | Five summary windows, shared metric source-cell decision. |
 | Sleep evidence | Opt-in `google_auto_select`; combined `sleep_google_auto_select`; exact ID wins; 400/provider range cap remains. |
+
+On the initial Overview page, when the main cards already establish that the page has data,
+the extra Garmin read loads only the visible HRV cell. A bounded probe still checks the shared
+limit across all five Garmin metric codes. When the main cards have no evidence, the page
+checks all five Garmin cells, then Google daily vitals and then Garmin training, stopping as
+soon as one establishes that the Overview has data. These reads share the page's snapshot.
 
 Latest search is not exhaustive older history. Newer exclusions, real date/age/ historical status stay
 visible; explicit dates never fall back. Automatic requests keep exact requested ID null, disclose
