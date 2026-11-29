@@ -17,7 +17,7 @@ from typing import Any
 from uuid import UUID
 
 from sqlalchemy import func, or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, load_only
 
 from healthcheck.db.agreement_validation_cache import validated_runs
 from healthcheck.db.models import (
@@ -922,6 +922,16 @@ class ImportCandidateRepository:
             )
         )
 
+    def decision_counts(self, batch_ids: Sequence[str]) -> dict[str, int]:
+        if not batch_ids:
+            return {}
+        return dict(self.session.execute(
+            select(ImportCandidate.user_decision, func.count())
+            .join(IngestEvent, ImportCandidate.ingest_event_id == IngestEvent.id)
+            .where(IngestEvent.ingest_batch_id.in_(batch_ids))
+            .group_by(ImportCandidate.user_decision)
+        ).all())
+
     def list_for_batch(self, ingest_batch_id: str) -> list[ImportCandidate]:
         return list(
             self.session.scalars(
@@ -1639,6 +1649,49 @@ class ScalarMeasurementRepository:
         start_date: date | None = None,
         end_date: date | None = None,
     ) -> list[ScalarMeasurement]:
+        statement = self._current_heads_statement(
+            metric_code, acquisition_source_id=acquisition_source_id, provider_id=provider_id,
+            start_date=start_date, end_date=end_date,
+        )
+        return list(self.session.scalars(statement))
+
+    def current_heads_with_provenance(self, *, start_date, end_date):
+        """Fetch the same ordered heads and their optional display evidence in one read."""
+        statement = self._current_heads_statement(start_date=start_date, end_date=end_date)
+        statement = statement.add_columns(
+            MeasurementSession, MeasurementAlgorithm, AcquisitionSource, Provider,
+            PhysicalDevice, RawArtifact, IngestEvent,
+        ).join(
+            MeasurementAlgorithm,
+            MeasurementAlgorithm.id == ScalarMeasurement.measurement_algorithm_id,
+        ).outerjoin(
+            AcquisitionSource, AcquisitionSource.id == MeasurementSession.acquisition_source_id,
+        ).outerjoin(
+            Provider, Provider.id == AcquisitionSource.provider_id,
+        ).outerjoin(
+            PhysicalDevice, PhysicalDevice.id == AcquisitionSource.physical_device_id,
+        ).outerjoin(
+            RawArtifact, RawArtifact.id == MeasurementSession.raw_artifact_id,
+        ).outerjoin(
+            IngestEvent, IngestEvent.id == MeasurementSession.ingest_event_id,
+        ).options(
+            load_only(AcquisitionSource.input_method, AcquisitionSource.source_application,
+                      AcquisitionSource.source_application_version),
+            load_only(Provider.code, Provider.display_name),
+            load_only(PhysicalDevice.code, PhysicalDevice.display_name),
+            load_only(RawArtifact.content_hash), load_only(IngestEvent.ingest_batch_id),
+        )
+        return self.session.execute(statement)
+
+    def _current_heads_statement(
+        self,
+        metric_code: str | None = None,
+        *,
+        acquisition_source_id: str | None = None,
+        provider_id: str | None = None,
+        start_date: date | None = None,
+        end_date: date | None = None,
+    ):
         """Return source measurements whose measurement and session are heads.
 
         A scalar row can be current at the measurement level while its session
@@ -1672,7 +1725,7 @@ class ScalarMeasurementRepository:
             conditions.append(MeasurementSession.source_local_date >= start_date)
         if end_date is not None:
             conditions.append(MeasurementSession.source_local_date <= end_date)
-        statement = select(ScalarMeasurement).join(
+        statement = select(ScalarMeasurement).select_from(ScalarMeasurement).join(
             MeasurementSession,
             MeasurementSession.id == ScalarMeasurement.measurement_session_id,
         )
@@ -1687,7 +1740,7 @@ class ScalarMeasurementRepository:
             ScalarMeasurement.metric_code,
             ScalarMeasurement.id,
         )
-        return list(self.session.scalars(statement))
+        return statement
 
     def is_current_head(self, measurement_id: str) -> bool:
         measurement = self.get_by_id(measurement_id)

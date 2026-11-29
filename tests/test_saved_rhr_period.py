@@ -61,6 +61,34 @@ def test_exact_period_reads_all_distinct_days_beyond_latest_reader_caps(stored, 
     assert latest.observation.value == 50 and latest.search.groups_examined == 1
 
 
+def test_period_batches_singleton_metrics_with_original_projection(stored, monkeypatch):
+    for offset in range(30):
+        _seed(stored, day=DAY - timedelta(days=offset), value=50 + offset % 3,
+              external=f"synthetic-batch-{offset}")
+    session = stored[0]
+    session.flush()
+    statements = []
+
+    def collect(_conn, _cursor, statement, *_args):
+        if "record_metrics" in statement and "metric_code" in statement:
+            statements.append(statement)
+
+    connection = session.connection()
+    event.listen(connection, "before_cursor_execute", collect)
+    try:
+        batched = _period(stored, days=30)
+        assert len(statements) == 1
+        original = module._project_group
+
+        def read_each_day(session, query, group, _metrics):
+            return original(session, query, group)
+
+        monkeypatch.setattr(module, "_project_group", read_each_day)
+        assert _period(stored, days=30) == batched
+    finally:
+        event.remove(connection, "before_cursor_execute", collect)
+
+
 @pytest.mark.parametrize("values,display,numerator,denominator", [
     ([60, 61], 61, "121", "2"), ([60.49, 60.5], 60, "12099", "200"),
     ([60.4, 60.6], 61, "121", "2"), ([60.1, 60.2, 60.3], 60, "301", "5"),

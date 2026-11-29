@@ -39,7 +39,6 @@ from healthcheck.canonical import (
     is_composition_metric,
 )
 from healthcheck.config import Settings
-from healthcheck.db.models import ScalarMeasurement
 from healthcheck.db.repositories import repositories_for, restore_stored_utc
 from healthcheck.owner_time import owner_today
 from healthcheck.web.common import ALGORITHM_BOUNDARY_WARNING, BIA_UNCERTAINTY
@@ -93,22 +92,12 @@ class WeightQueryService:
     def import_queue_summary(self) -> dict[str, Any]:
         ensure_read_snapshot(self.session)
         batches = self.repos.ingest_batches.list_recent(limit=50)
-        pending = 0
-        confirmed = 0
-        rejected = 0
-        for batch in batches:
-            for candidate in self.repos.import_candidates.list_for_batch(batch.id):
-                if candidate.user_decision == "pending":
-                    pending += 1
-                elif candidate.user_decision == "confirmed":
-                    confirmed += 1
-                elif candidate.user_decision == "rejected":
-                    rejected += 1
+        counts = self.repos.import_candidates.decision_counts([batch.id for batch in batches])
         return {
             "batch_count": len(batches),
-            "pending_candidate_count": pending,
-            "confirmed_candidate_count": confirmed,
-            "rejected_candidate_count": rejected,
+            "pending_candidate_count": counts.get("pending", 0),
+            "confirmed_candidate_count": counts.get("confirmed", 0),
+            "rejected_candidate_count": counts.get("rejected", 0),
             "batches": [
                 {
                     "id": batch.id,
@@ -292,26 +281,22 @@ class WeightQueryService:
         start_date: date | None,
         end_date: date | None,
     ) -> list[dict[str, Any]]:
-        measurements = self.repos.scalar_measurements.current_heads(
+        rows = self.repos.scalar_measurements.current_heads_with_provenance(
             start_date=start_date,
             end_date=end_date,
         )
         records: list[dict[str, Any]] = []
-        for measurement in measurements:
-            projected = self._project(measurement)
+        for row in rows:
+            projected = self._project(row)
             if projected is None:
                 continue
             records.append(projected)
         return records
 
-    def _project(self, measurement: ScalarMeasurement) -> dict[str, Any] | None:
-        session = self.repos.measurement_sessions.get_by_id(measurement.measurement_session_id)
-        algorithm = self.repos.measurement_algorithms.get_by_id(
-            measurement.measurement_algorithm_id
-        )
-        if session is None or algorithm is None or not session.semantic_key:
-            return None
-        if session.confirmation_status != "confirmed":
+    @staticmethod
+    def _project(row) -> dict[str, Any] | None:
+        measurement, session, algorithm, source, provider, device, artifact, event = row
+        if not session.semantic_key:
             return None
         timestamp = restore_stored_utc(session.source_timestamp_utc)
         candidate = CanonicalCandidate(
@@ -332,17 +317,6 @@ class WeightQueryService:
             confirmed=True,
             current=True,
         )
-        source = self.repos.acquisition_sources.get_by_id(session.acquisition_source_id)
-        provider = self.repos.providers.get(source.provider_id) if source is not None else None
-        device = None
-        if source is not None and source.physical_device_id is not None:
-            device = self.repos.physical_devices.get(source.physical_device_id)
-        artifact = None
-        if session.raw_artifact_id is not None:
-            artifact = self.repos.raw_artifacts.get(session.raw_artifact_id)
-        event = None
-        if session.ingest_event_id is not None:
-            event = self.repos.ingest_events.get(session.ingest_event_id)
         provenance = {
             "evidence_id": measurement.id,
             "session_id": session.id,

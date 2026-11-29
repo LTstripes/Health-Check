@@ -282,9 +282,11 @@ def _record_scope(query, source_id):
     return model, conditions
 
 
-def _project_group(session, query, records):
+def _read_metrics(session, query, records):
+    if not records:
+        return []
     model = GoogleRecordMetric if query.provider_code == "google_health" else GarminRecordMetric
-    metrics = list(
+    return list(
         session.scalars(
             select(model).where(
                 model.record_id.in_([record.id for record in records]),
@@ -292,6 +294,11 @@ def _project_group(session, query, records):
             )
         )
     )
+
+
+def _project_group(session, query, records, metrics=None):
+    if metrics is None:
+        metrics = _read_metrics(session, query, records)
     if query.provider_code == "google_health":
         point = project_google_daily_vital_group(
             get_google_daily_vital(query.metric_code),

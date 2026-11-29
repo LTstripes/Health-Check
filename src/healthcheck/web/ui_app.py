@@ -27,6 +27,7 @@ from healthcheck.web.garmin import router as garmin_router
 from healthcheck.web.home_auth import HomeAuth, home_guard
 from healthcheck.web.imports import router as import_router
 from healthcheck.web.labs import router as labs_router
+from healthcheck.web.monthly import router as monthly_router
 from healthcheck.web.pages import html_http_error, render_error, templates
 from healthcheck.web.pages import router as pages_router
 from healthcheck.web.period_brief import router as period_brief_router
@@ -79,6 +80,7 @@ def create_ui_app(
     app.include_router(activity_period_router)
     app.include_router(agreement_router)
     app.include_router(period_brief_router)
+    app.include_router(monthly_router)
     app.include_router(analysis_export_router)
     app.include_router(source_freshness_router)
     app.include_router(context_router)

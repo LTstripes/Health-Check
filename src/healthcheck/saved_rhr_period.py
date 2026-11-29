@@ -24,6 +24,7 @@ from healthcheck.saved_values import (
     SavedObservation,
     SavedValueQuery,
     _project_group,
+    _read_metrics,
     _record_scope,
     _refresh,
     _source_identity,
@@ -179,13 +180,21 @@ def _read_period(session, query, result):
         *current, model.source_local_date.is_(None),
     ).limit(1)) is not None:
         exclusions.append(SavedExclusion(None, "ineligible_temporal_coordinate", None))
+    # At most MAX_PERIOD_DAYS singleton IDs. The unique record/metric key gives
+    # at most one metric per record. Multi-record days retain their original
+    # projection order, which is exposed in ambiguity and exclusion details.
+    singletons = [rows[0] for rows in groups.values() if len(rows) == 1]
+    metrics_by_record = {
+        metric.record_id: [metric] for metric in _read_metrics(session, query, singletons)
+    }
     for offset in range(result["requested_day_count"]):
         day = query.requested_start_date + timedelta(days=offset)
         group = groups.get(day, [])
         if not group:
             exclusions.append(SavedExclusion(day, "no_saved_observation", 0))
             continue
-        record, metric, reason, states = _project_group(session, query, group)
+        metrics = metrics_by_record.get(group[0].id, []) if len(group) == 1 else None
+        record, metric, reason, states = _project_group(session, query, group, metrics)
         stamp = restore_stored_utc(record.source_timestamp_utc) if record else None
         if record is not None and (day > query.evaluation_local_date or (
             stamp is not None and stamp > query.evaluated_at_utc.astimezone(UTC)

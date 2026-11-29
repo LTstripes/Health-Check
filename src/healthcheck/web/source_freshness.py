@@ -16,6 +16,7 @@ from healthcheck.collection_policy import (
     project_collection_policy_resolution,
     resolve_collection_policy,
 )
+from healthcheck.owner_time import owner_zone
 from healthcheck.source_freshness import (
     POLICY_VERSION,
     SCOPE_BY_KEY,
@@ -24,8 +25,16 @@ from healthcheck.source_freshness import (
     evaluate_scope,
 )
 from healthcheck.source_freshness_read import read_facts
+from healthcheck.web.daily_refresh import daily_refresh_status
 
 router = APIRouter()
+
+
+@router.get("/api/owner-refresh/status")
+def refresh_status(request: Request) -> dict:
+    return daily_refresh_status(
+        request.app.state.runtime_paths.root, owner_zone(request.app.state.settings),
+    )
 
 
 @router.get("/api/source-freshness")

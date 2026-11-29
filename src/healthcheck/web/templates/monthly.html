@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block title %}Обзор календарного месяца — Health-Check{% endblock %}
+{% block content %}
+<section class="card">
+  <h2>Обзор календарного месяца</h2>
+  <form class="inline-edit owner-controls" action="/monthly" method="get">
+    <label>Месяц <input type="month" name="month" value="{{ month }}" max="{{ today.isoformat()[:7] }}" required></label>
+    {% if garmin_options|length > 1 or google_options|length > 1 or google_sleep_source_id or garmin_source_id or garmin_sleep_source_id %}
+    <details><summary>Источники</summary>
+      {% for label, field, selected_id in [('Занятия Garmin', 'garmin_source_id', garmin_source_id), ('Сон Garmin', 'garmin_sleep_source_id', garmin_sleep_source_id)] %}
+      <label>{{ label }} <select name="{{ field }}"><option value="">Автоматически</option>
+        {% for s in garmin_options %}<option value="{{ s.id }}"{% if s.id == selected_id %} selected{% endif %}>{{ s.device_model or s.source_kind }} · {{ s.source_instance_id }}</option>{% endfor %}
+      </select></label>
+      {% endfor %}
+      <label>Google · сон <select name="google_sleep_source_id"><option value="">Автоматически</option>
+        {% for s in google_options %}<option value="{{ s.source_id }}"{% if s.source_id == google_sleep_source_id %} selected{% endif %}>{{ s.device_model or s.source_kind }} · {{ s.source_instance_id }}</option>{% endfor %}
+      </select></label>
+    </details>
+    {% endif %}
+    <button type="submit">Показать</button>
+  </form>
+  {% if error %}<p role="alert">{{ error }}</p><a href="/monthly">Открыть текущий месяц</a>
+  {% else %}
+  {% if ongoing %}<p>Сегодняшний день ещё продолжается, и его данные могут пополниться. В предыдущем месяце показаны полные календарные даты до того же числа или до конца месяца.</p>{% endif %}
+  <div class="table-scroll"><table>
+    <thead><tr><th scope="col">Показатель</th>{% for p in periods %}<th scope="col">{{ 'Выбранный месяц' if loop.first else 'Предыдущий месяц' }}<br>{{ p.start|owner_date }} — {{ p.end|owner_date }}<br>{{ p.day_count }} {{ p.day_count|owner_plural('день', 'дня', 'дней') }}</th>{% endfor %}</tr></thead>
+    <tbody>
+    <tr><th scope="row">Вес · дневные медианы</th>{% for p in periods %}<td>{% if p.weight.first %}{{ p.weight.first.median_kg|owner_number }} кг ({{ p.weight.first.observed_date|owner_date }}){% if p.weight.days > 1 %} → {{ p.weight.last.median_kg|owner_number }} кг ({{ p.weight.last.observed_date|owner_date }}){% endif %}<br>Измерений: {{ p.weight.count }} · дней: {{ p.weight.days }} из {{ p.day_count }}
+      {% if p.weight.trend %}<br>Сглаженный тренд на {{ p.weight.trend.observed_date|owner_date }}: {{ p.weight.trend.trend_kg|owner_number }} кг{% endif %}
+      {% if p.weight.stale %}<br>Выбор измерений для расчёта устарел.{% endif %}
+      {% else %}Нет выбранных измерений{% endif %}</td>{% endfor %}</tr>
+    {% for provider, label in [('garmin', 'Garmin'), ('google', 'Google')] %}
+    <tr><th scope="row">Средняя длительность сна · {{ label }}</th>
+    {% for p in periods %}{% set s = p.sleep[provider] %}<td>
+      {% if s.aggregation.value is not none %}{{ s.aggregation.value|owner_duration }} · ночей: {{ s.aggregation.eligible_count }} из {{ p.day_count }}
+      {% elif s.source_selection.state == 'selection_required' %}Выбери источник.
+      {% elif not s.search.complete %}Чтение неполное.
+      {% else %}Нет подходящих ночей.{% endif %}
+      {% if s.source_identity %}<br>{{ s.source_identity.device_model or label }} · {{ s.source_identity.source_instance_id }}{% endif %}
+    </td>{% endfor %}</tr>{% endfor %}
+    <tr><th scope="row">Дни с сохранёнными занятиями Garmin{% if activity.selected_source %}<br>{{ activity.selected_source.device_model or 'Garmin' }} · {{ activity.selected_source.source_instance_id }}{% endif %}</th>{% for p in periods %}<td>{% if p.active_days is not none %}{{ p.active_days }} из {{ p.day_count }}{% elif activity.status == 'require_selection' %}Выбери источник Garmin.{% else %}Нет полных сведений.{% endif %}</td>{% endfor %}</tr>
+    </tbody>
+  </table></div>
+  <p class="muted">Даты сна взяты по пробуждению у каждого источника. Количество дней с занятиями учитывает сохранённые тренировки. Сглаженный вес учитывает историю измерений до выбранной даты.</p>
+  {% for p in periods %}
+  <h3>Комментарии · {{ p.start|owner_date }} — {{ p.end|owner_date }}</h3>
+  {% if p.events %}<ul>{% for event in p.events %}<li><a href="/context/{{ event.event_id }}">{{ event.temporal.start_local_date|owner_date }}</a> · {{ event.original_text|truncate(180) }}</li>{% endfor %}</ul>{% else %}<p>За период нет комментариев.</p>{% endif %}
+  {% if p.more_events %}<a href="/context?from_date={{ p.start }}&amp;to_date={{ p.end }}">Все комментарии периода</a>{% endif %}
+  {% endfor %}
+  {% endif %}
+</section>
+{% endblock %}

@@ -150,7 +150,7 @@ weaken those gates.
 <a id="product-decisions--automatic-reviews"></a>
 ### Automatic reviews
 
-Датированный статус доставки дайджеста и оставшиеся месячные/годовые обзоры — в [Wiki](PROJECT_WIKI.md). Адаптер формирует данные, но не содержит расписания. Неполное покрытие остаётся частью результата.
+Календарный месяц открывается из «Обзора». В выбранном и предыдущем месяце рядом с показателями видны даты и число наблюдений. Статус недельного дайджеста и планы годового обзора указаны в [Wiki](PROJECT_WIKI.md). Адаптер формирует данные, но не содержит расписания. Неполное покрытие остаётся частью результата.
 
 <a id="product-decisions--ad-hoc-investigation"></a>
 ### Ad-hoc investigation
@@ -176,8 +176,7 @@ questionnaire. Preserve the Owner's original wording, explicit date/time precisi
 capture source and optional confirmed tags. Event time and recorded-at are distinct;
 date-only input must not acquire invented midnight/UTC. Revisions preserve history.
 
-The portal is the delivered convenient capture path; ChatGPT is the requested
-conversation surface. Telegram remains optional. Obsidian is optional and not a
+The desktop portal captures notes. Local exports and the configured MCP reader support conversational analysis. Direct access from ordinary ChatGPT is deferred under [#341](https://github.com/LTstripes/Health-Check/issues/341). Telegram remains optional. Obsidian is optional and not a
 canonical health store. Routine notes must ultimately be recorded in the durable
 Owner profile: a note in a disposable UAT clone is not automatically a Stable note.
 

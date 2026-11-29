@@ -961,7 +961,8 @@ class PeriodSummaryService:
         }
 
 
-def read_sleep_source_selection(session, *, provider, start, end, source_id=None):
+def read_sleep_source_selection(session, *, provider, start, end, source_id=None,
+                                preserve_sql_guard=True):
     """Same window discovery as Statistics, inside a caller-owned SQL guard.
 
     Evidence callers already deny writes and bound SQL steps/time. Do not replace
@@ -971,7 +972,7 @@ def read_sleep_source_selection(session, *, provider, start, end, source_id=None
         raise ValueError("invalid Sleep selection window")
     ensure_read_snapshot(session)
     service = PeriodSummaryService(session)
-    with bounded.PeriodReadBudget(session, preserve_sql_guard=True) as budget:
+    with bounded.PeriodReadBudget(session, preserve_sql_guard=preserve_sql_guard) as budget:
         service._read = budget
         return service._sleep_source_cell(
             GoogleSource if provider == "google" else GarminSource,
