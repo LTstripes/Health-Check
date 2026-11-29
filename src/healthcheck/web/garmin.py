@@ -36,6 +36,26 @@ def _error(exc: GarminQueryError) -> JSONResponse:
     return _json({"code": exc.code, "message": exc.message}, status_code=exc.status_code)
 
 
+def _persistence_error(operation: str) -> JSONResponse:
+    log_event(
+        "persistence_error", operation=operation, status="error", reason="persistence_error"
+    )
+    return _json({"code": "persistence_error", "message": "request failed"}, status_code=500)
+
+
+def _analytics_read_error(exc: SQLAlchemyError, operation: str) -> JSONResponse:
+    if database_unavailable(exc):
+        return _json(
+            {
+                "code": "database_unavailable",
+                "message": "database is not ready",
+                "available": False,
+            },
+            status_code=503,
+        )
+    return _persistence_error(operation)
+
+
 def _unavailable_dashboard() -> dict[str, Any]:
     return unavailable_dashboard_payload(reason="database_unavailable")
 
@@ -75,13 +95,7 @@ def garmin_sources(request: Request) -> JSONResponse:
     except SQLAlchemyError as exc:
         if database_unavailable(exc):
             return _json({"sources": [], "unavailable_reason": "database_unavailable"})
-        log_event(
-            "persistence_error",
-            operation="garmin_sources",
-            status="error",
-            reason="persistence_error",
-        )
-        return _json({"code": "persistence_error", "message": "request failed"}, status_code=500)
+        return _persistence_error("garmin_sources")
 
 
 @router.get("/api/garmin/metrics")
@@ -111,13 +125,7 @@ def garmin_metrics(request: Request) -> JSONResponse:
                     "unavailable_reason": "database_unavailable",
                 }
             )
-        log_event(
-            "persistence_error",
-            operation="garmin_metrics",
-            status="error",
-            reason="persistence_error",
-        )
-        return _json({"code": "persistence_error", "message": "request failed"}, status_code=500)
+        return _persistence_error("garmin_metrics")
 
 
 @router.get("/api/garmin/activities")
@@ -149,13 +157,7 @@ def garmin_activities(
                     "unavailable_reason": "database_unavailable",
                 }
             )
-        log_event(
-            "persistence_error",
-            operation="garmin_activities",
-            status="error",
-            reason="persistence_error",
-        )
-        return _json({"code": "persistence_error", "message": "request failed"}, status_code=500)
+        return _persistence_error("garmin_activities")
 
 
 @router.get("/api/garmin/series")
@@ -180,22 +182,7 @@ def garmin_series(
     except GarminQueryError as exc:
         return _error(exc)
     except SQLAlchemyError as exc:
-        if database_unavailable(exc):
-            return _json(
-                {
-                    "code": "database_unavailable",
-                    "message": "database is not ready",
-                    "available": False,
-                },
-                status_code=503,
-            )
-        log_event(
-            "persistence_error",
-            operation="garmin_series",
-            status="error",
-            reason="persistence_error",
-        )
-        return _json({"code": "persistence_error", "message": "request failed"}, status_code=500)
+        return _analytics_read_error(exc, "garmin_series")
 
 
 @router.get("/api/garmin/activity-comparison")
@@ -222,22 +209,7 @@ def garmin_activity_comparison(
     except GarminQueryError as exc:
         return _error(exc)
     except SQLAlchemyError as exc:
-        if database_unavailable(exc):
-            return _json(
-                {
-                    "code": "database_unavailable",
-                    "message": "database is not ready",
-                    "available": False,
-                },
-                status_code=503,
-            )
-        log_event(
-            "persistence_error",
-            operation="garmin_activity_comparison",
-            status="error",
-            reason="persistence_error",
-        )
-        return _json({"code": "persistence_error", "message": "request failed"}, status_code=500)
+        return _analytics_read_error(exc, "garmin_activity_comparison")
 
 
 @router.get("/api/garmin/lagged-association")
@@ -267,22 +239,7 @@ def garmin_lagged_association(
     except GarminQueryError as exc:
         return _error(exc)
     except SQLAlchemyError as exc:
-        if database_unavailable(exc):
-            return _json(
-                {
-                    "code": "database_unavailable",
-                    "message": "database is not ready",
-                    "available": False,
-                },
-                status_code=503,
-            )
-        log_event(
-            "persistence_error",
-            operation="garmin_lagged_association",
-            status="error",
-            reason="persistence_error",
-        )
-        return _json({"code": "persistence_error", "message": "request failed"}, status_code=500)
+        return _analytics_read_error(exc, "garmin_lagged_association")
 
 
 
@@ -313,13 +270,7 @@ def garmin_training_overview(
     except SQLAlchemyError as exc:
         if database_unavailable(exc):
             return _json(unavailable_training_overview(reason="database_unavailable"))
-        log_event(
-            "persistence_error",
-            operation="garmin_training_overview",
-            status="error",
-            reason="persistence_error",
-        )
-        return _json({"code": "persistence_error", "message": "request failed"}, status_code=500)
+        return _persistence_error("garmin_training_overview")
 
 @router.get("/api/garmin/dashboard")
 def garmin_dashboard_api(
@@ -345,10 +296,4 @@ def garmin_dashboard_api(
     except SQLAlchemyError as exc:
         if database_unavailable(exc):
             return _json(_unavailable_dashboard())
-        log_event(
-            "persistence_error",
-            operation="garmin_dashboard",
-            status="error",
-            reason="persistence_error",
-        )
-        return _json({"code": "persistence_error", "message": "request failed"}, status_code=500)
+        return _persistence_error("garmin_dashboard")
