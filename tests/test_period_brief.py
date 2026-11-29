@@ -1282,28 +1282,28 @@ def test_api_period_brief_on_empty_runtime(tmp_path):
         assert "Result hash:" in text.text
 
 
-def test_cli_period_brief_writes_packet_to_external_runtime(tmp_path, capsys):
+def _empty_brief_runtime(tmp_path):
     settings = Settings(data_dir=tmp_path / "runtime")
     paths = prepare_runtime(settings)
     migrate_database(paths)
+    return paths
+
+
+def _period_brief_cli(paths, *options):
+    return cli.main([
+        "period-brief",
+        "--data-dir", str(paths.root),
+        "--start", "2099-01-01",
+        "--end", "2099-01-14",
+        *options,
+    ])
+
+
+def test_cli_period_brief_writes_packet_to_external_runtime(tmp_path, capsys):
+    paths = _empty_brief_runtime(tmp_path)
     output = tmp_path / "period-brief.json"
 
-    assert (
-        cli.main(
-            [
-                "period-brief",
-                "--data-dir",
-                str(paths.root),
-                "--start",
-                "2099-01-01",
-                "--end",
-                "2099-01-14",
-                "--output",
-                str(output),
-            ]
-        )
-        == 0
-    )
+    assert _period_brief_cli(paths, "--output", str(output)) == 0
 
     stdout = capsys.readouterr().out
     assert f"period-brief: wrote packet to {output}" in stdout
@@ -1336,27 +1336,10 @@ def test_cli_period_brief_stdout_survives_limited_console_encoding(
 ):
     """#203: strict limited stdout must not crash the renderer print path."""
 
-    settings = Settings(data_dir=tmp_path / "runtime")
-    paths = prepare_runtime(settings)
-    migrate_database(paths)
+    paths = _empty_brief_runtime(tmp_path)
     reference = tmp_path / "reference.json"
     output = tmp_path / "period-brief.json"
-    assert (
-        cli.main(
-            [
-                "period-brief",
-                "--data-dir",
-                str(paths.root),
-                "--start",
-                "2099-01-01",
-                "--end",
-                "2099-01-14",
-                "--output",
-                str(reference),
-            ]
-        )
-        == 0
-    )
+    assert _period_brief_cli(paths, "--output", str(reference)) == 0
 
     raw_stdout = io.BytesIO()
     limited_stdout = io.TextIOWrapper(
@@ -1364,22 +1347,7 @@ def test_cli_period_brief_stdout_survives_limited_console_encoding(
     )
     monkeypatch.setattr(sys, "stdout", limited_stdout)
 
-    assert (
-        cli.main(
-            [
-                "period-brief",
-                "--data-dir",
-                str(paths.root),
-                "--start",
-                "2099-01-01",
-                "--end",
-                "2099-01-14",
-                "--output",
-                str(output),
-            ]
-        )
-        == 0
-    )
+    assert _period_brief_cli(paths, "--output", str(output)) == 0
     limited_stdout.flush()
     stdout_text = raw_stdout.getvalue().decode(console_encoding)
 
@@ -1397,24 +1365,9 @@ def test_cli_period_brief_stdout_survives_limited_console_encoding(
 def test_cli_period_brief_default_stdout_keeps_packet_then_text(tmp_path, capsys):
     """#248: no --format keeps the current packet JSON plus rendered text stdout."""
 
-    settings = Settings(data_dir=tmp_path / "runtime")
-    paths = prepare_runtime(settings)
-    migrate_database(paths)
+    paths = _empty_brief_runtime(tmp_path)
 
-    assert (
-        cli.main(
-            [
-                "period-brief",
-                "--data-dir",
-                str(paths.root),
-                "--start",
-                "2099-01-01",
-                "--end",
-                "2099-01-14",
-            ]
-        )
-        == 0
-    )
+    assert _period_brief_cli(paths) == 0
 
     stdout = capsys.readouterr().out
     packet_part, text_part = stdout.split("Health-Check period brief", 1)
@@ -1429,26 +1382,9 @@ def test_cli_period_brief_default_stdout_keeps_packet_then_text(tmp_path, capsys
 def test_cli_period_brief_json_format_stdout_is_standalone_packet(tmp_path, capsys):
     """#248: explicit json stdout is one packet document plus a final newline."""
 
-    settings = Settings(data_dir=tmp_path / "runtime")
-    paths = prepare_runtime(settings)
-    migrate_database(paths)
+    paths = _empty_brief_runtime(tmp_path)
 
-    assert (
-        cli.main(
-            [
-                "period-brief",
-                "--data-dir",
-                str(paths.root),
-                "--start",
-                "2099-01-01",
-                "--end",
-                "2099-01-14",
-                "--format",
-                "json",
-            ]
-        )
-        == 0
-    )
+    assert _period_brief_cli(paths, "--format", "json") == 0
 
     captured = capsys.readouterr()
     assert captured.out.endswith("}\n")
@@ -1462,26 +1398,9 @@ def test_cli_period_brief_json_format_stdout_is_standalone_packet(tmp_path, caps
 def test_cli_period_brief_text_format_stdout_is_render_only(tmp_path, capsys):
     """#248: explicit text stdout is only the existing rendered brief."""
 
-    settings = Settings(data_dir=tmp_path / "runtime")
-    paths = prepare_runtime(settings)
-    migrate_database(paths)
+    paths = _empty_brief_runtime(tmp_path)
 
-    assert (
-        cli.main(
-            [
-                "period-brief",
-                "--data-dir",
-                str(paths.root),
-                "--start",
-                "2099-01-01",
-                "--end",
-                "2099-01-14",
-                "--format",
-                "text",
-            ]
-        )
-        == 0
-    )
+    assert _period_brief_cli(paths, "--format", "text") == 0
 
     captured = capsys.readouterr()
     assert captured.out.startswith(
@@ -1501,48 +1420,14 @@ def test_cli_period_brief_explicit_format_with_output_keeps_canonical_file(
 ):
     """#248: --output keeps the canonical packet; explicit format governs stdout."""
 
-    settings = Settings(data_dir=tmp_path / "runtime")
-    paths = prepare_runtime(settings)
-    migrate_database(paths)
+    paths = _empty_brief_runtime(tmp_path)
     reference = tmp_path / "reference.json"
     output = tmp_path / f"period-brief-{output_format}.json"
 
-    assert (
-        cli.main(
-            [
-                "period-brief",
-                "--data-dir",
-                str(paths.root),
-                "--start",
-                "2099-01-01",
-                "--end",
-                "2099-01-14",
-                "--output",
-                str(reference),
-            ]
-        )
-        == 0
-    )
+    assert _period_brief_cli(paths, "--output", str(reference)) == 0
     capsys.readouterr()
 
-    assert (
-        cli.main(
-            [
-                "period-brief",
-                "--data-dir",
-                str(paths.root),
-                "--start",
-                "2099-01-01",
-                "--end",
-                "2099-01-14",
-                "--output",
-                str(output),
-                "--format",
-                output_format,
-            ]
-        )
-        == 0
-    )
+    assert _period_brief_cli(paths, "--output", str(output), "--format", output_format) == 0
 
     captured = capsys.readouterr()
     status = f"period-brief: wrote packet to {output}"
@@ -1576,9 +1461,7 @@ def test_cli_period_brief_text_format_survives_limited_console_encoding(
 ):
     """#248/#203: explicit text keeps the limited-encoding safe stdout path."""
 
-    settings = Settings(data_dir=tmp_path / "runtime")
-    paths = prepare_runtime(settings)
-    migrate_database(paths)
+    paths = _empty_brief_runtime(tmp_path)
 
     raw_stdout = io.BytesIO()
     limited_stdout = io.TextIOWrapper(
@@ -1586,22 +1469,7 @@ def test_cli_period_brief_text_format_survives_limited_console_encoding(
     )
     monkeypatch.setattr(sys, "stdout", limited_stdout)
 
-    assert (
-        cli.main(
-            [
-                "period-brief",
-                "--data-dir",
-                str(paths.root),
-                "--start",
-                "2099-01-01",
-                "--end",
-                "2099-01-14",
-                "--format",
-                "text",
-            ]
-        )
-        == 0
-    )
+    assert _period_brief_cli(paths, "--format", "text") == 0
     limited_stdout.flush()
     stdout_text = raw_stdout.getvalue().decode(console_encoding)
 
@@ -1616,9 +1484,7 @@ def test_cli_period_brief_text_format_survives_limited_console_encoding(
 def test_cli_period_brief_json_format_survives_limited_console_encoding(tmp_path, monkeypatch):
     """#248: explicit json stays a parseable standalone document on ascii stdout."""
 
-    settings = Settings(data_dir=tmp_path / "runtime")
-    paths = prepare_runtime(settings)
-    migrate_database(paths)
+    paths = _empty_brief_runtime(tmp_path)
 
     raw_stdout = io.BytesIO()
     limited_stdout = io.TextIOWrapper(
@@ -1626,22 +1492,7 @@ def test_cli_period_brief_json_format_survives_limited_console_encoding(tmp_path
     )
     monkeypatch.setattr(sys, "stdout", limited_stdout)
 
-    assert (
-        cli.main(
-            [
-                "period-brief",
-                "--data-dir",
-                str(paths.root),
-                "--start",
-                "2099-01-01",
-                "--end",
-                "2099-01-14",
-                "--format",
-                "json",
-            ]
-        )
-        == 0
-    )
+    assert _period_brief_cli(paths, "--format", "json") == 0
     limited_stdout.flush()
     stdout_text = raw_stdout.getvalue().decode("ascii")
 
