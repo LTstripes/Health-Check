@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.orm import Session
 
 from healthcheck.db.models import (
@@ -36,7 +36,10 @@ from healthcheck.source_freshness import (
     aggregate,
     evaluate_scope,
 )
-from healthcheck.source_freshness_consumer import read_consumer_freshness_projection
+from healthcheck.source_freshness_consumer import (
+    evaluate_persisted_freshness,
+    read_consumer_freshness_projection,
+)
 from healthcheck.source_freshness_read import read_facts
 from healthcheck.web.source_freshness import router
 
@@ -55,6 +58,115 @@ def daily(*, evidence_hours: float, success_hours: float = 1, **overrides: objec
                 evidence_at_utc=NOW - timedelta(hours=evidence_hours), observed_once=True)
     args.update(overrides)
     return Facts(**args)
+
+
+def test_aggregate_provider_history_query_counts_and_direct_read_parity() -> None:
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    queries = []
+
+    @event.listens_for(engine, "before_cursor_execute")
+    def collect(_connection, _cursor, statement, _params, _context, _many):
+        queries.append(" ".join(statement.split()))
+
+    def read_and_compare(provider_count):
+        queries.clear()
+        projection = evaluate_persisted_freshness(
+            session, evaluated_at_utc=NOW, evaluation_local_date=DAY,
+        )
+        assert sum(sql.startswith("SELECT providers.id FROM") for sql in queries) == 2
+        terminal_query = "SELECT sync_runs.completed_at, sync_runs.error_category FROM"
+        assert sum(sql.startswith(terminal_query) for sql in queries) == provider_count
+        queries.clear()
+        direct = [
+            result(scope.key, read_facts(session, scope, evaluation_local_date=DAY))
+            for scope in SCOPES
+        ]
+        assert projection == aggregate(direct, evaluated_at_utc=NOW, evaluation_local_date=DAY)
+        assert sum(sql.startswith("SELECT providers.id FROM") for sql in queries) == sum(
+            scope.family != "weight" for scope in SCOPES
+        )
+        if provider_count == 2:
+            assert sum(sql.startswith(terminal_query) for sql in queries) == sum(
+                scope.family != "weight" for scope in SCOPES
+            )
+        return {row["scope_key"]: row["reason_code"] for row in direct}
+
+    with Session(engine) as session:
+        absent = read_and_compare(0)
+        session.add_all([
+            Provider(id="g", code="garmin_connect", display_name="Garmin",
+                     provider_kind="wearable"),
+            Provider(id="h", code="google_health", display_name="Google", provider_kind="wearable"),
+            SyncRun(id="failure", provider_id="g", stream_code="garmin_incremental",
+                    status="failed", item_count=0, error_category="reauth_required",
+                    started_at=NOW - timedelta(hours=2), completed_at=NOW - timedelta(hours=1)),
+        ])
+        session.commit()
+        failed = read_and_compare(2)
+        assert failed["garmin:sleep"] == "reauth_required"
+        assert absent["garmin:sleep"] != "reauth_required"
+        assert failed["google:sleep"] == absent["google:sleep"]
+        session.add(SyncStreamState(
+            id="recovered", provider_id="g", stream_code="sleep",
+            last_attempt_at=NOW, last_success_at=NOW, diagnostic_status="present",
+        ))
+        session.commit()
+        recovered = read_and_compare(2)
+        assert recovered["garmin:sleep"] != "reauth_required"
+        assert recovered["garmin:daily_summary"] == "reauth_required"
+    engine.dispose()
+
+
+def test_freshness_evaluation_sees_one_sqlite_snapshot(tmp_path: Path) -> None:
+    engine = create_engine(f"sqlite:///{(tmp_path / 'snapshot.db').as_posix()}")
+    with engine.connect() as connection:
+        connection.exec_driver_sql("PRAGMA journal_mode=WAL")
+    Base.metadata.create_all(engine)
+    with Session(engine) as writer:
+        writer.add(Provider(id="h", code="google_health", display_name="Google",
+                            provider_kind="wearable"))
+        writer.commit()
+    inserted = False
+
+    @event.listens_for(engine, "after_cursor_execute")
+    def insert_after_first_provider_read(_connection, _cursor, statement, _params, _ctx, _many):
+        nonlocal inserted
+        if inserted or not statement.startswith("SELECT providers.id"):
+            return
+        inserted = True
+        with Session(engine) as writer:
+            writer.add(SyncRun(id="later", provider_id="h", stream_code="google_refresh",
+                               status="failed", item_count=0, error_category="reauth_required",
+                               started_at=NOW, completed_at=NOW))
+            writer.commit()
+
+    with Session(engine) as session:
+        before = evaluate_persisted_freshness(session, evaluated_at_utc=NOW,
+                                              evaluation_local_date=DAY)
+        session.commit()
+        after = evaluate_persisted_freshness(session, evaluated_at_utc=NOW,
+                                             evaluation_local_date=DAY)
+    assert inserted
+    assert not any(row["reason_code"] == "reauth_required" for row in before["components"])
+    assert any(row["reason_code"] == "reauth_required" for row in after["components"])
+    engine.dispose()
+
+
+def test_freshness_read_preserves_pending_changes() -> None:
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    with Session(engine) as session:
+        pending = Provider(id="g", code="garmin_connect", display_name="Garmin",
+                           provider_kind="wearable")
+        session.add(pending)
+        before = evaluate_persisted_freshness(session, evaluated_at_utc=NOW,
+                                              evaluation_local_date=DAY)
+        assert pending in session.new
+        assert all(row["reason_code"] != "reauth_required" for row in before["components"])
+        session.rollback()
+        assert session.get(Provider, "g") is None
+    engine.dispose()
 
 
 @pytest.mark.parametrize(("age", "state", "reason"), [

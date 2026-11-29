@@ -19,7 +19,8 @@ from healthcheck.collection_policy import (
     project_collection_policy_resolution,
 )
 from healthcheck.source_freshness import POLICY_VERSION, SCOPES, aggregate, evaluate_scope
-from healthcheck.source_freshness_read import read_facts
+from healthcheck.source_freshness_read import ProviderHistory, read_facts
+from healthcheck.web.read_snapshot import ensure_read_snapshot
 
 
 def _absent_collection_policy() -> CollectionPolicyResolution:
@@ -50,6 +51,12 @@ def evaluate_persisted_freshness(
         else ()
     )
     with session.no_autoflush:
+        # A caller with pending edits retains the original no-autoflush reads.
+        # Share provider-wide facts only inside a physical database snapshot.
+        provider_histories: dict[str, ProviderHistory] | None = None
+        if not (session.new or session.dirty or session.deleted):
+            ensure_read_snapshot(session)
+            provider_histories = {}
         results = []
         for scope in SCOPES:
             facts = read_facts(
@@ -57,6 +64,7 @@ def evaluate_persisted_freshness(
                 scope,
                 evaluation_local_date=evaluation_local_date,
                 weight_cadence_days=weight_cadence_days,
+                _provider_histories=provider_histories,
             )
             if scope.key in disabled_scopes:
                 facts = replace(facts, disabled=True)

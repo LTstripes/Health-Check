@@ -154,3 +154,33 @@ def test_no_selected_source_does_not_exceed_bound(stored):
     assert result["garmin_bound_exceeded"] is False
     assert result["garmin"] == {}
     assert result["technical"]["garmin"] == []
+
+
+@pytest.mark.parametrize("case", ["exact", "hidden_overflow", "collision", "legacy", "mixed"])
+def test_visible_hrv_matches_full_reader_with_shared_cap(stored, monkeypatch, case):
+    from datetime import UTC, datetime
+
+    session, rows = stored
+    if case == "hidden_overflow":
+        _duplicate(stored, "spo2_daily_average", day=NEXT, value=94)
+    elif case in {"collision", "mixed"}:
+        monkeypatch.setattr(overview_view, "MAX_OVERVIEW_GARMIN_VALUE_ROWS", 6)
+        two = _duplicate(stored, HRV, day=DAY, value=77)
+        rows[HRV][0].source_timestamp_utc = datetime(2099, 1, 2, 9, tzinfo=UTC)
+        two.source_timestamp_utc = None if case == "mixed" else rows[HRV][0].source_timestamp_utc
+    elif case == "legacy":
+        rows[HRV][0].surface_code = None
+    full = _read(stored)
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("a hidden diagnostic was read after primary evidence was established")
+
+    monkeypatch.setattr(overview_view, "_google_values", unexpected)
+    monkeypatch.setattr(overview_view, "training_overview_for_selection", unexpected)
+    visible, present = overview_view.read_overview_card(
+        session, start=DAY, end=NEXT, selected_id=rows[HRV][0].garmin_source_id,
+        known_evidence=True,
+    )
+    assert present and visible == {HRV: full["garmin"][HRV]}
+    if case in {"hidden_overflow", "collision", "mixed"}:
+        assert visible[HRV]["value"] is None

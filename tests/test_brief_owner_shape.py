@@ -20,6 +20,7 @@ from scripts.profile_brief import parse_timing
 from healthcheck.config import Settings
 from healthcheck.web import pages, period_brief_query
 from healthcheck.web.ui_app import create_ui_app
+from overview_reader_oracle import detailed_for_response, reference_card
 
 
 @contextmanager
@@ -113,7 +114,7 @@ def test_entire_brief_context_and_comparison_match_frozen_baseline(owner_shape, 
               "garmin_source_id": manifest["garmin_source_id"]}
     client = TestClient(app, base_url="http://127.0.0.1:8120")
     try:
-        with baseline_readers():
+        with baseline_readers(), patch.object(pages, "read_overview_card", reference_card):
             before = client.get("/brief", params=params)
         after = client.get("/brief", params=params)
         assert before.status_code == after.status_code == 200
@@ -129,7 +130,7 @@ def test_entire_brief_context_and_comparison_match_frozen_baseline(owner_shape, 
         if not empty:
             overview = after.context["overview"]
             assert overview["period_sleep"]["mean_value"] is not None
-            assert overview["training"]["status"] == "available"
+            assert detailed_for_response(after)["training"]["status"] == "available"
             assert manifest["counts"]["google_record_metrics"] > 13000
             assert parse_timing(after.headers["Server-Timing"])["overview_queries"] < (
                 parse_timing(before.headers["Server-Timing"])["overview_queries"])

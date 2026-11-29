@@ -55,7 +55,7 @@ from healthcheck.web.overview_completed import read_completed_overview
 from healthcheck.web.overview_coverage import overview_low_coverage
 from healthcheck.web.overview_rhr import read_overview_rhr
 from healthcheck.web.overview_steps import read_overview_steps_pair
-from healthcheck.web.overview_view import overview_number, read_overview_values
+from healthcheck.web.overview_view import overview_number, read_overview_card
 from healthcheck.web.owner_presentation import (
     ACTIVITY_NAMES,
     owner_activity_count,
@@ -1202,11 +1202,7 @@ def period_brief_page(
                     garmin_source_id=garmin_source_id,
                     thin_display=True,
                 )
-            with timing.block("overview"):
-                overview = read_overview_values(
-                    session, start=start, end=end,
-                    selected_id=source_selection.get("selected_source_id"),
-                )
+            overview = {}
             with timing.block("rhr"):
                 overview["rhr"] = read_overview_rhr(
                     session, start=start, end=end,
@@ -1260,6 +1256,22 @@ def period_brief_page(
                     prior_steps=previous_steps["items"],
                     source_id=source_selection.get("selected_source_id"),
                     evaluated_at=evaluated_at,
+                )
+            with timing.block("overview"):
+                known_evidence = (
+                    _brief_has_usable_evidence(result["display"])
+                    or overview["period_sleep"]["mean_value"] is not None
+                    or overview["period_stress"]["mean_value"] is not None
+                    or bool(overview["body_battery"]["selected"]
+                            and overview["body_battery"]["selected"]["mean_display"] is not None)
+                    or any(item["dto"]["last_observation"] is not None
+                           for item in overview["rhr"]["items"])
+                    or any(item["mean_display"] is not None for item in overview["steps"]["items"])
+                )
+                overview["garmin"], has_evidence = read_overview_card(
+                    session, start=start, end=end,
+                    selected_id=source_selection.get("selected_source_id"),
+                    known_evidence=known_evidence,
                 )
     except GarminQueryError as exc:
         return error(
@@ -1346,19 +1358,7 @@ def period_brief_page(
                 "selected_preset": selected_preset,
                 "overview_href": overview_href, "overview_params": overview_params,
                 "overview_detail_links": detail_links,
-                "brief_has_usable_evidence": _brief_has_usable_evidence(result["display"])
-                or overview["period_sleep"]["mean_value"] is not None
-                or overview["period_stress"]["mean_value"] is not None
-                or bool(overview["body_battery"]["selected"]
-                        and overview["body_battery"]["selected"]["mean_display"] is not None)
-                or any(item["dto"]["last_observation"] is not None
-                       for item in overview["rhr"]["items"])
-                or any(item["mean_display"] is not None for item in overview["steps"]["items"])
-                or any(cell["value"] is not None for cell in overview["garmin"].values())
-                or any(
-                    cell["latest"] is not None
-                    for item in overview["google"]["sources"] for cell in item["metrics"].values()
-                ) or overview["training"]["status"] == "available",
+                "brief_has_usable_evidence": has_evidence,
                 "overview": overview,
                 "comparison_view": build_comparison_view(overview.get("comparison")),
                 "charts": charts,

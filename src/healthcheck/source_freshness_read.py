@@ -314,6 +314,17 @@ def _provider_terminal(session: Session, provider_id: str, provider: str) -> tup
     )
 
 
+type ProviderHistory = tuple[str | None, tuple[datetime | None, str | None]]
+
+
+def _read_provider_history(session: Session, provider: str) -> ProviderHistory:
+    provider_code = "garmin_connect" if provider == "garmin" else "google_health"
+    provider_id = session.scalar(select(Provider.id).where(Provider.code == provider_code))
+    if provider_id is None:
+        return None, (None, None)
+    return provider_id, _provider_terminal(session, provider_id, provider)
+
+
 def _apply_provider_terminal(
     attempt: datetime | None, success: datetime | None, status: str | None,
     provider_terminal: tuple[datetime | None, str | None],
@@ -391,6 +402,7 @@ def read_facts(
     session: Session, scope: Scope, *, evaluation_local_date: date, requested: bool = True,
     disabled: bool = False,
     weight_cadence_days: int | None = None,
+    _provider_histories: dict[str, ProviderHistory] | None = None,
 ) -> Facts:
     """Read persisted chronology, then apply explicit request/disabled disposition.
 
@@ -401,6 +413,7 @@ def read_facts(
     facts = _read_persisted_facts(
         session, scope, evaluation_local_date=evaluation_local_date,
         weight_cadence_days=weight_cadence_days,
+        provider_histories=_provider_histories,
     )
     if disabled or not requested:
         return replace(facts, requested=requested, disabled=disabled)
@@ -410,6 +423,7 @@ def read_facts(
 def _read_persisted_facts(
     session: Session, scope: Scope, *, evaluation_local_date: date,
     weight_cadence_days: int | None = None,
+    provider_histories: dict[str, ProviderHistory] | None = None,
 ) -> Facts:
     if scope.family == "weight":
         successor_ids = select(MeasurementSession.supersedes_session_id).where(
@@ -427,12 +441,13 @@ def _read_persisted_facts(
         return Facts(evidence_at_utc=stamp, evidence_local_date=local_day,
                      confirmed_weight=observed, observed_once=observed,
                      weight_cadence_days=weight_cadence_days)
-    provider_code = "garmin_connect" if scope.provider == "garmin" else "google_health"
-    provider_id = session.scalar(select(Provider.id).where(Provider.code == provider_code))
+    histories = {} if provider_histories is None else provider_histories
+    if scope.provider not in histories:
+        histories[scope.provider] = _read_provider_history(session, scope.provider)
+    provider_id, provider_terminal = histories[scope.provider]
     if provider_id is None:
         return Facts()
     code = scope.key.split(":", 1)[1]
-    provider_terminal = _provider_terminal(session, provider_id, scope.provider)
     if scope.provider == "garmin" and code.startswith("training_"):
         # Training retains requested-day chronology separately from the normal daily surface.
         runs = session.execute(select(SyncRun.completed_at, SyncRun.status).where(

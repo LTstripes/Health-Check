@@ -22,6 +22,7 @@ from healthcheck.runtime import prepare_runtime
 from healthcheck.web.owner_presentation import owner_date
 from healthcheck.web.ui_app import create_ui_app
 from overview_html import parse_overview
+from overview_reader_oracle import detailed_for_response
 from test_garmin_query_dashboard import _activity_payload
 
 
@@ -914,7 +915,7 @@ def test_overview_v2_real_read_is_source_explicit_bounded_and_read_only(tmp_path
         assert 'data-overview-vitals' not in response.text
         assert '60,12 мс' in response.text
         assert 'HRV Garmin · последнее среднее за неделю' in response.text
-        technical = response.context["overview"]["technical"]
+        technical = detailed_for_response(response)["technical"]
         assert any(str(row["value"]) == "60.123456" for row in technical["garmin"])
         assert technical["google"]  # Google evidence remains available to its dedicated UI/backend.
         outside = client.get("/brief?start_date=2099-01-04&end_date=2099-01-05")
@@ -935,7 +936,7 @@ def test_overview_v2_google_only_does_not_look_globally_empty(tmp_path):
         page = client.get("/brief?start_date=2099-01-01&end_date=2099-01-02")
     assert page.status_code == 200
     primary = _owner_text(page.text)
-    assert page.context["overview"]["google"]["sources"]
+    assert detailed_for_response(page)["google"]["sources"]
     assert "Источник Garmin не сохранён" in primary
     assert "За выбранный период нет доступных данных" not in primary
 
@@ -967,16 +968,17 @@ def test_overview_v2_custom_period_bounds_only_google_display(tmp_path, days):
     assert page.context["brief"]["period"]["calendar_days"] == days
     primary = _owner_text(page.text)
     assert "42,5 мс" not in primary
-    assert page.context["overview"]["google"]["window_limited"] == (days > 400)
+    detailed = detailed_for_response(page)
+    assert detailed["google"]["window_limited"] == (days > 400)
     google_start = start if days == 400 else end - timedelta(days=399)
-    for result in page.context["overview"]["technical"]["google"]:
+    for result in detailed["technical"]["google"]:
         assert result["start_date"] == google_start.isoformat()
         assert result["end_date"] == end.isoformat()
     if days > 400:
         assert not parse_overview(page.text).find(**{"data-overview-google-window": None})
-        assert page.context["overview"]["google"]["window_limited"]
+        assert detailed["google"]["window_limited"]
     if days == 800:
-        assert not page.context["overview"]["google"]["sources"]
+        assert not detailed["google"]["sources"]
 
 
 def test_overview_v2_long_period_keeps_garmin_outside_google_window(tmp_path):
@@ -989,9 +991,10 @@ def test_overview_v2_long_period_keeps_garmin_outside_google_window(tmp_path):
     assert page.status_code == 200
     primary = _owner_text(page.text)
     assert "60,12 мс" in primary
-    assert page.context["overview"]["garmin"]["resting_heart_rate_bpm"]["value"] == 52
+    detailed = detailed_for_response(page)
+    assert detailed["garmin"]["resting_heart_rate_bpm"]["value"] == 52
     assert "42,5 мс" not in primary and "55 уд/мин" not in primary
-    assert not page.context["overview"]["google"]["sources"]
+    assert not detailed["google"]["sources"]
     assert "За выбранный период нет доступных данных" not in parse_overview(page.text).text
 
 
@@ -1463,8 +1466,9 @@ def test_selected_garmin_missing_rhr_hrv_remains_source_and_date_specific(tmp_pa
         })
     assert response.status_code == 200
     assert response.context["source_selection"]["selected_source_id"] == source_id
+    detailed = detailed_for_response(response)
     for code in ("resting_heart_rate_bpm", "hrv_weekly_average_ms"):
-        cell = response.context["overview"]["garmin"][code]
+        cell = detailed["garmin"][code]
         assert cell["value"] is None
         assert cell["state"] == ("unavailable" if mode == "incompatible" else "unknown")
         assert cell["date"] == ("2099-01-02" if mode == "incompatible" else None)
@@ -1479,7 +1483,7 @@ def test_selected_garmin_missing_rhr_hrv_remains_source_and_date_specific(tmp_pa
     if mode != "outside_window":
         # Google daily values remain separate, never fill Garmin's missing cell.
         assert "42,5 мс" not in secondary
-        assert response.context["overview"]["google"]["sources"]
+        assert detailed["google"]["sources"]
 
 
 @pytest.mark.parametrize("days,mode", [

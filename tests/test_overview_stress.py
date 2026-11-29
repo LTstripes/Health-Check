@@ -15,6 +15,7 @@ from healthcheck.web.overview_stress import read_overview_stress
 from healthcheck.web.overview_view import read_overview_values
 from healthcheck.web.ui_app import create_ui_app
 from overview_html import parse_overview
+from overview_reader_oracle import detailed_for_response
 from test_stress_baseline import ABSENT, NOW, D, acquire, metric
 from test_stress_baseline import database as database
 
@@ -322,7 +323,7 @@ def test_route_missing_end_day_keeps_period_mean_and_separate_saved_snapshot(
     assert result["mean_display"] == "1" and result["eligible_days"] == 21
     assert result["days"] == 29 and "21/29 дней" not in text
     assert "data-stress-mean" in text and "Выбранная дата" not in text
-    assert response.context["overview"]["garmin"]["stress_daily_average"]["value"] == 21
+    assert detailed_for_response(response)["garmin"]["stress_daily_average"]["value"] == 21
 
 
 def test_route_keeps_existing_technical_data_without_dumping_comparison_evidence(
@@ -332,7 +333,8 @@ def test_route_keeps_existing_technical_data_without_dumping_comparison_evidence
     saved, _history = seed_days(database)
     response = page(database, saved.source.id)
     before = read_overview_values(database[2], start=D, end=D, selected_id=saved.source.id)
-    assert response.context["overview"]["technical"] == before["technical"]
+    assert "technical" not in response.context["overview"]
+    assert detailed_for_response(response)["technical"] == before["technical"]
     assert "arithmetic-mean-v1" not in response.text
     # The same scalar hash may already exist in the unchanged packet disclosure;
     # the compact card itself must not dump that technical result.

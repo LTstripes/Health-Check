@@ -15,6 +15,7 @@ from healthcheck.garmin.normalization import garmin_source_identity, normalize_g
 from healthcheck.garmin.persistence import GarminCollectionScope, GarminPersistenceRepository
 from healthcheck.garmin.storage import ContentAddressedGarminPayloadStore
 from healthcheck.web.overview_view import read_overview_values
+from overview_reader_oracle import detailed_for_response
 from test_garmin_query_dashboard import _ui
 from test_period_brief_ui import _stage3_result, _stub_brief_service, seed_overview_v2
 
@@ -321,7 +322,7 @@ def test_rhr_display_keeps_source_warning_packet_and_hash(
     with TestClient(app, base_url="http://127.0.0.1:8120") as client:
         response = client.get("/brief?start_date=2099-01-01&end_date=2099-01-02")
     assert response.status_code == 200
-    cell = response.context["overview"]["garmin"][RHR]
+    cell = detailed_for_response(response)["garmin"][RHR]
     assert cell["value"] == 52 and cell["state"] == "partial"
     secondary = response.text.split('class="overview-secondary overview-band"', 1)[1]
     secondary = secondary.split("</section>", 1)[0]
