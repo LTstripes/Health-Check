@@ -90,6 +90,10 @@ def context_heading(view: ContextRevisionView) -> dict[str, str]:
     return {"date": label, "detail": detail, "month": f"{months[start.month - 1]} {start.year}"}
 
 
+def _window_start(last: date, days: int) -> date:
+    return last - timedelta(days=min(days - 1, last.toordinal() - 1))
+
+
 def context_presets(end: str | None) -> list[dict[str, str]]:
     """Inclusive display links anchored to the currently displayed end date."""
     try:
@@ -98,7 +102,7 @@ def context_presets(end: str | None) -> list[dict[str, str]]:
         return []
     presets = []
     for days, label in ((30, "30 дней"), (90, "90 дней"), (365, "Год")):
-        first = last - timedelta(days=min(days - 1, last.toordinal() - 1))
+        first = _window_start(last, days)
         presets.append({"label": label, "start": first.isoformat(), "end": last.isoformat()})
     return presets
 
@@ -211,7 +215,7 @@ def _view(service: ContextService, event_id: str) -> ContextRevisionView | None:
 def context_list(request: Request):
     form = _blank(request.app.state.settings)
     today = date.fromisoformat(form["event_date"])
-    start = request.query_params.get("from_date", (today - timedelta(days=30)).isoformat())
+    start = request.query_params.get("from_date", _window_start(today, 30).isoformat())
     end = request.query_params.get("to_date", today.isoformat())
     try:
         from_date = parse_date_only(start).start_local_date

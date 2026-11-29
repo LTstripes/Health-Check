@@ -1084,14 +1084,14 @@ the submitted note.
 ## Context evidence and verification
 
 <a id="context-evidence--chat-evidence--standalone-stage-a-implemented-transport-later"></a>
-### Chat evidence — standalone Stage A implemented, transport later
+### Chat evidence — standalone Stage A and local access
 
 The #294 portal adapter above is implemented. [#341 Stage A](https://github.com/LTstripes/Health-Check/issues/341)
 now supplies a separate bounded read-only standalone Weight/Garmin-scalars/
 current-Context evidence envelope without changing Context history, original
 text or Period Brief hashes. Its command, privacy/output-path restrictions and
 coverage limits live in [Health Chat Evidence](ARCHITECTURE.md#evidence-and-ai).
-Historical first private manual sharing was confirmed by the accepted #341 decision; later source services and the #455 local download form are delivered. Authenticated direct ChatGPT connection remains unverified; see Wiki for current evidence boundaries.
+Historical first private manual sharing was confirmed by the accepted #341 decision; later source services and the #455 local download form are delivered. Direct access from ordinary ChatGPT was deferred when #341 closed. Use the local download or the configured local MCP reader for routine analysis.
 
 The [#342 offline clone diagnosis](https://github.com/LTstripes/Health-Check/issues/342#issuecomment-6087155625)
 is accepted as historical source classification, not a fresh provider recovery.

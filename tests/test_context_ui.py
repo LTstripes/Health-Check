@@ -298,6 +298,15 @@ def test_simultaneous_retry_and_stale_edits(ui):
     assert len(rows(engine)) == 2
 
 
+def test_default_list_matches_inclusive_thirty_day_preset(ui, monkeypatch):
+    client, _, _ = ui
+    monkeypatch.setattr("healthcheck.web.context.owner_today", lambda settings: date(2024, 3, 1))
+    html = client.get("/context").text
+    assert 'name="from_date" required value="2024-02-01"' in html
+    assert 'name="to_date" required value="2024-03-01"' in html
+    assert 'to_date=2024-03-01" aria-current="date">30 дней</a>' in html
+
+
 def test_filtered_overlap_bounded_list_and_history(ui):
     client, engine, _ = ui
     with session_scope(engine) as session:
