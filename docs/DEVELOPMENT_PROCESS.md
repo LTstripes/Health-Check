@@ -1183,6 +1183,19 @@ when managed lifecycle v1 is explicitly assigned. Otherwise use the
 
 Use [AGENTS.md](../AGENTS.md). The receiving Hermes Worker remains accountable for the final candidate when it delegates or changes execution route.
 
+<a id="client-hermes--cli-dispatch-and-role"></a>
+### CLI dispatch and role
+
+A one-shot Hermes CLI invocation is a Worker or Reviewer according to the role explicitly named in its request; the client does not determine a role. A direct Owner conversation without an assigned role is Integrator under [AGENTS.md](../AGENTS.md#roles).
+
+```text
+hermes -p <profile> chat -Q -q "<role and assignment>" --in <assigned checkout>
+```
+
+`--in <assigned checkout>` is required: it sets the working directory and loads `AGENTS.md` from that checkout. Without it Hermes starts in the invoking directory. `-Q -q` prints only the final response and its `session_id`.
+
+Hermes has a local terminal without a filesystem sandbox, so a read-only Reviewer relies on the role instruction. Pass the exact base and candidate SHA and the review subject, with no write permissions.
+
 <a id="client-hermes--delegation-mechanics"></a>
 ### Delegation mechanics
 
