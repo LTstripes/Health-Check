@@ -87,7 +87,6 @@ from healthcheck.google.sync import (
     GoogleSyncStatus,
     run_google_refresh,
 )
-from healthcheck.ingestion.openscale.binding import evaluate_ingest_binding
 from healthcheck.logging import configure_logging, log_event
 from healthcheck.offsite_backup import OffsiteConfig, list_backups, publish_backup, recover_backup
 from healthcheck.offsite_fs import OffsiteError
@@ -115,7 +114,6 @@ from healthcheck.sync_run_recovery import (
     recover_stale_sync_runs,
 )
 from healthcheck.uat import format_smoke_results, run_smoke, smoke_exit_code
-from healthcheck.web.ingest_app import create_ingest_app
 from healthcheck.web.ui_app import create_ui_app
 
 # Keep option types, actions and defaults identical to the original CLI. Some
@@ -123,10 +121,9 @@ from healthcheck.web.ui_app import create_ui_app
 # commands; retain those as hidden compatibility options rather than changing
 # successful invocations or structured product errors during this parser refactor.
 _CLI_OPTIONS = {
-    "app": {"choices": ("ui", "ingest"), "default": "ui"},
+    "app": {"choices": ("ui",), "default": "ui"},
     "data-dir": {},
     "port": {"type": int},
-    "host": {},
     "ui-mode": {"choices": ("loopback", "home-server")},
     "ui-host": {},
     "auth-file": {"type": Path},
@@ -134,7 +131,6 @@ _CLI_OPTIONS = {
     "tls-keyfile": {"type": Path},
     "reset": {"action": "store_true"},
     "ui-url": {"default": "http://127.0.0.1:8120"},
-    "ingest-url": {},
     "timeout": {"type": float, "default": 3.0},
     "output": {"help": "output path"},
     "format": {
@@ -213,10 +209,10 @@ _CLI_OPTIONS = {
 _COMMAND_OPTIONS = {
     "prepare-runtime": [],
     "migrate": [],
-    "serve": "app port host ui-mode ui-host auth-file tls-certfile tls-keyfile".split(),
+    "serve": "app port ui-mode ui-host auth-file tls-certfile tls-keyfile".split(),
     "ui-password": "auth-file replace".split(),
     "seed-demo": "reset".split(),
-    "smoke": "ui-url ingest-url timeout".split(),
+    "smoke": "ui-url timeout".split(),
     "backup-profile": "output".split(),
     "verify-backup": "backup".split(),
     "restore-profile": "backup target-dir replace".split(),
@@ -344,9 +340,7 @@ def _settings(args: argparse.Namespace) -> Settings:
     if args.data_dir is not None:
         values["data_dir"] = args.data_dir
     if args.port is not None:
-        values["ui_port" if args.app == "ui" else "ingest_port"] = args.port
-    if args.host is not None:
-        values["ingest_host"] = args.host
+        values["ui_port"] = args.port
     return Settings(**values)
 
 
@@ -376,7 +370,6 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 2
         results = run_smoke(
             ui_url=args.ui_url,
-            ingest_url=args.ingest_url,
             timeout=args.timeout,
         )
         print(format_smoke_results(results))
@@ -525,7 +518,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
 
     home_app = None
-    if args.command == "serve" and args.app == "ui" and settings.ui_mode == "home-server":
+    if args.command == "serve" and settings.ui_mode == "home-server":
         from healthcheck.web.home_auth import HomeServerError
 
         if not args.data_dir or not Path(args.data_dir).is_absolute():
@@ -549,39 +542,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         log_event("runtime_migration_ready", operation="migrate", status="ok")
         return 0
 
-    if args.app == "ui":
-        app = home_app if home_app is not None else create_ui_app(settings)[0]
-        host = settings.ui_host
-        port = settings.ui_port
-        service = "home-server-ui" if home_app is not None else "loopback-ui"
-    else:
-        decision = evaluate_ingest_binding(
-            settings.ingest_host,
-            trusted_private_lan_http=settings.trusted_private_lan_http,
-        )
-        if not decision.allowed:
-            log_event(
-                "ingest_bind_rejected",
-                operation="serve",
-                service="ingest",
-                status="error",
-                reason=decision.reason_code,
-            )
-            print(decision.message, file=sys.stderr)
-            return 1
-        if decision.requires_plain_http_warning:
-            log_event(
-                "ingest_plain_http_warning",
-                operation="serve",
-                service="ingest",
-                status="ok",
-                reason=decision.reason_code,
-            )
-            print(decision.message, file=sys.stderr)
-        app, _ = create_ingest_app(settings)
-        host = settings.ingest_host
-        port = settings.ingest_port
-        service = "ingest"
+    app = home_app if home_app is not None else create_ui_app(settings)[0]
+    service = "home-server-ui" if home_app is not None else "loopback-ui"
     log_event("runtime_starting", operation="serve", service=service, status="ok")
     tls_options = {}
     if home_app is not None:
@@ -591,7 +553,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             "proxy_headers": False,
             "access_log": False,
         }
-    uvicorn.run(app, host=host, port=port, log_config=None, **tls_options)
+    uvicorn.run(
+        app, host=settings.ui_host, port=settings.ui_port, log_config=None, **tls_options
+    )
     return 0
 
 

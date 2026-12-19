@@ -1,4 +1,4 @@
-"""Shared loopback-UI helpers.  Not imported by the ingest listener."""
+"""Shared dashboard helpers."""
 
 from __future__ import annotations
 

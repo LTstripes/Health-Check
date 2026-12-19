@@ -82,8 +82,7 @@ is historical/scope-specific, not the default for a code-only switch.
 
 This is an optional deployment decision, not an automatic upgrade to Stable.
 Default `scripts/start.ps1` remains the loopback launcher. Use the CLI below for
-the protected mode; do not change its Host/Origin checks or expose the ingest app
-as a dashboard. The governing security contract is
+the protected mode and keep the Host/Origin checks. The governing security contract is
 [Architecture](ARCHITECTURE.md#home-server).
 
 Before real deployment, explicitly approve the selected existing profile/code,
@@ -1000,7 +999,7 @@ present. Without that option, the configured-provider behavior is unchanged. Mal
 unreadable or oversized sidecars fail with a fixed safe reason before photo persistence;
 Owner-profile conflicts fail closed before confirmation.
 
-Work should pass arguments as separate process arguments, make one invocation for one attachment and use only the returned status. It must not scan a folder, retry a review result, confirm through SQL, or require the openScale webhook. The screenshot attachment itself is not rewritten.
+Work should pass arguments as separate process arguments, make one invocation for one attachment and use only the returned status. It must not scan a folder, retry a review result, or confirm through SQL. The screenshot attachment itself is not rewritten.
 
 
 <a id="screenshot-result"></a>
@@ -1049,9 +1048,20 @@ Before enabling the Work handoff against Stable, the Owner/Integrator gate remai
 Until this live gate is completed, ChatGPT Work-to-Stable is `UNVERIFIED`; synthetic tests do not claim Owner UAT or Integrator acceptance.
 
 <a id="screenshot-result--historical-153-context"></a>
-### Historical #153 context
+### Retired openScale receiver
 
-#153 (openScale-sync webhook numeric `userId` compatibility) was closed by the Owner as not planned: screenshot ingestion is the accepted operational Weight path. The historical receiver note (non-empty string `userId`) is retained only as deferred context. This task does not change that contract or implement a webhook fix. The screenshot command is an independent Owner path and must not depend on webhook setup or availability.
+The Owner closed #153 as unplanned. [#671](https://github.com/LTstripes/Health-Check/issues/671)
+retires the separate listener. Xiaomi Home screenshot import with confirmation is the supported
+Weight input. Old `webhook` records, their source metadata and raw artifacts stay in the profile
+and its backups. Keep them when moving or restoring the profile.
+
+For a separately authorized deployment, retain the previous SHA and private configuration for
+rollback. Updating the checkout leaves existing processes running. Check scheduled launches,
+senders, health probes and the former port. If an active consumer appears, stop the rollout
+and reconcile its dependency before stopping the old service. After switching, verify the UI
+and confirm that no former listener remains. Roll back with the previous SHA and matching
+configuration. This retirement requires no data rewrite.
+
 The complete auto-confirm, metadata-origin, correction and provenance contract is in [Architecture](ARCHITECTURE.md#weight). UI rendering success cannot replace the screenshot result/integration gates.
 
 
@@ -1868,16 +1878,16 @@ From the UAT checkout:
 <a id="windows-uat--4-mandatory-windows-fresh-start-smoke-ac-01"></a>
 ### 4. Mandatory Windows fresh-start smoke (AC-01)
 
-From the UAT checkout, choose free loopback ports and pass the external UAT directory explicitly. For a check of both listeners, run:
+From the UAT checkout, choose a free loopback port and pass the external UAT directory explicitly.
 
 ```powershell
-.\scripts\start.ps1 -DataDir $env:HEALTHCHECK_DATA_DIR -Port 8126 -EnableIngest -IngestPort 8127
+.\scripts\start.ps1 -DataDir $env:HEALTHCHECK_DATA_DIR -Port 8126
 ```
 
 Expectations:
 
 - fresh empty runtime migrates cleanly;
-- the UI listens on `127.0.0.1:8126` and the explicitly enabled ingest listener on `127.0.0.1:8127`;
+- the UI listens on `127.0.0.1:8126` with no separate ingest listener;
 - no secrets printed.
 
 **Status rule:** a required Windows fresh-start gate needs actual Windows evidence for its assigned code/profile. Linux/CLI substitutes do not establish that gate; use the active issue, not the old R01 release status.
@@ -1912,15 +1922,11 @@ In another PowerShell window, run the read-only helper:
 .\scripts\uat-smoke.ps1 -UiUrl "http://127.0.0.1:8126"
 ```
 
-If the demo was started with `-EnableIngest -IngestPort 8127`, include both URLs:
+The helper checks UI liveness, dashboard/API reachability and HTTP 404 for a same-origin
+POST to the retired openScale path. It prints only endpoint paths, statuses and sanitized
+readiness results. It never prints response bodies or secrets and never reports AC-01 PASS.
 
-```powershell
-.\scripts\uat-smoke.ps1 -UiUrl "http://127.0.0.1:8126" -IngestUrl "http://127.0.0.1:8127"
-```
-
-The helper prints only endpoint paths, statuses, and sanitized shape/readiness assertions. It checks UI/ingest liveness, dashboard/API reachability, ingest route isolation, and that the UI does not mount the openScale write route. It never prints response bodies or secrets and never reports AC-01 PASS.
-
-Open the populated demo at `http://127.0.0.1:8126/`. If you chose other ports, use those same ports for the smoke check and the browser.
+Open the populated demo at `http://127.0.0.1:8126/`. If you chose a different port, use that port for the smoke check and the browser.
 
 When finished, stop `start.ps1` with `Ctrl+C`, then remove only the dedicated synthetic profile after confirming its path:
 
@@ -1934,12 +1940,12 @@ Remove-Item -LiteralPath $demoDir -Recurse -Force
 Do not run that cleanup against a production or owner-private data directory.
 
 <a id="windows-uat--5-loopback-ui-and-ingest-route-checks"></a>
-### 5. Loopback UI and ingest route checks
+### 5. Loopback UI and retired route checks
 
-- UI `/healthz` reports loopback-ui.
-- Ingest `/healthz` reports ingest.
-- Ingest does not expose dashboard/import/static/settings routes.
-- UI does not expose openScale ingest write surface.
+- UI `/healthz` reports `loopback-ui`.
+- `POST /api/ingest/openscale` with a matching Origin returns 404. A guard rejection (403)
+  does not establish route absence.
+- The former `serve --app ingest` command is rejected before startup.
 
 Record PASS / FAIL with exact URL and status code.
 
@@ -1974,7 +1980,7 @@ Optional private photos on the owner machine only.
 - Keep files under the UAT data dir, never in Git.
 - Record PASS / FAIL / UNVERIFIED.
 
-This procedure supplies reusable Windows/synthetic mechanics. Use the active issue for current acceptance; the original R01 release checklist is [historical](https://github.com/LTstripes/Health-Check/blob/f0706fab605e2800939c3677f900e3621afd4e60/docs/archive/uat/R01_OWNER_UAT.md). Do not activate optional live openScale, provider auth or import just to validate prose. Candidate UAT uses a disposable verified backup/restore clone, never Stable as a test fixture.
+This procedure supplies reusable Windows/synthetic mechanics. Use the active issue for current acceptance; the original R01 release checklist is [historical](https://github.com/LTstripes/Health-Check/blob/f0706fab605e2800939c3677f900e3621afd4e60/docs/archive/uat/R01_OWNER_UAT.md). Do not activate provider auth or import just to validate prose. Candidate UAT uses a disposable verified backup/restore clone, never Stable as a test fixture.
 
 
 <a id="hrv-recovery-operations"></a>

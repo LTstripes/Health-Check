@@ -63,7 +63,7 @@ acquisition and dashboard. No required Redis/Celery/Kafka/Postgres/container or 
 infrastructure.
 
 ```text
-provider / image / document / optional openScale webhook
+provider / image / document
   -> immutable artifacts and acquisition observations
   -> provider-specific typed current records
   -> canonical references and deterministic analytics
@@ -75,10 +75,9 @@ generic default; actual roles belong in [machine layout](OWNER_OPERATIONS.md#mac
 can create/migrate its selected profile and is not a read-only diagnostic. Code updates do not refresh
 restored copies. Copied real data remains real, excluded from fixtures/CI.
 
-UI/read/import defaults to `127.0.0.1` with Host/Origin protections. A separate ingest-only app exposes
-`GET /healthz` and authenticated `POST /api/ingest/openscale`, without product/read/admin routes.
-Independent port/credential/transport policy applies. HTTPS/encrypted overlay is preferred; plaintext
-trusted-LAN ingest requires explicit opt-in/confidentiality warning. Public exposure is unsupported.
+UI/read/import defaults to `127.0.0.1` with Host/Origin protections. `GET /healthz` reports UI
+liveness. Public exposure is unsupported. Neither UI mode accepts openScale requests.
+The separate ingest listener, its credentials and its bind options are retired.
 
 <a id="home-server"></a>
 ### Optional single-owner home server
@@ -109,7 +108,8 @@ an installed home-server setup.
 
 Read, ingest, Context/import write and admin are distinct capabilities. OS/user controls protect local
 files. MIT core retains donor attribution/license obligations. openScale/openScale-sync are external GPL
-programs connected through data contracts; AGPL VitaSync and unlicensed `garmin_ai` are reference-only.
+programs referenced by historical records. AGPL VitaSync and unlicensed
+`garmin_ai` are reference-only.
 
 | Version | Where used | Preserves | Limitations |
 | --- | --- | --- | --- |
@@ -419,21 +419,15 @@ Coverage retains unique dates, cadence bins, oldest/latest/freshness/longest gap
 breakdown/states. Trend/slope gates are independent. No interpolated measurement date or manufactured
 confidence interval.
 
-### Optional openScale webhook
+### Historical openScale records
 
-Compatibility target: openScale-sync `32e38651cf78bbf230e33d17abb00b147130f305`. Events
-`insert | update | delete | clear | test`; item `id`, `userId`, `username`, `date`, convenience fields,
-optional `values[]`; batch `measurements[]`. Values retain `key`, `name`, `unit`, `isDerived`, optional
-numeric `value`/`text`. Authoritative `values[]` prevents missing convenience zeros becoming
-measurements. Unknown fields stay raw.
-
-Authorization is forwarded verbatim: narrow rotatable Bearer credential, distinct stable sender
-`source_instance_id` UUID. Insert/update key `(source_instance_id, userId, id)`; delete fallback
-`(source_instance_id, userId, measured_at)`; semantic fallback includes source/
-user/time/metrics/algorithm/configuration, not hash alone. Rotation cannot fork identity. Malformed
-envelope/auth returns non-2xx/no acknowledged batch. Mixed valid batches store raw once, process item
-savepoints, durably retain valid and quarantined failures before 2xx. Lost-ACK retry converges.
-Delete/clear retain tombstones/recompute canonical without deleting raw history.
+[#671](https://github.com/LTstripes/Health-Check/issues/671) retires the openScale-sync receiver.
+New S400 measurements use the Xiaomi Home screenshot confirmation flow. Stored `webhook` evidence
+retains the original source instance, events, raw payloads, revisions, quarantine states and
+tombstones. Reads and profile backup/restore preserve measurement identity, provenance and
+composition compatibility groups. No migration, replay or conversion to photo evidence is required.
+The [former contract](https://github.com/LTstripes/Health-Check/blob/8565f5a87386f378a87f5d5a633c7dd797a3bf23/docs/ARCHITECTURE.md#optional-openscale-webhook)
+documents the original sender and event semantics.
 
 | Version | Where used | Preserves | Limitations |
 | --- | --- | --- | --- |
@@ -441,7 +435,7 @@ Delete/clear retain tombstones/recompute canonical without deleting raw history.
 | `r01-photo-v1` | Extraction schema | Groups/candidates | Not confirmation. |
 | `r01-xiaomi-s400-v1` | Vision prompt | Xiaomi instructions | No invented confidence/time. |
 | `owner-weight-screenshot-import-v1` | Owner adapter | Sidecar/replay/confirmation | Review outside narrow gate. |
-| `r01-openscale-contract-v1` | Webhook | Sender/item field semantics | External transport. |
+| `r01-openscale-contract-v1` | Historical records | Sender/item field semantics | Receiver retired. |
 
 <a id="garmin"></a>
 ## 3.8 Garmin records, capability and native metrics
@@ -553,6 +547,49 @@ peaks/morning values/wear coverage.
 | `r340-garmin-overview-rhr-v1` | Garmin RHR | Existing eligibility | No substitution. |
 | `r376-saved-rhr-read-v1` | Latest RHR | Date/age/exclusions | No relabelled date. |
 | `r393-saved-rhr-period-v1` | Period RHR | Eligible-day rational mean | Missing excluded. |
+
+### Garmin Personal API steps comparison (#667, R1)
+
+Only an explicit `python -m healthcheck.garmin.personal_steps [--profile PATH] compare`
+starts a comparison. The default profile follows `HEALTHCHECK_DATA_DIR`. Without an action the
+module prints help. With more than one eligible saved source, specify `compare --source-id ID`.
+The local JSON report contains private dates and counts. Keep it out of published logs.
+No scheduled task, import, migrations, checkpoints or freshness updates run here.
+
+The separate `set-key` action prompts without echo and saves a Windows current-user DPAPI/SID
+envelope at `garmin/auth/personal_key.json` with the protected purpose `garmin-personal-api-key-v1`.
+Replacement requires `set-key --replace`. Temporary files contain only encrypted envelopes.
+The existing Garmin session stays independent. Use the [documented exchange](https://developer.garmin.com/gc-developer-program/personal/personal-api/)
+directly. The [pinned reference client](https://github.com/garmin/connect-personal-api-python/tree/958ef5883ba3b74f1b27a5c00dafc4e96351e723)
+is a protocol reference only. The adapter checks the returned JWT shape and expiration and
+rejects reflected key text before any GET. It keeps the bearer token in memory for one invocation.
+
+Only HTTPS to `personal.connectapi.garmin.com` with certificate verification is permitted.
+Reject a different `GARMIN_PERSONAL_API_BASE_URL`. No proxy discovery, redirects or retries.
+At most three requests with a 15-second socket timeout and cooperative per-request deadline.
+Only HTTP 200 qualifies. An error stops further requests and exposes a fixed stage/category.
+
+| Request | Limit | Returned fields |
+| --- | --- | --- |
+| POST `/personalapitoken-service/personal-api/personal-api-key/token` | 16 KiB | ApiKey header, text bearer response |
+| GET `/usersummary-service/stats/steps/daily/{startDate}/{endDate}` | 1 MiB | Array of `calendarDate`, `totalSteps` |
+| GET `/usersummary-service/v2/dailysummaries?startDate=…&endDate=…` | 1 MiB | `data[].calendarDate`, `movement.steps.value`, optional `source` and `userProfilePk` |
+
+Freeze the seven completed Moscow days once before network access. Both [saved readers](#steps)
+share a read-only SQLite snapshot and one exact source. Each Personal method contributes a
+separate current observation per returned date with its own local UTC receipt time. Never
+infer a date from array order, HTTP Date, request date or device timezone. Compare observed
+and completed cells separately. A fresh response cannot reconstruct past observations.
+No synthetic `daily_summary.json` or acquisition proof is created.
+
+Only nonnegative JSON integers count. Keep absent fields, nulls, invalid types, uncovered dates
+and conflicting duplicates distinct. Duplicate JSON keys invalidate a response. Reject foreign
+sources such as Fitbit and inconsistent profiles before collapsing equal values.
+Saved `userProfileId` and Personal `userProfilePk` lack a verified mapping. Conflicting hints
+block comparison. An observed original outside the completed read has `unverified_origin` and
+no numerical comparison. Even equal eligible counts remain `preliminary_match`. Exit 0 indicates both
+Personal responses supplied usable fields for the window, independently of numerical agreement.
+Exit 1 indicates a failed or partial retrieval or local error.
 
 <a id="google"></a>
 ## 3.9 Google records and acquisition contracts
@@ -1069,7 +1106,7 @@ and remain keyboard accessible without JS.
 | `/api/import-events/{event_id}/reprocess` | Explicit retained-photo reprocessing POST. |
 | `/api/imports/saved-sleep`, `/api/imports/saved-rhr` | Bounded saved latest observations. |
 | `/api/analysis-export/sources`, `/api/analysis-export` | Source GET, explicit bounded download POST. |
-| `/healthz`, `/login`, `/logout` | Health and home-server authentication; listener separation in 3.2. |
+| `/healthz`, `/login`, `/logout` | UI liveness and home-server authentication (3.2). |
 
 Overview detail `period_at` pins an aware selected instant: original civil date anchors rolling
 controls, Moscow date completed days, while evaluation stays current. Source changes/Back/Reload

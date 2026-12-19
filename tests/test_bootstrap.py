@@ -1,30 +1,50 @@
 from __future__ import annotations
 
 import json
+from importlib.util import find_spec
 
 import pytest
 from fastapi.testclient import TestClient
-from pydantic import ValidationError
 
+from healthcheck import cli
 from healthcheck.config import Settings
 from healthcheck.db.engine import create_sqlite_engine
 from healthcheck.logging import configure_logging, log_event
 from healthcheck.runtime import prepare_runtime
-from healthcheck.web.ingest_app import create_ingest_app
 from healthcheck.web.ui_app import create_ui_app
 
 
-def test_default_and_explicit_listener_ports(monkeypatch):
-    monkeypatch.delenv("HEALTHCHECK_UI_PORT", raising=False)
-    monkeypatch.delenv("HEALTHCHECK_INGEST_PORT", raising=False)
+def test_retired_asgi_entrypoint_is_absent():
+    assert find_spec("healthcheck.web.ingest_app") is None
 
+
+def test_only_ui_settings_remain(monkeypatch):
+    monkeypatch.delenv("HEALTHCHECK_UI_PORT", raising=False)
+    monkeypatch.setenv("HEALTHCHECK_INGEST_ENABLED", "true")
+    monkeypatch.setenv("HEALTHCHECK_INGEST_PORT", "invalid")
+    monkeypatch.setenv("HEALTHCHECK_OPENSCALE_INGEST_TOKEN", "synthetic")
     defaults = Settings()
     assert defaults.ui_port == 8120
-    assert defaults.ingest_port == 8121
+    assert Settings(ui_port=9120).ui_port == 9120
+    assert not any(
+        name.startswith(("ingest_", "openscale_")) or name == "trusted_private_lan_http"
+        for name in Settings.model_fields
+    )
 
-    overrides = Settings(ui_port=9120, ingest_port=9121)
-    assert overrides.ui_port == 9120
-    assert overrides.ingest_port == 9121
+
+@pytest.mark.parametrize("argv", [
+    ["serve", "--app", "ingest"],
+    ["--app=ingest", "serve"],
+    ["serve", "--host", "127.0.0.1"],
+    ["smoke", "--ingest-url", "http://127.0.0.1:8121"],
+])
+def test_retired_commands_fail_before_any_startup(argv, monkeypatch):
+    monkeypatch.setattr(cli, "prepare_runtime", lambda _: pytest.fail("must not prepare"))
+    monkeypatch.setattr(cli.uvicorn, "run", lambda *a, **kw: pytest.fail("must not serve"))
+    monkeypatch.setattr(cli, "run_smoke", lambda **kw: pytest.fail("must not probe"))
+    with pytest.raises(SystemExit) as result:
+        cli.main(argv)
+    assert result.value.code == 2
 
 
 def test_runtime_override_creates_external_layout(tmp_path, monkeypatch):
@@ -41,10 +61,9 @@ def test_runtime_override_creates_external_layout(tmp_path, monkeypatch):
     assert not (tmp_path / "healthcheck.db").exists()
 
 
-def test_listener_health_endpoints_are_non_sensitive(tmp_path):
+def test_ui_health_endpoint_is_non_sensitive(tmp_path):
     settings = Settings(data_dir=tmp_path / "runtime")
     ui_app, paths = create_ui_app(settings)
-    ingest_app, _ = create_ingest_app(settings)
 
     with TestClient(
         ui_app, base_url="http://127.0.0.1:8120", headers={"Origin": "http://127.0.0.1:8120"}
@@ -76,51 +95,6 @@ def test_listener_health_endpoints_are_non_sensitive(tmp_path):
             assert "no such table" not in page.text
             assert "SELECT " not in page.text
         assert client.get("/healthz").json() == {"status": "ok", "service": "loopback-ui"}
-
-    with TestClient(ingest_app) as client:
-        response = client.get("/healthz")
-        assert response.status_code == 200
-        assert response.json() == {"status": "ok", "service": "ingest"}
-        assert client.get("/api/ingest/openscale").status_code == 405
-
-
-def test_ingest_app_exposes_only_liveness_and_openscale_ingest(tmp_path):
-    app, _ = create_ingest_app(Settings(data_dir=tmp_path / "runtime"))
-    with TestClient(app) as client:
-        assert client.get("/healthz").status_code == 200
-        assert client.get("/api/ingest/openscale").status_code == 405
-        assert client.post("/api/ingest/openscale", content=b"{}").status_code in {401, 503}
-
-
-@pytest.mark.parametrize(
-    ("app_factory", "route", "method", "expected_status"),
-    [
-        (create_ingest_app, route, method, 404)
-        for route in (
-            "/",
-            "/imports",
-            "/imports/demo",
-            "/api/imports",
-            "/api/imports/photos",
-            "/api/weight/series",
-            "/api/weight/summary",
-            "/api/artifacts/demo",
-            "/static/dashboard.js",
-            "/static/dashboard.css",
-            "/favicon.ico",
-            "/static/favicon-16x16.png",
-            "/static/favicon-32x32.png",
-            "/settings",
-        )
-        for method in ("GET", "POST")
-    ]
-    + [(create_ui_app, "/api/ingest/openscale", "POST", 404)],
-)
-def test_listener_route_deny_matrix(tmp_path, app_factory, route, method, expected_status):
-    app, _ = app_factory(Settings(data_dir=tmp_path / "runtime"))
-    with TestClient(app, base_url="http://127.0.0.1:8120") as client:
-        content = b"{}" if route == "/api/ingest/openscale" else None
-        assert client.request(method, route, content=content).status_code == expected_status
 
 
 def test_sqlite_bootstrap_enables_wal_and_foreign_keys(tmp_path):
@@ -157,22 +131,3 @@ def test_no_database_is_created_by_health_only(tmp_path):
     ) as client:
         assert client.get("/healthz").status_code == 200
     assert not (tmp_path / "runtime" / "healthcheck.db").exists()
-
-
-def test_public_and_unspecified_ingest_binds_fail_closed():
-    with pytest.raises(ValidationError):
-        Settings(ingest_host="0.0.0.0")
-    with pytest.raises(ValidationError):
-        Settings(ingest_host="8.8.8.8")
-    with pytest.raises(ValidationError):
-        Settings(ingest_host="192.168.1.10")
-
-
-def test_private_lan_bind_requires_trusted_opt_in():
-    settings = Settings(
-        ingest_host="192.168.1.10",
-        trusted_private_lan_http=True,
-    )
-    warning = settings.ingest_binding_warning()
-    assert warning is not None
-    assert "plain private-LAN HTTP" in warning

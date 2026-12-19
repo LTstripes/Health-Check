@@ -11,11 +11,6 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from healthcheck.ingestion.openscale.binding import (
-    classify_ingest_bind_host,
-    evaluate_ingest_binding,
-)
-
 
 def default_data_dir() -> Path:
     """Return the Windows-compatible default runtime directory."""
@@ -43,18 +38,10 @@ class Settings(BaseSettings):
     ui_auth_file: Path | None = None
     ui_tls_certfile: Path | None = None
     ui_tls_keyfile: Path | None = None
-    ingest_enabled: bool = False
-    ingest_host: str = "127.0.0.1"
-    ingest_port: int = Field(default=8121, ge=1, le=65535)
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
     brief_timing_log: bool = False
     weight_goal_kg: float | None = None
     weight_cadence_days: int = Field(default=7, ge=1, le=365)
-    openscale_source_instance_id: str | None = None
-    openscale_ingest_token: str | None = None
-    trusted_private_lan_http: bool = False
-    openscale_algorithm_identity: str = "openscale-unknown"
-    openscale_config_identity: str = "unknown"
     photo_vision_base_url: str | None = None
     photo_vision_model: str | None = None
     photo_vision_api_key: SecretStr | None = None
@@ -80,20 +67,7 @@ class Settings(BaseSettings):
             return default_data_dir()
         return Path(value).expanduser()
 
-    @field_validator("ingest_host")
-    @classmethod
-    def reject_empty_ingest_host(cls, value: str) -> str:
-        value = value.strip()
-        if not value:
-            raise ValueError("HEALTHCHECK_INGEST_HOST must not be empty")
-        return value
-
-    @field_validator(
-        "openscale_source_instance_id",
-        "openscale_ingest_token",
-        "photo_vision_api_key",
-        mode="before",
-    )
+    @field_validator("photo_vision_api_key", mode="before")
     @classmethod
     def empty_secret_to_none(cls, value: object) -> object:
         if value is None:
@@ -146,27 +120,3 @@ class Settings(BaseSettings):
         if not allowed or str(address) != self.ui_host:
             raise ValueError("public, wildcard and special UI addresses are unsupported")
         return self
-
-    @model_validator(mode="after")
-    def reject_unsafe_ingest_binds(self) -> Self:
-        """Fail closed for public/unspecified binds and untrusted private LAN."""
-
-        kind = classify_ingest_bind_host(self.ingest_host)
-        if kind in {"public", "unspecified"}:
-            raise ValueError("public internet exposure of the ingest listener is unsupported")
-        if kind == "private" and not self.trusted_private_lan_http:
-            raise ValueError(
-                "plain private-LAN HTTP requires HEALTHCHECK_TRUSTED_PRIVATE_LAN_HTTP=true"
-            )
-        return self
-
-    def ingest_binding_warning(self) -> str | None:
-        """Return a plain-HTTP warning when a trusted private-LAN bind is active."""
-
-        decision = evaluate_ingest_binding(
-            self.ingest_host,
-            trusted_private_lan_http=self.trusted_private_lan_http,
-        )
-        if decision.requires_plain_http_warning:
-            return decision.message
-        return None

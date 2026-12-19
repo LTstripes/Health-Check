@@ -49,7 +49,6 @@ def main():
     binding = json.loads(binding_path.read_text(encoding="utf-8-sig"))
     code, profile = Path(binding["code"]).resolve(), Path(binding["profile"]).resolve()
     os.environ["HEALTHCHECK_DATA_DIR"] = str(profile)
-    os.environ["HEALTHCHECK_INGEST_ENABLED"] = "false"
     # The UI has no use for the separate gateway credential.
     os.environ.pop("HEALTHCHECK_MCP_GATEWAY_TOKEN", None)
     import uvicorn
@@ -75,7 +74,7 @@ def main():
     stop = binding_path.parent / binding["stop_file"]
     if receipt.exists() or stop.exists():
         raise ValueError("fresh run binding required")
-    settings = Settings(data_dir=profile, ui_port=binding["port"], ingest_enabled=False,
+    settings = Settings(data_dir=profile, ui_port=binding["port"],
                         photo_vision_api_key=None, photo_vision_base_url=None,
                         photo_vision_model=None)
     app, paths = create_ui_app(settings)

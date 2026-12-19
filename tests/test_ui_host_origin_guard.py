@@ -314,11 +314,15 @@ def test_rejected_mutations_leave_state_unchanged(tmp_path):
     assert _counts(paths) == before
 
 
-def test_legacy_ui_ingest_probe_stays_404_with_valid_host(tmp_path):
+def test_retired_webhook_has_no_route_or_origin_exemption(tmp_path):
     app, settings, _ = _ui(tmp_path)
     base = _base(settings)
     with TestClient(app, base_url=base) as client:
-        assert client.post("/api/ingest/openscale", content=b"{}").status_code == 404
+        path = "/api/ingest/openscale"
+        assert client.get(path).status_code == 404
+        assert client.post(path, headers={"Origin": base}).status_code == 404
+        assert client.post(path).status_code == 403
+        assert client.post(path, headers={"Origin": EVIL_HOST}).status_code == 403
     with TestClient(app, base_url=EVIL_HOST) as foreign:
         assert foreign.post("/api/ingest/openscale", content=b"{}").status_code == 403
 
