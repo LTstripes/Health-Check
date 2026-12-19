@@ -635,7 +635,7 @@ reported separately and cannot supply values.
 | `/sleep-service/sleep/dailySleepSummariesByDate?startDate=…&endDate=…` | Flat array, `calendarDate`, `sleepTimeSeconds` excluding naps | Source sleep duration by wake date |
 | `/hrv-service/hrv/daily/{fromDate}/{toDate}` | `hrvSummaries[].calendarDate`, `weeklyAvg` in ms | Weekly snapshot via combined vitals |
 | `/wellness-service/wellness/bodyBattery/reports/daily?startDate=…&endDate=…` | `date`, maximum eligible `bodyBatteryValuesArray` level, no `chunks` | Body Battery daily maximum |
-| `/wellness-service/wellness/dailyHeartRate?date=…` × 7 | `calendarDate.localDate` must equal requested date, `restingHeartRate` in bpm | Saved RHR period via combined vitals |
+| `/wellness-service/wellness/dailyHeartRate?date=…` × 7 | `calendarDate` or `calendarDate.localDate` must match the requested day as `YYYY-MM-DD`, `restingHeartRate` in bpm | Saved RHR period via combined vitals |
 
 Only returned calendar dates identify days. Retain missing, null, invalid, zero, excluded
 and ambiguous states. Count identical duplicate rows. Reject conflicting rows, foreign
@@ -651,12 +651,15 @@ For #541 only report availability of `lastNightAvg`, `baseline.balancedLow/balan
 
 Body Battery needs unique named `timestamp` and `bodyBatteryLevel` columns with explicit,
 in-range integer indices. Epoch milliseconds and offset-aware ISO instants are provisional
-interpretations. Validate GMT and Local reporting limits as [start, end). Inconsistent
+interpretations. Only Body Battery `startTimestampGMT` and `endTimestampGMT` also accept
+`YYYY-MM-DDTHH:MM:SS` with a decimal point and 1–6 fractional digits as UTC without an
+explicit offset. Local limits retain wall time, including next midnight as an exclusive
+end. Never infer a zone for sample timestamps. Validate both limits as [start, end). Inconsistent
 bounds, out-of-window samples or reused instants across days block comparison. Without
 explicit limits, reject instants that cannot fall on the stated date at any civil offset
 from UTC−12 to UTC+14. Compare the observed maximum, usable sample
 count and UTC times of all maxima separately. One usable point is flagged. Coverage remains
-unknown even when maxima agree.
+unknown even when maxima agree. The observed maximum need not be the full-day peak.
 
 Sleep and heart rate expose `userProfilePK`, HRV exposes `userProfilePk` on the envelope,
 and Body Battery has no declared profile field. Conflicting account hints anywhere in

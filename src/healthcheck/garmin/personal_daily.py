@@ -1,6 +1,7 @@
 """Opt-in Garmin daily comparison. Run python -m healthcheck.garmin.personal_daily."""
 
 import json
+import re
 from collections import Counter, defaultdict
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -27,6 +28,7 @@ from healthcheck.runtime import resolve_runtime_paths
 from healthcheck.sleep_quality import duration_quality_reason
 
 UNITS = {"sleep": "seconds", "hrv": "ms", "body_battery": "points", "rhr": "bpm"}
+_BATTERY_GMT_WITHOUT_OFFSET = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{1,6}", re.ASCII)
 
 
 def _cell(state, value=None, **detail):
@@ -191,7 +193,10 @@ def _battery_window(row, day):
     earliest, latest = _civil_bounds(day)
     bounds = []
     for key, fallback in (("startTimestamp", earliest), ("endTimestamp", latest)):
-        gmt = _stamp(row.get(key + "GMT"))
+        raw = row.get(key + "GMT")
+        if isinstance(raw, str) and _BATTERY_GMT_WITHOUT_OFFSET.fullmatch(raw):
+            raw += "Z"
+        gmt = _stamp(raw)
         if key + "GMT" in row and gmt is None:
             return None
         if key + "Local" in row:
@@ -373,8 +378,8 @@ def _rows(method, days, raw, received, profiles):
             continue
         error = _identity(row, profiles)
         calendar = row.get("calendarDate")
-        if method == "rhr":
-            calendar = calendar.get("localDate") if isinstance(calendar, dict) else None
+        if method == "rhr" and isinstance(calendar, dict):
+            calendar = calendar.get("localDate")
         elif method == "body_battery":
             calendar = row.get("date")
         day = _calendar_date({"calendarDate": calendar})
