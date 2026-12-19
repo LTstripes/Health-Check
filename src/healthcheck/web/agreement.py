@@ -1,4 +1,4 @@
-"""Loopback GET-only routes for the R05 owner agreement report."""
+"""Local GET-only routes for archived R05 sleep observations."""
 
 from __future__ import annotations
 
@@ -10,56 +10,42 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import SQLAlchemyError
 
-from healthcheck.analytics.sleep_agreement_report import (
-    SleepAgreementReportService,
-    unavailable_report,
-)
+from healthcheck.analytics.sleep_agreement_report import SleepAgreementArchive
 from healthcheck.db.engine import session_scope
 from healthcheck.logging import log_event
 from healthcheck.web.common import database_unavailable, request_engine
+from healthcheck.web.read_snapshot import ensure_read_snapshot
 
 router = APIRouter()
+ARCHIVE_PATH = "/api/agreement/archive"
 
 
 def _json(payload: Any, status_code: int = 200) -> JSONResponse:
     return JSONResponse(content=jsonable_encoder(payload), status_code=status_code)
 
 
-def _report_error(exc: Exception) -> JSONResponse:
+def _archive_error(exc: Exception) -> JSONResponse:
     if isinstance(exc, ValueError):
-        return _json({"code": "invalid_report_request", "message": str(exc)}, status_code=400)
-    log_event(
-        "agreement_report_error",
-        operation="agreement_report",
-        status="error",
-        reason=type(exc).__name__,
-    )
-    return _json({"code": "agreement_report_error", "message": "request failed"}, status_code=500)
+        return _json({"available": False, "reason": "invalid_snapshot"}, status_code=409)
+    if isinstance(exc, SQLAlchemyError) and database_unavailable(exc):
+        return _json({"available": False, "reason": "database_unavailable"}, status_code=503)
+    log_event("archive_read_error", operation="agreement_archive", status="error")
+    return _json({"available": False, "reason": "archive_read_error"}, status_code=500)
 
 
 @router.get("/api/agreement/report")
-def agreement_report(
-    request: Request,
-    start_date: date | None = Query(default=None),
-    end_date: date | None = Query(default=None),
-    cohort: str = Query(default="all"),
-    run_id: str | None = Query(default=None),
-) -> JSONResponse:
+def retired_report() -> JSONResponse:
+    return _json({"code": "agreement_retired", "archive": ARCHIVE_PATH}, status_code=410)
+
+
+@router.get(ARCHIVE_PATH)
+def agreement_archive(request: Request) -> JSONResponse:
     try:
         with session_scope(request_engine(request)) as session:
-            payload = SleepAgreementReportService(session).report(
-                start_date=start_date,
-                end_date=end_date,
-                cohort=cohort,
-                run_id=run_id,
-            )
-            return _json(payload)
-    except SQLAlchemyError as exc:
-        if database_unavailable(exc):
-            return _json(unavailable_report(reason="database_unavailable"))
-        return _report_error(exc)
+            ensure_read_snapshot(session)
+            return _json(SleepAgreementArchive(session).index())
     except Exception as exc:
-        return _report_error(exc)
+        return _archive_error(exc)
 
 
 @router.get("/api/agreement/report/{run_id}/nights")
@@ -71,14 +57,13 @@ def agreement_report_nights(
 ) -> JSONResponse:
     try:
         with session_scope(request_engine(request)) as session:
+            ensure_read_snapshot(session)
             return _json(
-                SleepAgreementReportService(session).night_detail(
+                SleepAgreementArchive(session).night_detail(
                     run_id, wake_date=wake_date, metric_code=metric_code
                 )
             )
-    except SQLAlchemyError as exc:
-        if database_unavailable(exc):
-            return _json({"available": False, "reason": "database_unavailable", "nights": []})
-        return _report_error(exc)
+    except KeyError:
+        return _json({"available": False, "reason": "run_not_found"}, status_code=404)
     except Exception as exc:
-        return _report_error(exc)
+        return _archive_error(exc)

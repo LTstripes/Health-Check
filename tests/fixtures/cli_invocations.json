@@ -60,7 +60,6 @@
     "owner_attested_date": null,
     "family": null,
     "query_mode": null,
-    "cohort": "account_wearables_sleep_observations_v1",
     "timestamp": null,
     "timezone": null,
     "text": null,
@@ -109,7 +108,6 @@
     "sync-run-recovery",
     "google-diagnose-terminal",
     "period-brief",
-    "sleep-agreement-build",
     "context-add",
     "context-list",
     "context-revise"

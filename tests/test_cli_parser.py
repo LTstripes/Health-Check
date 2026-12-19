@@ -174,3 +174,11 @@ def test_parser_misuse_still_exits_nonzero(parser, argv):
     with pytest.raises(SystemExit) as result:
         parser.parse_args(argv)
     assert result.value.code == 2
+
+
+def test_retired_sleep_comparison_cannot_build_or_launch(parser):
+    with pytest.raises(SystemExit) as error:
+        parser.parse_args(["sleep-agreement-build", "--start", "2099-01-01",
+                           "--end", "2099-01-07"])
+    assert error.value.code == 2
+    assert "sleep-agreement-build" not in parser.format_help()

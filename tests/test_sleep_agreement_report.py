@@ -1,253 +1,179 @@
-"""Synthetic regressions for the owner-facing #104 report adapter."""
+"""Retained R05 history, independently of current measurements and live telemetry."""
 
-from __future__ import annotations
+from datetime import UTC, date, datetime
 
-import json
-from datetime import date, timedelta
-from types import SimpleNamespace
-
+import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import event, update
+from sqlalchemy.exc import IntegrityError
 
-from healthcheck.analytics.sleep_agreement_report import SleepAgreementReportService
+from healthcheck.analytics.sleep_agreement_report import SleepAgreementArchive
 from healthcheck.config import Settings
-from healthcheck.db.engine import create_session_factory, create_sqlite_engine, migrate_database
-from healthcheck.db.models import Provider
-from healthcheck.garmin.capabilities import GARMIN_PROVIDER_CODE
-from healthcheck.google.contracts import GOOGLE_PROVIDER_CODE
-from healthcheck.ingestion.photo.fake import FakeImageMeasurementExtractor
-from healthcheck.runtime import prepare_runtime
+from healthcheck.db.models import (
+    AgreementCoverage,
+    AgreementMetricResult,
+    AgreementRuleSet,
+    AgreementRun,
+    AgreementRunExclusion,
+    AgreementRunPair,
+)
+from healthcheck.db.repositories import _agreement_hash as digest
+from healthcheck.db.repositories import canonical_json as dump
+from healthcheck.profile_backup import create_backup, restore_profile
 from healthcheck.web.ui_app import create_ui_app
+from test_sleep_metrics import projection_database as projection_database
 
 
-def _run(run_id: str = "run-1"):
-    return SimpleNamespace(
-        id=run_id,
-        scope_key="synthetic:agreement",
-        scope_lineage_key=f"lineage:{run_id}",
-        window_key="2099-01-01:2099-01-14",
-        requested_start_date=date(2099, 1, 1),
-        requested_end_date=date(2099, 1, 14),
-        cohort="all",
-        completed_at=None,
-        input_snapshot_hash="a" * 64,
-        pairing_version="pair-v1",
-        metric_version="metric-v1",
-        statistic_version="stat-v1",
-        rule_version="rule-v1",
-        epoch_id="epoch-1",
-        epoch_basis_json=json.dumps({"status": "unknown"}),
-        status="succeeded",
-    )
-
-
-def _rows(*, cohort: str = "device_pair", count: int = 1, run_id: str = "run-1"):
-    pairs = []
-    metrics = []
-    for index in range(count):
-        wake_date = date(2099, 1, 1) + timedelta(days=index)
-        pair_id = f"pair-{index}"
-        pairs.append(
-            SimpleNamespace(
-                id=pair_id,
-                run_id=run_id,
-                ordinal=index,
-                pair_key=f"{wake_date.isoformat()}:{cohort}:g-{index}:o-{index}",
-                wake_date=wake_date,
-                cohort=cohort,
-                source_class=(
-                    "fitbit_device"
-                    if cohort == "device_pair"
-                    else "google_wearables_family"
-                ),
-                pair_json=json.dumps(
-                    {
-                        "wake_date": wake_date.isoformat(),
-                        "cohort": cohort,
-                        "google_manually_edited": False,
-                        "garmin_source_eligibility": {"eligible": True},
-                        "google_source_eligibility": {"eligible": True},
-                    }
-                ),
-            )
+def legacy_run(session, previous=None):
+    """Small self-contained legacy snapshot with no live Garmin/Google records."""
+    rules = session.get(AgreementRuleSet, "legacy")
+    if not rules:
+        rules = AgreementRuleSet(
+            id="legacy", rule_name="r05", rule_version="v1",
+            rule_hash=digest({}), rule_definition_json="{}",
         )
-        manifest = {
-            "metric_definition": {"canonical_candidate": True},
-            "google": {
-                "provider": GOOGLE_PROVIDER_CODE,
-                "record_id": f"google-{index}",
-                "state": "value",
-                "value": 100 + index,
-                "unit": "seconds",
-                "eligible": True,
-                "is_zero": False,
-                "evidence": {"immutable": True, "source_class": "fitbit_device"},
-            },
-            "garmin": {
-                "provider": GARMIN_PROVIDER_CODE,
-                "record_id": f"garmin-{index}",
-                "state": "value",
-                "value": 100,
-                "unit": "seconds",
-                "eligible": True,
-                "is_zero": False,
-                "evidence": {"immutable": True, "source_class": "garmin_device"},
-            },
-        }
-        metrics.append(
-            SimpleNamespace(
-                id=f"metric-{index}",
-                pair_id=pair_id,
-                metric_code="sleep_duration_asleep_seconds",
-                variant=None,
-                status="comparable",
-                comparable=True,
-                difference_number=float(index),
-                difference_unit="seconds",
-                reason=None,
-                exclusion_basis=None,
-                manifest_json=json.dumps(manifest),
-            )
-        )
-    return pairs, metrics
-
-
-def _service(run, pairs, metrics):
-    service = object.__new__(SleepAgreementReportService)
-    service.session = SimpleNamespace()
-    service.repository = SimpleNamespace(
-        get_by_id=lambda _run_id: run,
-        validate_published=lambda _run_id: run,
-        pairs_for_run=lambda _run_id: pairs,
-        exclusions_for_run=lambda _run_id: [],
-        metrics_for_run=lambda _run_id: metrics,
-        latest_successful=lambda _lineage: run,
+        session.add(rules)
+        session.flush()
+    day = date(2099, 1, 2)
+    ids = dict(garmin_record_id="g", google_record_id="f",
+               garmin_source_id="watch", google_source_id="band")
+    pair = dict(**ids, cohort="device_pair", source_class="fitbit_device",
+                wake_date=day.isoformat())
+    exclusion = dict(cohort="family_pair", wake_date=day.isoformat(),
+                     reason="missing_google_main", garmin_record_ids=["g"],
+                     google_record_ids=[], details={})
+    code = "sleep_duration_asleep_seconds"
+    provenance = {"status": "complete", "normalization_fingerprint": digest(ids)}
+    side = dict(state="value", unit="seconds", eligible=True,
+                evidence={"normalization_provenance": provenance})
+    fields = dict(variant="STAGES", status="comparable",
+                  difference=-120 if previous else -60, difference_unit="seconds")
+    manifest = dict(**fields, metric_definition={"metric_code": code},
+                    garmin=dict(**side, record_id="g", provider="garmin", value=28800),
+                    google=dict(**side, record_id="f", provider="google",
+                                value=28680 if previous else 28740))
+    manifest["manifest_hash"] = digest(manifest)
+    coverage = dict(metric_code=code, variant="STAGES", comparable_count=1,
+                    excluded_count=0, unavailable_count=0)
+    projection = dict(
+        contract_version="v3", rule_version="v3", algorithm="v3", query={},
+        pairing={"pairs": [pair], "exclusions": [exclusion]},
+        metric_definitions=[manifest["metric_definition"]], excluded_metric_codes=[],
+        projections=[dict(**fields, metric_code=code, pair=pair)],
+        frozen_inputs=[manifest], coverage=[coverage],
     )
-    service._source_data_quality = lambda _pairs, _start, _end: []
-    return service
-
-
-def test_pre_n14_is_accumulation_only_and_keeps_cohort_visible():
-    run = _run()
-    pairs, metrics = _rows(count=13)
-    payload = _service(run, pairs, metrics).report(run_id=run.id)
-
-    group = payload["groups"][0]
-    assert payload["mode"] == "accumulating"
-    assert group["cohort"] == "device_pair"
-    assert group["source_attribution"]["cohort_label"] == "Fitbit device pair"
-    assert group["n"] == 13
-    assert group["progress"]["remaining_n"] == 1
-    assert group["accepted_statistics"] is None
-    assert group["chart"]["point_count"] == 13
-
-
-def test_published_run_without_metric_groups_is_unavailable():
-    run = _run()
-    service = _service(run, [], [])
-    service._source_data_quality = lambda _pairs, _start, _end: [
-        {"provider_code": "synthetic-provider", "state": "confirmed_empty"}
-    ]
-    payload = service.report(run_id=run.id)
-
-    assert payload["available"] is False
-    assert payload["mode"] == "unavailable"
-    assert payload["reason"] == "published_run_no_metric_groups"
-    assert payload["threshold"]["available_groups"] == 0
-    assert payload["runs"][0]["run_id"] == run.id
-    assert payload["groups"] == []
-    assert payload["source_data_quality"] == [
-        {"provider_code": "synthetic-provider", "state": "confirmed_empty"}
-    ]
-
-
-def test_n14_exposes_only_canonical_statistics_and_family_pair_stays_exploratory():
-    run = _run()
-    pairs, metrics = _rows(cohort="family_pair", count=14)
-    payload = _service(run, pairs, metrics).report(run_id=run.id)
-
-    group = payload["groups"][0]
-    assert payload["mode"] == "exploratory"
-    assert group["cohort"] == "family_pair"
-    assert group["source_attribution"]["cohort_label"] == "Google wearable family pair"
-    assert group["accepted_statistics"]["n"] == 14
-    assert group["accepted_statistics"]["gate"]["canonical_switch_applied"] is False
-    assert group["accepted_statistics"]["gate"]["canonical_proposal_eligible"] is False
-
-
-def test_night_drilldown_uses_frozen_metadata_without_raw_payload_body():
-    run = _run()
-    pairs, metrics = _rows(count=1)
-    payload = _service(run, pairs, metrics).night_detail(run.id, wake_date=pairs[0].wake_date)
-
-    assert payload["nights"][0]["wake_date"] == "2099-01-01"
-    assert payload["nights"][0]["metrics"][0]["status"] == "comparable"
-    assert "raw_payload_body" not in json.dumps(payload)
-    assert payload["claims"] == {"accuracy": "not_assessed", "canonical_switch": "not_applied"}
-
-
-def test_source_data_quality_uses_canonical_provider_codes_for_paired_evidence(tmp_path):
-    settings = Settings(data_dir=tmp_path / "runtime")
-    paths = prepare_runtime(settings)
-    migrate_database(paths)
-    engine = create_sqlite_engine(paths)
-    try:
-        with create_session_factory(engine)() as session:
-            session.add_all(
-                [
-                    Provider(
-                        id="provider-garmin",
-                        code=GARMIN_PROVIDER_CODE,
-                        display_name="Garmin Connect",
-                        provider_kind="wearable",
-                    ),
-                    Provider(
-                        id="provider-google",
-                        code=GOOGLE_PROVIDER_CODE,
-                        display_name="Google Health",
-                        provider_kind="wearable",
-                    ),
-                    Provider(
-                        id="provider-unrelated",
-                        code="unrelated-provider",
-                        display_name="Unrelated Provider",
-                        provider_kind="other",
-                    ),
-                ]
-            )
-            session.flush()
-            service = SleepAgreementReportService(session)
-            paired_date = date(2099, 1, 14)
-            quality = service._source_data_quality(
-                [(SimpleNamespace(id="run-1"), SimpleNamespace(wake_date=paired_date))],
-                None,
-                None,
-            )
-    finally:
-        engine.dispose()
-
-    by_code = {item["provider_code"]: item for item in quality}
-    assert by_code[GARMIN_PROVIDER_CODE]["last_actual_measurement_or_evidence_date"] == (
-        paired_date.isoformat()
+    projection["result_hash"] = digest(projection)
+    snapshot = dict(
+        contract_version="v1", algorithm="v1", scope_key="legacy", cohort="all",
+        requested_window={"window_key": "*:*"}, epoch={"id": "unknown", "basis": {}},
+        versions=dict(pairing="v1", metric="v3", statistic="v1", rule_name="r05", rule="v1"),
+        rule_definition={}, projection=projection,
     )
-    assert by_code[GOOGLE_PROVIDER_CODE]["last_actual_measurement_or_evidence_date"] == (
-        paired_date.isoformat()
+    run = AgreementRun(
+        scope_key="legacy", scope_lineage_key=digest("legacy"), window_key="*:*", cohort="all",
+        pairing_version="v1", metric_version="v3", statistic_version="v1", rule_set_id=rules.id,
+        rule_name="r05", rule_version="v1", epoch_id="unknown", epoch_basis_json="{}",
+        input_snapshot_hash=digest(snapshot), input_snapshot_json=dump(snapshot),
+        coverage_json=dump([coverage]), identity_hash=digest(snapshot), supersedes_run_id=previous,
     )
-    assert by_code["unrelated-provider"]["last_actual_measurement_or_evidence_date"] is None
+    session.add(run)
+    session.flush()
+    key = dict(run_id=run.id, ordinal=0)
+    stored_pair = AgreementRunPair(
+        **key, **ids, wake_date=day, pair_key="synthetic", cohort=pair["cohort"],
+        source_class=pair["source_class"], eligibility_json="{}", pair_json=dump(pair),
+    )
+    session.add(stored_pair)
+    session.flush()
+    session.add_all([
+        AgreementRunExclusion(
+            **key, wake_date=day, cohort=exclusion["cohort"], reason=exclusion["reason"],
+            garmin_record_ids_json='["g"]', google_record_ids_json="[]", details_json="{}",
+            exclusion_json=dump(exclusion),
+        ),
+        AgreementMetricResult(
+            **key, pair_id=stored_pair.id, metric_code=code, variant="STAGES",
+            variant_key="STAGES", status="comparable", comparable=True,
+            difference_number=fields["difference"], difference_unit="seconds",
+            garmin_json=dump(manifest["garmin"]), google_json=dump(manifest["google"]),
+            manifest_json=dump(manifest), manifest_hash=manifest["manifest_hash"],
+        ),
+        AgreementCoverage(**key, **coverage, variant_key="STAGES", coverage_json=dump(coverage)),
+    ])
+    session.flush()
+    run.status, run.completed_at = "succeeded", datetime.now(UTC)
+    run.pair_count = run.metric_count = run.exclusion_count = run.coverage_count = 1
+    session.commit()
+    return run.id
 
 
-def test_empty_report_api_and_owner_page_are_honest(tmp_path):
-    settings = Settings(data_dir=tmp_path / "runtime")
-    paths = prepare_runtime(settings)
-    migrate_database(paths)
-    app, _ = create_ui_app(settings, photo_extractor=FakeImageMeasurementExtractor())
+def test_restored_archive_keeps_replaced_and_newer_observations(projection_database, tmp_path):
+    session, paths = projection_database
+    older = legacy_run(session)
+    newer = legacy_run(session, older)
+    backup = tmp_path / "archive.zip"
+    restored = tmp_path / "restored"
+    create_backup(paths.root, backup)
+    restore_profile(backup, restored, require_new=True)
+    app, _ = create_ui_app(Settings(data_dir=restored))
+    with TestClient(app, base_url="http://127.0.0.1:8120") as client:
+        gone = client.get("/api/agreement/report", params={"run_id": older})
+        assert gone.status_code == 410
+        archive = gone.json()["archive"]
+        runs = {item["run_id"]: item for item in client.get(archive).json()["runs"]}
+        assert set(runs) == {older, newer}
+        assert runs[newer]["supersedes_run_id"] == older
+        for run_id, value in ((older, 28740), (newer, 28680)):
+            url = runs[run_id]["drilldown_url"]
+            result = client.get(url, params={"wake_date": "2099-01-02"}).json()
+            assert result["run"]["metric_version"] == "v3"
+            assert result["claims"]["canonical_switch"] == "not_applied"
+            assert "statistics" not in result and "source_data_quality" not in result
+            assert result["coverage"][0]["comparable_count"] == 1
+            assert result["exclusions"][0]["reason"] == "missing_google_main"
+            metric = result["nights"][0]["metrics"][0]
+            assert metric["google"]["value"] == value
+            assert metric["garmin"]["value"] == 28800
+            assert metric["difference"] == value - 28800
+            assert client.get(url, params={"wake_date": "2099-01-03"}).json()["nights"] == []
+            assert client.get(url, params={"metric_code": "absent"}).json()["nights"][0][
+                "metrics"] == []
+        assert client.get("/api/agreement/report/missing/nights").status_code == 404
+        assert client.post(archive).status_code == 403
 
-    with TestClient(
-        app, base_url="http://127.0.0.1:8120", headers={"Origin": "http://127.0.0.1:8120"}
-    ) as client:
-        report = client.get("/api/agreement/report")
-        assert report.status_code == 200
-        assert report.json()["mode"] == "unavailable"
-        page = client.get("/agreement")
-        assert page.status_code == 200
-        assert "Точность не оценивается" in page.text
-        assert client.get("/static/agreement.js").status_code == 200
+
+def test_archive_reads_only_stored_rows_and_keeps_immutability(projection_database):
+    session, _ = projection_database
+    run_id = legacy_run(session)
+    statements = []
+    event.listen(session.bind, "before_cursor_execute",
+                 lambda _c, _cur, sql, *_a: statements.append(sql.lower()))
+    archive = SleepAgreementArchive(session)
+    assert archive.index()["runs"][0]["available"]
+    assert archive.night_detail(run_id)["run"]["run_id"] == run_id
+    assert not any(sql.lstrip().startswith(("insert", "update", "delete")) or
+                   "from google_" in sql or "from garmin_" in sql for sql in statements)
+    with pytest.raises(IntegrityError):
+        session.execute(update(AgreementRun).values(input_snapshot_json="{}"))
+
+
+def test_unreadable_snapshot_isolated_from_other_runs(projection_database):
+    session, paths = projection_database
+    bad = legacy_run(session)
+    good = legacy_run(session, bad)
+    # Simulate a damaged row in a disposable synthetic database.
+    with session.bind.begin() as connection:
+        triggers = connection.exec_driver_sql(
+            "SELECT name FROM sqlite_master WHERE type='trigger' "
+            "AND tbl_name='agreement_metric_results'"
+        ).scalars().all()
+        for name in triggers:
+            connection.exec_driver_sql(f'DROP TRIGGER "{name}"')
+        connection.execute(update(AgreementMetricResult).where(
+            AgreementMetricResult.run_id == bad).values(google_json="{}"))
+    app, _ = create_ui_app(Settings(data_dir=paths.root))
+    with TestClient(app, base_url="http://127.0.0.1:8120") as client:
+        runs = client.get("/api/agreement/archive").json()["runs"]
+        assert {item["run_id"]: item["available"] for item in runs} == {bad: False, good: True}
+        assert client.get(f"/api/agreement/report/{bad}/nights").status_code == 409
+        assert client.get(f"/api/agreement/report/{good}/nights").status_code == 200

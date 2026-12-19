@@ -131,6 +131,7 @@ def test_standard_https_port_uses_browser_canonical_authority(home):
 
 @pytest.mark.parametrize("method,path", [
     ("GET", "/weight"), ("GET", "/brief"), ("GET", "/api/weight/series"),
+    ("GET", "/api/agreement/archive"), ("GET", "/api/agreement/report/known/nights"),
     ("GET", "/api/analysis-export/sources"), ("POST", "/api/analysis-export"),
     ("POST", "/context"), ("GET", "/labs/anything/original"),
     ("GET", "/static/dashboard.css"), ("GET", "/missing"), ("GET", "/login/extra"),
@@ -166,6 +167,9 @@ def test_login_cookie_rotation_logout_and_private_routes(home):
         first = client.cookies.get(COOKIE)
         assert app.state.home_auth.session(first)
         assert client.get("/api/weight/series").status_code == 200
+        assert client.get("/api/agreement/archive").json()["runs"] == []
+        assert client.get("/api/agreement/report/unknown/nights").status_code == 404
+        assert client.get("/api/agreement/report").status_code == 410
         weight = client.get("/weight").text
         assert 'action="/logout"' in weight
         # Authenticated home-server footer names its mode, not the loopback copy.

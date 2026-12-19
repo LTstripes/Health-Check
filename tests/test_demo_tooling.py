@@ -10,11 +10,7 @@ import pytest
 from sqlalchemy import func, select
 
 from healthcheck.analytics.period_summary import SLEEP_CODE, PeriodSummaryService
-from healthcheck.analytics.sleep_pairing import (
-    FAMILY_PAIR,
-    SleepPairingQuery,
-    read_persisted_sleep_pairing,
-)
+from healthcheck.analytics.sleep_source_view import read_source_sleep_range
 from healthcheck.config import Settings
 from healthcheck.context import ContextService
 from healthcheck.db.engine import create_sqlite_engine, migrate_database, session_scope
@@ -271,13 +267,20 @@ def test_seed_demo_keeps_missing_and_partial_days_honest(tmp_path: Path) -> None
                 GoogleRecordMetric.metric_code == "sleep_metadata_main_sleep",
             )) == 0
 
-            pairing = read_persisted_sleep_pairing(
-                session, SleepPairingQuery(cohort=FAMILY_PAIR)
-            )
-            assert len(pairing.pairs) == 19
-            assert any(pair.google_manually_edited is True for pair in pairing.pairs)
-            reasons = {exclusion.reason for exclusion in pairing.exclusions}
-            assert {"missing_garmin_main", "missing_google_main", "google_nap_only"} <= reasons
+            for provider in ("garmin", "google"):
+                sleep = read_source_sleep_range(
+                    session, provider=provider, wake_date=DEMO_ANCHOR_DATE, days=30,
+                )
+                assert sleep["observed_dates"] and sleep["missing_dates"]
+                points = sleep["series"][0]["points"]
+                eligible = [point for point in points if point["state"] == "value"]
+                assert len(eligible) == (25 if provider == "garmin" else 23)
+                if provider == "google":
+                    assert any(point["reason"] == "google_nap_only" for point in points)
+            assert session.scalar(select(func.count()).select_from(GoogleRecordMetric).where(
+                GoogleRecordMetric.metric_code == "sleep_metadata_manually_edited",
+                GoogleRecordMetric.value_text == "true",
+            )) > 0
 
             for days, expected_sessions, expected_missing in ((7, 2, 1), (30, 6, 5)):
                 packet = PeriodSummaryService(session).build(

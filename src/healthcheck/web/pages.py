@@ -15,11 +15,6 @@ from fastapi.templating import Jinja2Templates
 from sqlalchemy import func, select
 from sqlalchemy.exc import SQLAlchemyError
 
-from healthcheck.analytics.sleep_agreement_report import (
-    SleepAgreementReportService,
-    unavailable_report,
-)
-from healthcheck.analytics.sleep_metrics import get_sleep_metric_definition
 from healthcheck.analytics.sleep_source_view import (
     read_source_sleep_night,
     read_source_sleep_range,
@@ -72,7 +67,6 @@ from healthcheck.web.query import (
     group_review_events,
 )
 from healthcheck.web.read_snapshot import ensure_read_snapshot
-from healthcheck.web.sleep_comparison import comparison_charts, comparison_value
 from healthcheck.web.sleep_context import read_sleep_context
 from healthcheck.web.sleep_timeline import (
     SLEEP_NIGHT_ENDPOINT,
@@ -136,10 +130,6 @@ _BRIEF_FACT_LABELS = {
     "weight_last_daily_median_kg": "Последнее значение веса",
     "weight_current_kg": "Текущий вес",
     "body_composition_available": "Состав тела",
-    "sleep_agreement_mode": "Режим сравнения сна",
-    "sleep_agreement_available": "Сравнение сна",
-    "sleep_agreement_group_count": "Группы сна",
-    "sleep_exploratory_uncertain_cohort_present": "Неопределённая когорта сна",
     "activity_session_count": "Активности",
     "activity_type_counts": "Типы активностей",
     "activity_comparison_state": "Сравнение активностей",
@@ -184,14 +174,6 @@ _BRIEF_ACTIVITY_LABELS = {
     "tennis_v2": "Теннис",
     "unknown": "Другая активность",
 }
-_BRIEF_COHORT_LABELS = {
-    "Fitbit device pair": "Пара устройств Fitbit",
-    "Google wearable family pair": "Семейство устройств Google",
-    "Uncertain Garmin account / Google source or family observations": (
-        "Неопределённые наблюдения Garmin и Google"
-    ),
-}
-
 _BRIEF_PROVIDER_LABELS = {
     "garmin_connect": "Garmin Connect",
     "garmin": "Garmin Connect",
@@ -202,9 +184,7 @@ _BRIEF_NOTABLE_PRIORITY = {
     "personal_baseline_deviation": 0,
     "weight_rate": 1,
     "weight_trend": 1,
-    "sleep_exploratory_agreement": 2,
     "activity_comparison": 2,
-    "uncertain_account_cohort": 3,
 }
 
 
@@ -305,22 +285,6 @@ def _brief_owner_activity(activity_type: object) -> str:
     return owner_activity_type(activity_type)
 
 
-def _brief_owner_cohort(label: object) -> str:
-    text = str(label or "Группа сна")
-    for source, translated in _BRIEF_COHORT_LABELS.items():
-        if text.startswith(source):
-            return translated
-    return "Группа сна"
-
-
-def _brief_owner_uncertainty(_: object) -> str:
-    return (
-        "Принадлежность устройству и роль записи сна могут быть неизвестны. "
-        "Это не сравнение Garmin и Fitbit/устройств, не оценка точности и не основание "
-        "для выбора основного источника."
-    )
-
-
 def _brief_source_label(source: object) -> str:
     """Return a short owner label without leaking source identity fields."""
 
@@ -333,18 +297,6 @@ def _brief_source_label(source: object) -> str:
     model = source.get("device_model") if source.get("device_attributed") is True else None
     model_text = str(model or "").strip()
     return f"{provider_label} · {model_text}" if model_text else provider_label
-
-
-def _brief_sleep_uncertainty(groups: object) -> str | None:
-    """Collapse repeated uncertain cohort notices into one period warning."""
-
-    if not isinstance(groups, (list, tuple)):
-        return None
-    if any(
-        isinstance(group, Mapping) and group.get("exploratory_label_required") for group in groups
-    ):
-        return _brief_owner_uncertainty(None)
-    return None
 
 
 def _brief_coverage_warning(brief: object) -> str | None:
@@ -419,7 +371,7 @@ def _brief_notable_changes(notes: object) -> list[dict[str, Any]]:
         code = str(note.get("code") or "")
         if not code:
             continue
-        # Availability and Agreement uncertainty already live in their own
+        # Availability warnings already live in their own
         # sections. Only measured observations belong in "Что заметно".
         if code != "personal_baseline_deviation" and not (
             code == "weight_rate" and note.get("value") is not None
@@ -430,7 +382,6 @@ def _brief_notable_changes(notes: object) -> list[dict[str, Any]]:
             code,
             str(note.get("metric_code") or ""),
             str(note.get("fact_code") or ""),
-            str(note.get("cohort") or ""),
         )
         unique.setdefault(key, dict(note))
     return sorted(
@@ -441,7 +392,6 @@ def _brief_notable_changes(notes: object) -> list[dict[str, Any]]:
             str(note.get("code") or ""),
             str(note.get("metric_code") or ""),
             str(note.get("fact_code") or ""),
-            str(note.get("cohort") or ""),
         ),
     )
 
@@ -472,7 +422,7 @@ def _brief_owner_value(
         and isinstance(value, (int, float))
         and not isinstance(value, bool)
     ):
-        return comparison_value(value, "seconds")
+        return owner_duration(value)
     rendered_unit = _BRIEF_UNIT_LABELS.get(str(unit), str(unit or ""))
     if isinstance(value, (int, float)) and not isinstance(value, bool):
         value = overview_number(value)
@@ -484,17 +434,9 @@ def _brief_owner_note(note: object) -> str:
     text = {
         "weight_rate": "Изменение веса в неделю:",
         "weight_trend": "Тренд веса доступен.",
-        "sleep_exploratory_agreement": "Доступна исследовательская оценка согласованности сна.",
-        "uncertain_account_cohort": (
-            "Есть исследовательские данные сна с неопределённой атрибуцией."
-        ),
         "personal_baseline_deviation": "Обнаружено отклонение от личной базовой линии Garmin.",
         "activity_comparison": "Доступно сравнение активностей за период.",
     }.get(code, "Есть важное изменение в данных периода.")
-    if code == "sleep_exploratory_agreement":
-        metric = str(note.get("metric_code") or "")
-        if metric in _BRIEF_SLEEP_METRICS:
-            return f"{_BRIEF_SLEEP_METRICS[metric][1]}: доступно исследовательское сравнение."
     if code == "personal_baseline_deviation":
         metric = str(note.get("fact_code") or "")
         for prefix in ("garmin_sleep_baseline_", "garmin_activity_related_baseline_"):
@@ -548,54 +490,6 @@ def _brief_owner_action(action: object) -> str:
             "Данные веса недоступны: проверьте источник и покрытие периода."
         ),
     }.get(code, "Для этого периода требуется проверить данные.")
-
-
-_BRIEF_SLEEP_METRICS = {
-    "sleep_duration_asleep_seconds": ("Длительность и время", "Длительность сна"),
-    "sleep_time_in_bed_seconds": ("Длительность и время", "Время в постели"),
-    "sleep_start_at": ("Длительность и время", "Начало сна"),
-    "sleep_end_at": ("Длительность и время", "Окончание сна"),
-    "sleep_stage_light_seconds": ("Стадии сна", "Лёгкий сон"),
-    "sleep_stage_deep_seconds": ("Стадии сна", "Глубокий сон"),
-    "sleep_stage_rem_seconds": ("Стадии сна", "Быстрый сон (REM)"),
-    "sleep_awake_waso_seconds": ("Стадии сна", "Бодрствование внутри сна"),
-    "resting_heart_rate_bpm": ("Сопутствующие показатели за день", "Пульс в покое"),
-    "spo2_daily_average_pct": ("Сопутствующие показатели за день", "Средний кислород в крови"),
-}
-
-
-def _brief_sleep_groups(groups: object) -> list[dict[str, Any]]:
-    """Arrange packet rows by meaning; never pool samples or recompute statistics."""
-    buckets: dict[str, list[dict[str, Any]]] = {}
-    for group in groups if isinstance(groups, (list, tuple)) else []:
-        if not isinstance(group, Mapping):
-            continue
-        code = str(group.get("metric_code") or "")
-        category, label = _BRIEF_SLEEP_METRICS.get(code, ("Другие сравнения", "Другой показатель"))
-        # Only a frozen metric definition proves the unit. Unknown metrics stay
-        # inspectable in disclosure without inventing comparable owner values.
-        unit = (
-            get_sleep_metric_definition(code).difference_unit
-            if code in _BRIEF_SLEEP_METRICS
-            else None
-        )
-        variant = {
-            "STAGES": "Со стадиями сна",
-            "CLASSIC": "Без стадий сна",
-            "DAILY": "За день",
-        }.get(
-            group.get("variant"),
-            "Вариант не указан" if group.get("variant") is None else "Другой вариант",
-        )
-        buckets.setdefault(category, []).append(
-            {
-                "label": label,
-                "variant": variant,
-                "unit": unit,
-                "group": group,
-            }
-        )
-    return [{"label": label, "rows": rows} for label, rows in buckets.items()]
 
 
 def _brief_owner_actions(actions: object) -> list[dict[str, Any]]:
@@ -718,6 +612,11 @@ def _brief_section_has_usable_evidence(name: str, section: object) -> bool:
         return bool(section.get("sessions"))
     if name == "sleep":
         coverage = section.get("coverage")
+        if isinstance(coverage, Mapping) and any(
+            isinstance(item, Mapping) and (item.get("sleep") or {}).get("eligible_nights")
+            for item in coverage.get("source_data_quality") or []
+        ):
+            return True
         primary = coverage.get("primary") if isinstance(coverage, Mapping) else None
         metrics = primary.get("metrics") if isinstance(primary, Mapping) else None
         if isinstance(metrics, (list, tuple)) and any(
@@ -798,7 +697,7 @@ def _persist_error(request: Request, operation: str) -> HTMLResponse:
         code="persistence_error",
         message=(
             "Не удалось прочитать данные сна."
-            if operation in {"sleep_page", "agreement_report"} else "request failed"
+            if operation == "sleep_page" else "request failed"
         ),
         status_code=500,
     )
@@ -874,10 +773,7 @@ def sleep_page(
             message="Дата не позволяет показать 30 дней истории.",
         )
     start = end - timedelta(days=29)
-    view = view if view in {"timeline", "garmin", "google", "compare"} else "timeline"
-    if view == "compare":
-        return _render_comparison(request, start=start, end=end, vitals_days=vitals_days,
-                                  timeline_days=timeline_days, sleep_return=sleep_return)
+    view = view if view in {"timeline", "garmin", "google"} else "timeline"
     if view == "timeline":
         return _render_sleep_timeline(
             request, end=end, days=timeline_days, vitals_days=vitals_days,
@@ -1081,45 +977,6 @@ def sleep_night(
                   reason="persistence_error")
         return JSONResponse({"code": "persistence_error"}, status_code=500, headers=no_store)
     return JSONResponse(jsonable_encoder(packet), headers=no_store)
-
-
-@router.get("/agreement", response_class=HTMLResponse)
-def agreement_page(request: Request) -> HTMLResponse:
-    return _render_comparison(request)
-
-
-def _render_comparison(
-    request: Request, *, start: date | None = None, end: date | None = None,
-    vitals_days: int = 30,
-    timeline_days: int = 30, sleep_return: str | None = None,
-) -> HTMLResponse:
-    details: dict[str, Any] = {}
-    try:
-        with session_scope(request_engine(request)) as session:
-            ensure_read_snapshot(session)
-            service = SleepAgreementReportService(session)
-            payload = service.report(start_date=start, end_date=end)
-            for run in payload["runs"]:
-                details[run["run_id"]] = service.night_detail(run["run_id"])
-    except SQLAlchemyError as exc:
-        if not database_unavailable(exc):
-            return _persist_error(request, "agreement_report")
-        payload = unavailable_report(reason="database_unavailable")
-        details = {}
-    except ValueError:
-        return render_error(
-            request, code="invalid_report_request", message="Не удалось прочитать сравнение сна.",
-            status_code=400,
-        )
-    return render(request, "agreement.html", {
-        "payload": payload, "page": "agreement", "sleep_groups": _brief_sleep_groups,
-        "owner_cohort": _brief_owner_cohort, "owner_units": _BRIEF_UNIT_LABELS,
-        "sleep_view": "compare", "wake_date": end, "start_date": start,
-        "sleep_timeline_days": timeline_days, "sleep_return_href": sleep_return,
-        "google_vitals_window_days": vitals_days,
-        "comparison_charts": comparison_charts, "comparison_value": comparison_value,
-        "comparison_details": details,
-    })
 
 
 def _brief_period(

@@ -17,7 +17,7 @@ code still reads them.
 - [3.7 Weight, body composition and image intake](#weight)
 - [3.8 Garmin records, capability and native metrics](#garmin)
 - [3.9 Google records and acquisition contracts](#google)
-- [3.10 Sleep eligibility, quality and agreement](#sleep)
+- [3.10 Sleep eligibility, quality and historical reports](#sleep)
 - [3.11 Steps: observed, completed and all-time](#steps)
 - [3.12 Deterministic analytics and saved-data analyses](#analytics)
 - [3.13 Context and laboratory documents](#context-and-labs)
@@ -625,15 +625,14 @@ automatically extend cycling statistics/default streams.
 | `google-exercise-session-v1` | Exercise normalization | Named session/revision | No cross-provider merge. |
 
 <a id="sleep"></a>
-## 3.10 Sleep eligibility, quality and agreement
+## 3.10 Sleep eligibility, quality and historical reports
 
 Saved night/range readers resolve exact source/local wake date, currentness, main/nap role, variant and
 metric quality. They exclude explicit naps and ambiguous competing sessions without longest/latest
 winner. Google saved-source policy accepts explicit `metadata.mainSleep=true` with nap
 missing/null/false, retaining actual nap state. Invalid/conflicting main aliases exclude; false/null
 remain unconfirmed. Absent mainSleep keeps legacy main-only policy. Multiple mains stay ambiguous; a
-sole uncertain session is labelled, not promoted to overnight. Frozen account-pairing helpers retain
-their separate v1 role rules.
+sole uncertain session is labelled, not promoted to overnight. Historical account attribution keeps its v1 identity.
 
 `sleep_metadata_main_sleep` preserves its actual metadata path/state separately from legacy main.
 `sleep_duration_asleep_seconds`, `sleep_time_in_bed_seconds`, WASO and `sleep_score` retain individual
@@ -672,27 +671,35 @@ and no future dates. Refresh/copy age does not invalidate history. Preview accep
 IDs (maximum 30), exact source, 1–30 dates and 1 MiB verified originals in an existing read-only
 snapshot; it reports hypothetical timing/currentness/blockers without replay or persistence.
 
-### Agreement and canonical gates
+### Independent sleep sources and R05 archive
 
-Legacy pairing uses one main overnight per source/wake date. `device_pair` requires physical
-attribution; `family_pair` is exploratory. Manual Google edits cannot enter the strong gate. Proprietary
-scores are display-only, not equivalent measurements. Difference is Google minus Garmin. Account cohort
-`account_wearables_sleep_observations_v1` is explicitly selected; legacy `all` pairing still means
-device/family cohorts, while report all includes published account runs. Account source conflicts
-exclude before role selection; explicit Google main=true/nap=false has priority, otherwise only a unique
-remaining session may supply uncertain-role evidence. No invented attribution/nap state.
+Sleep, Overview, Statistics and assistant exports retain separate Garmin and Google observations.
+A night uses the wake date in the source's own calendar. One source can supply usable duration
+independently of the other. Duration, stage intervals, naps, timing and score keep separate gates.
+The current timeline, independent source pages and assistant exports have no dependency on a run.
 
-Exploratory statistics require at least 14 valid metric pairs, no extra span gate. Canonical proposal
-requires at least 42 strong-eligible device-pair nights, span delta at least 41 days (six calendar
-weeks), no known method break and passed stability; coverage/max gaps remain reported, without invented
-automatic coverage percentage. Account strong count is always zero/canonical false, including at 42+.
-Garmin remains default until separately reviewed versioned rule.
+Period Brief v3 and its text renderer use the Statistics sleep reader for each source over the
+requested period (at most 366 days, otherwise an explicit limit state). Each sleep coverage entry
+retains the exact selected source ID, eligible night count, mean duration in seconds, exclusions
+and latest eligible wake date. The provider-wide sync and coverage state remains separate.
+The Garmin baseline keeps its own 180-day cap. A Google-only period can contain sleep evidence
+without any Garmin baseline. The packet hash covers these per-source observations.
+The former Agreement groups, thresholds, claims and notes have been retired.
 
-Statistics retain N, bias, MAE, RMSE, sample SD, Bland–Altman limits `bias ± 1.96 * SD`, Type-7 robust
-0.025/0.975 quantiles, correlation and Lin CCC. Tukey outlier sensitivity uses 1.5*IQR, not automatic
-deletion. Stability splits ordered pairs at `n//2`; each half needs two nights, robust intervals must
-overlap and both half biases lie in full robust limits. N/correlation alone cannot switch source. Frozen
-pairing/projection/run/report versions and input hashes persist.
+R05 is historical only. The archive validates successful runs, including superseded ones, against
+their frozen input, manifest hashes, child rows and coverage. A corrupt run stays unavailable
+without hiding other entries. A stored difference is Google minus Garmin. Stored cohorts retain
+their original attribution, manual edits and uncertainty. No pairing, statistics, replay, new
+publication, live synchronization lookup or primary-source selection runs during archive reads.
+See [Owner Operations](OWNER_OPERATIONS.md#sleep-archive) for access and recovery.
+
+The former exploratory threshold was 14 eligible pairs. No active reader proposes or applies a
+source switch. Any future change still requires a separately reviewed versioned rule, at least
+42 eligible physical-device nights spanning at least 41 days, no known method break and passed
+stability with coverage and gaps disclosed. Manual Google edits, family aggregates and uncertain
+account observations never qualify. A count or correlation alone cannot change the existing
+Garmin default. Historical stability required two observations per half, overlapping robust
+intervals and both half biases inside the full robust limits.
 
 | Version | Where used | Preserves | Limitations |
 | --- | --- | --- | --- |
@@ -712,12 +719,8 @@ pairing/projection/run/report versions and input hashes persist.
 | `r05-03-sleep-agreement-run-v1` | Persisted run | Frozen pairing/projection | Not live recomputation. |
 | `r05-03-sleep-agreement-rules-v1` | Run rules | Reproducible manifest | No implicit switch. |
 | `r05-03-sleep-statistics-contract-v1` | Statistics boundary | Run/statistics compatibility | Source-specific eligibility. |
-| `r05-04-sleep-agreement-v1` | Agreement contract | Statistics packet | Exploratory/strong gates distinct. |
-| `r05-04-sleep-agreement-rules-v1` | Statistics rules | Exact methods | No accuracy/causal claim. |
-| `r05-04-sleep-agreement-statistics-v1` | Algorithm | Bias/error/association | Not score equivalence. |
-| `r05-04-stability-overlap-v1` | Stability | Half-distribution overlap | Not N alone. |
-| `r05-05-sleep-agreement-report-v1` | Report | Frozen drill-down/gates | Not canonical mutation. |
-| `r05-06-sleep-agreement-build-v1` | CLI build | Build/run identity | Explicit acquisition-independent command. |
+| `sleep-agreement-archive-v1` | Archived runs | Windows, versions, counts, supersession | Validated successful snapshots only. |
+| `r05-05-sleep-agreement-report-v1` | Retained night detail | Stored observations, coverage, exclusions | No aggregate report. |
 
 <a id="steps"></a>
 <a id="garmin-steps"></a>
@@ -981,7 +984,7 @@ an explanation of wellbeing.
 | `r03-03-v1` | Lag rules | Pair/sample gates | No best-lag causal claim. |
 | `source-period-summary-v1` | 7/30 summary | Source-specific reducers | Sleep selection is an optional metric override. |
 | `source-period-summary-v2` | Annual summary | trailing365/YTD/calendar_year, period_type/read_limits | Same reducers, at most 366 days; not arbitrary all-history. |
-| `period-brief-v2` | Period Brief | Shared calculation packets | Baseline capped to trailing 180 days with explicit reason. |
+| `period-brief-v3` | Period Brief | Independent sleep source dates and coverage | Baseline capped to trailing 180 days with explicit reason. |
 | `saved-sleep-analysis-inputs-v1` | Analysis input | Partitioned night evidence | Not full history. |
 | `saved-context-next-sleep-v1` | Pooled timed Context | First-night descriptive comparison | Reference exposure unknown. |
 | `saved-context-next-sleep-v2` | Selected revisions | Explicit chosen set/other context | Not inferred complete category. |
@@ -1050,7 +1053,8 @@ and remain keyboard accessible without JS.
 | `/` | 307 to `/brief`; any root query goes to `/weight` preserving exact query string. |
 | `/brief` | Overview; Weight/Activity requested dates versus disclosed completed Moscow window. |
 | `/weight` | Weight/composition table/chart with method separation. |
-| `/sleep`, `/agreement` | Source-separated 7/30 timeline/selected night; secondary exploratory comparison. |
+| `/sleep` | Source-separated 7/30 timeline and selected night. Legacy comparison links show the timeline. |
+| `/api/agreement/archive`, `/api/agreement/report/{run_id}/nights` | Read-only local historical runs and saved nights. The former aggregate endpoint returns 410. |
 | `/statistics` | 7/30, trailing365, YTD/calendar year; Garmin Steps-only `steps_period=all_time`; Google Steps 7/30. |
 | `/statistics/sessions`, `/garmin/session` | Exact source/window sessions and saved session detail. |
 | `/garmin#activity-journal`, `/garmin#training-recovery` | Five recent sessions/history/A-B and native Training/series/lag views. |
