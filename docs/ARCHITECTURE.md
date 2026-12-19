@@ -514,6 +514,18 @@ label records, requested dates stay acquisition metadata, undated structures sta
 timestamps remain separate. Routine refresh includes bounded Training with same client/auth; activity
 effect/load retains list path.
 
+For #667/#319, `python -m healthcheck.garmin.personal_activities [--profile PATH] compare [--source-id ID]`
+checks one source’s current activities and linked originals read-only for the last seven completed
+Moscow dates. Use local starts and activity IDs within that source. After the existing key exchange,
+read only the [Personal activity list](https://developer.garmin.com/gc-developer-program/personal/swagger-docs/)
+(up to five pages of 20, no FIT). Count exact repeats once. Overlap or a full fifth page blocks
+absence claims. Undated rows prevent a Personal-only count. Compare type, local start, duration,
+distance, average and maximum HR, both effects, session load and raw `calories` exactly. Report
+availability separately, including presence only for `hrTimeInZone_1…5`. No active calorie estimates,
+IDs or measurement values in output. Matches remain preliminary. Errors, identity conflicts,
+ambiguous versions and incomplete pagination return 1. A complete comparison returns 0 even
+with differences.
+
 Body Battery accepts current typed `intraday/body_battery` samples at
 `payload.bodyBatteryValuesArray[index]`, metric path `payload.bodyBatteryValuesArray`, usable finite
 points. Synthesized last-sample alias is not another measurement; legacy `bodyBattery/bodyBatteryLevel`
