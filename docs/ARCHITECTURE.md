@@ -339,6 +339,17 @@ ordering and ambiguity rules for the visible value. When the main cards have no 
 checks all five Garmin cells, then Google daily vitals and then Garmin training, stopping as
 soon as one establishes that the Overview has data. These reads share the page's snapshot.
 
+Overview HRV (#541) can enrich the single usable current Garmin weekly cell, only after the
+same source, date, ambiguity and row limits above. For the selected `daily_health/hrv_status`
+record and `payload.hrvSummary.weeklyAvg` metric, read at most its one linked JSON original
+(same source and stream, canonical profile path, ≤1 MiB, exact size and SHA-256, unique keys).
+Require `hrvSummary.calendarDate` to match the record and all supplied calendar dates, and
+`weeklyAvg` to match the stored value. These HRV numbers must be nonnegative JSON int32
+values, including zero. Show `lastNightAvg` in ms with the actual summary date. Independently,
+show `baseline.balancedLow`–`balancedUpper` in ms only as an ordered pair (low ≤ high)
+for the **weekly mean**, never as a nightly classification. Unproven details stay absent
+without changing the weekly cell, searching other dates, replaying or expanding exports.
+
 Latest search is not exhaustive older history. Newer exclusions, real date/age/ historical status stay
 visible; explicit dates never fall back. Automatic requests keep exact requested ID null, disclose
 resolved `source_identity`/`source_selection`. Conflict/incomplete/no-eligible Sleep gives
