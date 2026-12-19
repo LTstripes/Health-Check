@@ -1104,6 +1104,8 @@ def test_owner_shell_navigation_hierarchy_and_legacy_routes(tmp_path):
             assert parsed.headings == [section]
             assert 'href="#owner-main"' in response.text
             assert 'id="owner-main" tabindex="-1"' in response.text
+            loading = '<div class="page-loading" role="status" aria-atomic="true"></div>'
+            assert response.text.count(loading) == 1
             assert parsed.details and all("open" not in attrs for attrs in parsed.details)
             assert '<html lang="ru"' in response.text
             assert "К содержимому" in response.text
