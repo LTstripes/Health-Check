@@ -287,19 +287,14 @@ Do not implement by switching branches in `main`. Never place real Owner health 
 <a id="machine-layout--workspace-lifecycle-and-cleanup"></a>
 ### Workspace lifecycle and cleanup
 
-Task workspaces are disposable after delivery. The historical #256 deployment used Windows Scheduled Task `Health-Check workspace cleanup`:
-
-- runs **daily at 12:00 local time** with `StartWhenAvailable` and `IgnoreNew`;
-- uses `-Apply -RetentionDays 7`;
-- writes the latest bounded sanitized report to `D:\HealthCheck\ops\workspace-cleanup-latest.json`;
-- considers only immediate task children under the four canonical `workspaces\<client>` roots;
-- used the then-accepted Git, age, process and private-material guards.
-
-This source description is not a live task read-back or authorization to register/enable it. The current source adds the [managed lifecycle contract](#workspace-lifecycle): only explicitly completed enrolled standalone clones may reach fetch and recoverable retirement. Retention is at least seven days since both completion and file/commit activity. Active, paused, legacy/unknown claims and all shared worktrees are preserved. Installing the matching helper/janitor pair and any scheduler change require separate acceptance; historical Apply is superseded and refused by current v2.
-
-The janitor must never treat `main`, `stable`, `uat`, `ops` or a path outside the four approved workspace roots as a cleanup root. Unknown, active, young, wrong-origin or otherwise ambiguous task directories are preserved.
-
-Do not manually drag active Git worktrees between roots. Let an active task finish in its assigned location, then let the janitor retire it or recreate it safely.
+For managed tasks follow the [lifecycle protocol](#workspace-lifecycle).
+Never move active Git worktrees between roots. Only eligible completed clones
+under the four approved client roots can enter [recoverable retirement](#workspace-retirement).
+For the `Health-Check-workspace-retirement` task see the
+[scheduler and rollback procedure](#workspace-retirement--acceptance-and-activation-plan).
+Check live state before any separately authorized installation or schedule change.
+The [old #256 schedule](https://github.com/LTstripes/Health-Check/blob/a3b1b0d5fa14424b796a7ac23ad6f043fd1ed12d/docs/OWNER_OPERATIONS.md#L290-L298)
+is historical. Current code refuses `-Apply`.
 
 <a id="machine-layout--legacy-locations-and-path-changes"></a>
 ### Legacy locations and path changes
@@ -2100,10 +2095,9 @@ No Owner profile or Stable replay is authorized by this engineering task.
 <a id="workspace-lifecycle--managed-workspace-lifecycle-and-cleanup"></a>
 ## Managed workspace lifecycle and cleanup
 
-Worker enrollment/claim operations below remain format 1. The current source janitor
-uses [recoverable root-container relocation and format 2 retirement](#workspace-retirement);
-its states, recovery and no-Apply contract supersede the historical deletion-specific
-janitor sections below. Existing deleting/deleted tombstones remain protected.
+Worker enrollment and claims use format 1. The janitor uses
+[recoverable relocation and format 2 retirement](#workspace-retirement).
+Existing `deleting` and `deleted` tombstones remain protected.
 
 This is the v1 cooperative protocol used by `scripts/cleanup-workspaces.ps1`
 and its matching native `.fs.cs` file. It adds no service, credentials, ACL or
@@ -2127,7 +2121,7 @@ delivery when no more work is intended. A paused task retains ownership. Complet
 requires the same owner and current ClaimId, a bound clone and a clean, private-free
 snapshot. It is an explicit lifecycle transition, not a timer, PID test, `released`
 string, PR state or a loose completed marker. Publication is proved afresh by the
-janitor; completing a locally committed unpublished branch cannot permit deletion.
+janitor. An unpublished branch remains protected after completion.
 
 `Resume` accepts paused/completed for the same owner and current ClaimId, atomically
 changes generation and ClaimId and clears completion. Save its returned ClaimId.
@@ -2138,10 +2132,10 @@ rejects unbound, paused and completed records. The worker consumer below deliber
 does not expose diagnostic `Check`. There is no v1
 ownership-transfer/adoption operation; use a fresh unique task clone for a new owner.
 
-The lifecycle and janitor use one project mutex through their entire transaction.
-Resume-first invalidates eligibility. Janitor-first commits `deleting` before the
-first unlink, holds the mutex through removal, then commits `deleted`. Resume and
-Create refuse both retired states, including after an interrupted/partial deletion.
+The lifecycle and janitor use one project mutex throughout each transaction.
+See [retirement ordering](#workspace-retirement--object-and-safety-boundary).
+Create and Resume still refuse old `deleting` and `deleted` records even after
+an interrupted deletion.
 An abandoned mutex permits inspection; it never resets ownership or tombstones.
 A busy mutex rejects immediately; callers may retry later without stealing a claim.
 
@@ -2190,33 +2184,17 @@ Tombstones remain outside deleted folders; use a new unique path for new work.
 <a id="lifecycle-records--cleanup-guards-and-operation"></a>
 ### Cleanup guards and operation
 
-Eligibility needs a matched **completed** record, unchanged completion HEAD and
-physical root/GitDir identities, and at least seven days since **both** completion
-and the newest relevant file/commit activity. Resume creates a new completion cycle.
-All existing clean/untracked/ignored/cache, private/runtime, process, origin,
-publication/local-ref and handle-bound deletion guards still apply. No broader
-cache exception or root is introduced. Unknown, active, paused, dirty, unpublished,
-private/runtime, backup/recovery and reparse material is preserved. Stable/Test,
-staging, backups, Ops and unapproved workspaces are outside the allowlist.
+The [worker recipe](DEVELOPMENT_PROCESS.md#worker-checkout-workflow) ends with
+Complete after delivery. Resume starts a new completion cycle. Retirement requires
+an unchanged completion HEAD, the expected origin and all publication/local-ref,
+untracked, ignored-file and cache checks in addition to the
+[v2 eligibility guards](#workspace-retirement--object-and-safety-boundary).
+Keep uncertain records for review. Neither completion nor retirement authorizes
+permanent deletion.
 
-The bounded `workspace-cleanup-latest.json` remains the structural run report. A
-deletion error stops the sweep; its durable deleting record prevents automatic
-Resume/retry. Dry-run does not change lifecycle state, but eligible completed clones
-still fetch local origin tracking refs. No server/DB/process lifecycle is managed.
-
-Rollback before deployment is simply to retain the currently installed version and
-leave all schedules disabled/unregistered. After a separately approved deployment,
-stop future scheduler invocations and preserve records for inspection; never roll
-back to a janitor that ignores managed claims while retaining automatic Apply.
-There is no undelete or automatic retirement reset. This candidate does not authorize
-registration, installation, real Apply, runtime start/stop, DB writes or security changes.
-
-Windows synthetic regressions cover both mutex winners, stale claims, paused tasks,
-malformed/unknown/copied metadata, identity replacement, pending writes, durable
-deleting/deleted states, abandoned mutex, shared worktrees, existing guards and an
-actual eligible synthetic deletion. Fixtures are under an exact harness-owned temp
-root; no Owner/runtime data is used.
-The worker Create/Bind/CheckActive/Pause/Resume/Complete recipe is maintained in [Development](DEVELOPMENT_PROCESS.md#worker-checkout-workflow). Completion is distinct from recoverable retirement, and neither grants permanent-delete authority.
+The [old deletion procedure and its tests](https://github.com/LTstripes/Health-Check/blob/a3b1b0d5fa14424b796a7ac23ad6f043fd1ed12d/docs/OWNER_OPERATIONS.md#L2152-L2180)
+are archived. Use the [current scan limits](#workspace-retirement--cli-and-bounds)
+and [recovery procedure](#workspace-retirement--persistent-states-and-recovery).
 
 
 <a id="workspace-retirement"></a>

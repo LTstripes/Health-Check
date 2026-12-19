@@ -38,8 +38,10 @@
   в «Анализах» доступна история показателя по подтверждённым отчётам с раздельным отображением единиц
   ([#584](https://github.com/LTstripes/Health-Check/pull/584)).
   Факт долговременного импорта в Stable требует отдельного подтверждения.
-- Локальная выгрузка данных для анализа и MCP-адаптер за 7 или 30 дней
-  ([#543](https://github.com/LTstripes/Health-Check/pull/543)).
+- Локальная выгрузка данных для анализа за 7 или 30 дней
+  ([#543](https://github.com/LTstripes/Health-Check/pull/543)). В CLI и MCP
+  [локальный адаптер](OWNER_OPERATIONS.md#assistant-period-runner) также поддерживает
+  запрос за вчера по календарю владельца.
 - «Данные» показывают последнюю попытку обновления в Windows и последний доступный результат
   приложения. Сон и пульс в закрытом блоке запрашиваются при его раскрытии.
 - Из «Обзора» можно открыть календарный месяц и сравнить его с предыдущим. Экран показывает
@@ -52,6 +54,12 @@
 
 ## Дальше
 
+- В [#667](https://github.com/LTstripes/Health-Check/issues/667) остаётся сверка шагов
+  на реальном аккаунте Garmin, в [#669](https://github.com/LTstripes/Health-Check/issues/669) —
+  проверка подключений ИИ-клиентов.
+- Дополнительные показатели и фитнес-возраст [#541](https://github.com/LTstripes/Health-Check/issues/541)
+  и поля тренировок Garmin [#319](https://github.com/LTstripes/Health-Check/issues/319)
+  пока только исследуются.
 - История/длинные периоды [#380](https://github.com/LTstripes/Health-Check/issues/380),
   доактивационная история Google Steps [#522](https://github.com/LTstripes/Health-Check/issues/522).
   Годовой Sleep range-reader остаётся на техническом HOLD после таймаутов;
@@ -82,6 +90,21 @@
 
 <a id="history"></a>
 ## История
+
+19.12.2026 после #676 в `main` вошли ещё три изменения. Установка в Stable учитывается отдельно.
+
+- [PR #678](https://github.com/LTstripes/Health-Check/pull/678) · `3b800b95` ·
+  [#672](https://github.com/LTstripes/Health-Check/issues/672). Сон Garmin и Google показан
+  раздельно. Period Brief перешёл на v3. Расчёт Agreement отключён,
+  [архив запусков и ночей](OWNER_OPERATIONS.md#sleep-archive) сохранён.
+- [PR #677](https://github.com/LTstripes/Health-Check/pull/677) · `a23bddc0` ·
+  часть [#669](https://github.com/LTstripes/Health-Check/issues/669). На синтетике сверили
+  выдачу CLI и MCP за вчера, 7 и 30 дней. На экране «Данные» разделили дату пробуждения
+  и время последнего успешного опроса источника. [#376](https://github.com/LTstripes/Health-Check/issues/376) закрыта.
+- [PR #675](https://github.com/LTstripes/Health-Check/pull/675) · `a3b1b0d5` ·
+  первый этап [#667](https://github.com/LTstripes/Health-Check/issues/667).
+  Добавили отдельную сверку шагов через Garmin Personal API за семь завершённых
+  московских дней. Штатное обновление не меняли.
 
 19.12.2026 в `main` вошёл [PR #676](https://github.com/LTstripes/Health-Check/pull/676)
 по [задаче #671](https://github.com/LTstripes/Health-Check/issues/671).
