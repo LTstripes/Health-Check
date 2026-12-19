@@ -115,7 +115,7 @@ main { max-width: 1100px; margin: 0 auto; padding: 16px; }
 .legal { max-width: 1100px; margin: 0 auto 32px; padding: 0 16px; color: var(--muted); font-size: 0.9rem; }
 
 /* Three surfaces only: canvas / card / sunken. No shadows, gradients, or accent stripes. */
-.card, .hero, .bia-banner, .algorithm-banner, .canonical-banner, .agreement-banner {
+.card, .hero, .bia-banner, .algorithm-banner, .canonical-banner {
   background: var(--card);
   border: 1px solid var(--line);
   border-radius: 14px;
@@ -196,15 +196,6 @@ input[type="file"]::file-selector-button { margin-right: 10px; padding: 8px 12px
 .error-card { background: var(--error-bg); border-color: var(--error-ink); color: var(--error-ink); }
 .brief-empty-state { background: var(--unavailable-bg); border-color: var(--unavailable-ink); color: var(--unavailable-ink); }
 .brief-empty-state .muted { color: var(--unavailable-ink); }
-.agreement-groups { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
-.agreement-group { min-width: 0; }
-.agreement-group header { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
-.agreement-group header h2 { margin: 0; }
-.agreement-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
-.agreement-metrics dt { color: var(--muted); font-size: 0.75rem; font-weight: 600; }
-.agreement-metrics dd { margin: 0; font: 300 2rem/1.15 var(--owner-heading-font); font-variant-numeric: tabular-nums; }
-.agreement-chart { min-height: 150px; overflow-x: auto; }
-.agreement-chart svg { width: 100%; min-width: 500px; height: 150px; }
 
 /* Chips are 4px, never full pills. Frozen ten-state treatments win for owner-state. */
 .status-chip, .owner-state {
@@ -417,16 +408,14 @@ main, .legal { max-width: var(--owner-content-width); }
   .grid, .brief-grid, .brief-overview-list, .data-queue-facts { grid-template-columns: minmax(0, 1fr); }
   .owner-nav { width: 100%; flex-wrap: nowrap; overflow-x: auto; }
   .top { flex-direction: column; align-items: flex-start; }
-  .agreement-group header, .section-heading { flex-wrap: wrap; }
+  .section-heading { flex-wrap: wrap; }
   .brief-provenance dl div { grid-template-columns: minmax(0, 1fr); gap: 4px; }
-  .agreement-metrics { grid-template-columns: 1fr 1fr; }
   .event-head img { max-width: 100%; }
 }
 @media (max-width: 480px) {
   main { padding: 12px; }
   .top { padding: 12px; }
   .card, .hero { padding: 12px; }
-  .agreement-metrics { grid-template-columns: minmax(0, 1fr); }
   .inline-edit label, .upload label { max-width: 100%; }
   button, .button-link, input:not([type="checkbox"]):not([type="radio"]), select { min-height: 44px; }
 }
@@ -496,11 +485,6 @@ main, .legal { max-width: var(--owner-content-width); }
 .sleep-night-table th, .sleep-night-table td, .sleep-history th, .sleep-history td { width: 33.33%; vertical-align: top; }
 .sleep-night-table td { font-size: 1.125rem; }
 .sleep-night-table td p, .sleep-history td p { font-size: .8125rem; margin: 8px 0 0; }
-.sleep-comparison-chart { margin: 16px 0; }
-.sleep-comparison-plot { overflow-x: auto; max-width: 100%; }
-.sleep-comparison-chart svg { display: block; width: 100%; min-width: 700px; height: auto; }
-.sleep-chart-axis { fill: var(--muted); font: 16px "Segoe UI", sans-serif; }
-.sleep-chart-values table { min-width: 320px; }
 
 /* Statistics B2: independent paired sources in the accepted A+ desktop shell. */
 .statistics-controls { display: flex; align-items: end; flex-wrap: wrap; gap: 16px; }

@@ -480,6 +480,33 @@ Protected filesystem publication, retention and clean disaster recovery are docu
 maximum expanded size of 16 GiB per member and 20 GiB total. Backup creation checks the
 staged SQLite-consistent file sizes against these bounds before writing the ZIP.
 
+<a id="sleep-archive"></a>
+### Reading archived sleep observations
+
+Use the existing local UI address and normal access controls. The protected home dashboard
+requires sign-in. Open `GET /api/agreement/archive` and follow the selected entry's
+`drilldown_url` to `GET /api/agreement/report/{run_id}/nights`. The optional filters are
+`wake_date=YYYY-MM-DD` and `metric_code`. The response retains the run's original versions,
+source observations, eligibility and differences. Coverage and exclusions describe the whole
+run. A superseded run remains readable. A missing run returns 404 and failed integrity
+validation returns 409. Preserve the original backup if an entry is damaged.
+
+The research page and build command have been retired. The former aggregate endpoint
+`GET /api/agreement/report` returns HTTP 410 with the archive path. Historical aggregate JSON
+was calculated on demand using stored inputs and the then-current sync metadata. Keep any
+previously exported reports for the exact original presentation.
+
+To inspect the old presentation, use an isolated checkout at
+[`5039b1f8`](https://github.com/LTstripes/Health-Check/tree/5039b1f8ae5b6b63bac5fc913295ee3ff4c1464b)
+and a compatible backup from that version. Verify the backup and restore to a fresh external
+directory as described above. Use only that disposable copy, offline and without provider
+credentials or scheduled jobs. In the isolated checkout run
+`uv run --locked healthcheck serve --app ui --ui-mode loopback --port 18120 --data-dir <copy>`
+on a free local port. Read `/api/agreement/report?run_id=<id>` there and stop the process when
+finished. This recalculates the former presentation and can differ from any original export.
+Keep the current profile and prior reports untouched. A code rollback uses a revert and requires
+no database migration.
+
 ### Packaging an exclusively owned closed snapshot
 
 Python callers that already prepare a data-only projection can avoid another

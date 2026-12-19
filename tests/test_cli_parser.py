@@ -1,6 +1,9 @@
 """CLI compatibility receipts captured from the pinned pre-subparser baseline."""
 
 import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -174,3 +177,19 @@ def test_parser_misuse_still_exits_nonzero(parser, argv):
     with pytest.raises(SystemExit) as result:
         parser.parse_args(argv)
     assert result.value.code == 2
+
+
+def test_module_entry_point_keeps_help_and_rejects_retired_builder(tmp_path):
+    command = [sys.executable, "-m", "healthcheck.cli"]
+    env = {**os.environ, "HEALTHCHECK_DATA_DIR": str(tmp_path / "runtime")}
+    help_result = subprocess.run(
+        [*command, "--help"], env=env, capture_output=True, timeout=60, check=True,
+    )
+    assert b"prepare-runtime" in help_result.stdout and b"serve" in help_result.stdout
+    assert b"migrate" in help_result.stdout and b"sleep-agreement-build" not in help_result.stdout
+    retired = subprocess.run(
+        [*command, "sleep-agreement-build", "--start", "2099-01-01", "--end", "2099-01-07"],
+        env=env, capture_output=True, timeout=60,
+    )
+    assert retired.returncode == 2 and b"sleep-agreement-build" in retired.stderr
+    assert not (tmp_path / "runtime").exists()

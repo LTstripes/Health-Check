@@ -1095,7 +1095,7 @@ def test_owner_shell_navigation_hierarchy_and_legacy_routes(tmp_path):
         app, base_url="http://127.0.0.1:8120", headers={"Origin": "http://127.0.0.1:8120"}
     ) as client:
         batch = _upload_batch(client, six_month_synthetic_batch()[:1]).json()["id"]
-        for path, section in [*expected, ("/agreement", "Сон"), (f"/imports/{batch}", "Данные")]:
+        for path, section in [*expected, (f"/imports/{batch}", "Данные")]:
             response = client.get(path)
             assert response.status_code == 200
             parsed = _OwnerShellParser(response.text)
@@ -1114,10 +1114,10 @@ def test_owner_shell_navigation_hierarchy_and_legacy_routes(tmp_path):
                     "</nav>", 1
                 )[0]
                 for view, label in (("timeline", "Ночь и динамика"), ("garmin", "Garmin"),
-                                    ("google", "Google"), ("compare", "Сравнение источников")):
+                                    ("google", "Google")):
                     assert f'href="/sleep?view={view}' in switch
                     assert f'>{label}</a>' in switch
-                selected = "Сравнение источников" if path == "/agreement" else "Ночь и динамика"
+                selected = "Ночь и динамика"
                 assert f'aria-current="page">{selected}</a>' in switch
             # The thematic pages are Russian; legacy import detail stays English.
             if (

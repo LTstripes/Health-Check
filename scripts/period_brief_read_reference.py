@@ -13,7 +13,6 @@ from sqlalchemy import Select, and_, case, func, or_, select
 from sqlalchemy.orm import Session
 
 from healthcheck.analytics.garmin_baselines import PROJECTION_CURRENT, GarminSeriesQuery
-from healthcheck.analytics.sleep_agreement_report import _iso
 from healthcheck.db.models import (
     AgreementRun,
     AgreementRunPair,
@@ -29,6 +28,7 @@ from healthcheck.db.repositories import restore_stored_utc
 from healthcheck.garmin.capabilities import GARMIN_PROVIDER_CODE
 from healthcheck.google.contracts import GOOGLE_PROVIDER_CODE
 from healthcheck.source_freshness_read import _GARMIN_STREAM
+from healthcheck.web.period_brief_query import _iso
 
 
 def _garmin_series_evidence_query(

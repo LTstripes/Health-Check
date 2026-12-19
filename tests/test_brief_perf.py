@@ -13,9 +13,7 @@ from sqlalchemy import delete, insert, select, update
 from sqlalchemy.orm import Session
 
 from healthcheck import source_freshness_read as reader
-from healthcheck.analytics.sleep_agreement import PersistedSleepAgreementService
-from healthcheck.analytics.sleep_agreement_report import SleepAgreementReportService
-from healthcheck.analytics.sleep_metrics import read_persisted_sleep_metric_projection
+from healthcheck.analytics.sleep_agreement_report import SleepAgreementArchive
 from healthcheck.db.engine import _alembic_config, create_sqlite_engine
 from healthcheck.db.models import (
     AgreementCoverage,
@@ -30,11 +28,8 @@ from healthcheck.db.models import (
 from healthcheck.db.repositories import AgreementRunRepository
 from test_google_freshness_read_equivalence import record
 from test_google_freshness_read_equivalence import session as session
-from test_sleep_metrics import (
-    _google_sleep_payload,
-    _persist_garmin,
-    _persist_google,
-)
+from test_sleep_agreement_report import legacy_run
+from test_sleep_metrics import _google_sleep_payload, _persist_garmin, _persist_google
 from test_sleep_metrics import (
     projection_database as projection_database,
 )
@@ -46,13 +41,8 @@ REFERENCE = runpy.run_path(str(
 
 @pytest.fixture
 def published(projection_database):
-    session, paths = projection_database
-    _persist_garmin(session, paths)
-    _persist_google(session, paths, payload=_google_sleep_payload())
-    session.commit()
-    projection = read_persisted_sleep_metric_projection(session)
-    result = PersistedSleepAgreementService(session).persist(projection, scope_key="synthetic:572")
-    session.commit()
+    session, _ = projection_database
+    run_id = legacy_run(session)
     # Simulate storage tampering past the ordinary immutability guards, in
     # this disposable synthetic fixture only. Production triggers stay intact.
     with session.bind.begin() as connection:
@@ -61,7 +51,7 @@ def published(projection_database):
         ).scalars().all()
         for name in triggers:
             connection.exec_driver_sql(f'DROP TRIGGER "{name}"')
-    return session, result.id
+    return session, run_id
 
 
 def test_validation_reused_across_repository_instances_and_committed_reads(published):
@@ -70,9 +60,9 @@ def test_validation_reused_across_repository_instances_and_committed_reads(publi
                       wraps=None) as validate:
         # Use the real implementation while counting calls.
         validate.side_effect = _REAL_VALIDATE
-        first = SleepAgreementReportService(session).report(run_id=run_id)
+        first = SleepAgreementArchive(session).night_detail(run_id=run_id)
         session.commit()
-        second = SleepAgreementReportService(session).report(run_id=run_id)
+        second = SleepAgreementArchive(session).night_detail(run_id=run_id)
         assert second == first
         assert validate.call_count == 1
 
