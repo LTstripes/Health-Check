@@ -563,6 +563,8 @@ main, .legal { max-width: var(--owner-content-width); }
 .night-card-source { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: .875rem; }
 .night-card-source .swatch { margin: 0; border-radius: 50%; }
 .night-card-duration { margin-top: 14px; }
+.night-card .night-card-need { grid-column: 1; margin-top: 6px; font-size: .9375rem; }
+.night-card-need time { color: var(--muted); }
 .night-card-label, .night-card-tiles dt, .night-card-stages h4 { margin: 0; color: var(--muted); font: 600 .75rem/1.4 var(--owner-sans); }
 .night-card-figure { font: 200 3rem/1.1 var(--owner-heading-font); font-variant-numeric: tabular-nums; }
 .night-card-unit { margin: 0 4px 0 3px; color: var(--muted); font: 400 1.125rem var(--owner-sans); }

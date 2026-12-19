@@ -25,6 +25,7 @@ from healthcheck.db.models import ImportCandidate, IngestEvent
 from healthcheck.db.repositories import restore_stored_utc
 from healthcheck.garmin.daily_energy import read_daily_energy
 from healthcheck.garmin.intensity_minutes import read_intensity_minutes
+from healthcheck.garmin.personal_fitness_age import read_fitness_age
 from healthcheck.google.daily_vitals import (
     GOOGLE_DAILY_VITALS,
     read_google_daily_vitals,
@@ -68,6 +69,7 @@ from healthcheck.web.query import (
 )
 from healthcheck.web.read_snapshot import ensure_read_snapshot
 from healthcheck.web.sleep_context import read_sleep_context
+from healthcheck.web.sleep_need import add_sleep_need
 from healthcheck.web.sleep_timeline import (
     SLEEP_NIGHT_ENDPOINT,
     SLEEP_TIMELINE_PROVIDERS,
@@ -802,6 +804,11 @@ def sleep_page(
                     session, provider=view, wake_date=end,
                     source_id=selection["selected_source_id"] if view == "garmin" else None,
                 )
+                if view == "garmin":
+                    add_sleep_need(
+                        session, request.app.state.runtime_paths, source_sleep,
+                        source_id=selection["selected_source_id"], day=end,
+                    )
             google_results = [
                 read_google_daily_vitals(
                     session,
@@ -946,6 +953,7 @@ def sleep_night(
     provider: str | None = None,
     wake_date: str | None = None,
     source_id: str | None = None,
+    sleep_need_for: str | None = None,
 ) -> JSONResponse:
     """One exact persisted night for the timeline detail panel, read-only.
 
@@ -969,6 +977,11 @@ def sleep_night(
             packet = read_source_sleep_night(
                 session, provider=provider, wake_date=day, source_id=source_id or None,
             )
+            if provider == "garmin" and source_id and sleep_need_for:
+                add_sleep_need(
+                    session, request.app.state.runtime_paths, packet, source_id=source_id,
+                    day=day, requested_record=sleep_need_for,
+                )
     except SQLAlchemyError as exc:
         if database_unavailable(exc):
             return JSONResponse({"code": "database_unavailable"}, status_code=503,
@@ -1176,6 +1189,7 @@ def period_brief_page(
                 "overview_href": overview_href, "overview_params": overview_params,
                 "overview_detail_links": detail_links,
                 "brief_has_usable_evidence": has_evidence,
+                "fitness_age": read_fitness_age(request.app.state.runtime_paths.root),
                 "overview": overview,
                 "comparison_view": build_comparison_view(overview.get("comparison")),
                 "charts": charts,

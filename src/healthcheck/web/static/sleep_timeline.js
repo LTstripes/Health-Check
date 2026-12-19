@@ -90,6 +90,7 @@
       wake_date: point.wake_date,
       source_id: series.source.source_id
     });
+    if (series.provider === "garmin" && point.record_id) params.set("sleep_need_for", point.record_id);
     const entry = { value: undefined };
     entry.promise = fetch((data.night_endpoint || "/api/sleep/night") + "?" + params.toString(), {
       headers: { Accept: "application/json" },
@@ -267,7 +268,14 @@
       return '<p class="muted" data-sleep-session-state="missing">Сессия этой точки не найдена ' +
         "в текущих сохранённых данных: возможно, они обновились. Обнови страницу.</p>" + fallback;
     }
-    return nightCard.session(series, session, evidence);
+    // The saved night may have changed since the chart was rendered.
+    const duration = session.metrics?.sleep_duration_asleep_seconds;
+    const samePoint = night.provider === series.provider && night.wake_date === point.wake_date &&
+      night.sources.length === 1 && night.sources[0].source?.source_id === series.source.source_id &&
+      session.wake_date === point.wake_date && duration?.eligible && duration.value === point.value_seconds;
+    // Drop a mismatched recommendation from both the card and its technical disclosure.
+    const selected = samePoint ? session : { ...session, sleep_need_minutes: undefined };
+    return nightCard.session(series, selected, evidence);
   }
 
   function buildAxis(svgElement, width, height, pad, dates, xOf, minTickX) {

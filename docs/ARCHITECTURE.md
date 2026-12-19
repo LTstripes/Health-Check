@@ -684,6 +684,49 @@ Even matching values stay preliminary. Exit 0 means the Personal window supplied
 values without a detected account conflict. Exit 1 indicates a failed, incomplete or
 conflicting read. No account or device equivalence has been established.
 
+### Garmin Personal Fitness Age (#541)
+
+To update an installed profile with an existing Personal key, run its Python executable
+once with the profile directory explicitly selected. For example, in PowerShell replace
+both paths with those of the installation and its data directory.
+
+```powershell
+& 'C:\Health-Check\.venv\Scripts\python.exe' -m healthcheck.garmin.personal_fitness_age --profile 'C:\Health-Check-Data' refresh
+```
+
+Without an action the module prints help. Only `refresh` exchanges the existing protected
+key and sends one GET to `/fitnessage-service/fitnessage/v2/{calendarDate}?fullHistoryScan=false`
+using the Personal transport above. Freeze today's Moscow date before the exchange. Accept
+either the observed object or the [documented array](https://developer.garmin.com/gc-developer-program/personal/swagger-docs/).
+Validate every row before choosing the latest. Reject duplicate JSON keys, missing estimates,
+non-null `invalidReason`, absent or empty components, any component without explicit
+`stale: false`, and nonempty or malformed `staleInputs`. Only the numeric `fitnessAge` in
+years is eligible (positive, below 2³¹ for bounded display). Never substitute a target age.
+Keep the original local `lastUpdated` timestamp with seconds and optional 1–6 fractional
+digits. No assumed timezone or date conversion. Accept only the 28 calendar dates ending
+on the request day. Equal repeats converge. Conflicting estimates at one wall time or
+any invalid row block the response, even when an older usable estimate exists.
+
+This optional display cache is separate from the evidence store in 3.3 and acquisition in
+3.5. One replaceable profile file `garmin/personal_fitness_age.json` (≤1 KiB) contains
+`garmin-personal-fitness-age-v1`, the as-of date, source timestamp, unrounded years and
+the SHA-256 of the **protected key file**. No original response, token, daily series,
+account mapping to Garmin Connect, import, scheduled refresh, API or export changes.
+The fingerprint binds a key installation only. Check it around the exchange and again
+under the external runtime lock before atomic replacement. For the same key only a newer
+source timestamp may replace a snapshot. Missing or replaced keys hide the previous
+value. A successful fetch with the new key starts independently.
+
+Exit 0 reports `updated` or `unchanged`. Network failures, older or conflicting replies and
+invalid cache contents exit 1 with a fixed error and preserve the file. An invalid snapshot
+is hidden and requires separate local repair. Ordinary profile backup and restore include
+both files without a format change. Finish the update before starting a backup.
+
+`/brief` reads only the local cache and protected-file fingerprint. Show the last saved
+[Garmin estimate of fitness](https://support.garmin.com/en-GB/?faq=CM1YJmMrrNAbEpM9PapJ07)
+with its source date and one decimal place, independently of the interval and activity
+source. It is never interpreted as biological age or used as interval evidence.
+
 <a id="google"></a>
 ## 3.9 Google records and acquisition contracts
 
@@ -806,6 +849,16 @@ Latest saved Sleep returns real wake date/age (evaluation civil date minus wake 
 and no future dates. Refresh/copy age does not invalidate history. Preview accepts explicit observation
 IDs (maximum 30), exact source, 1–30 dates and 1 MiB verified originals in an existing read-only
 snapshot; it reports hypothetical timing/currentness/blockers without replay or persistence.
+
+On `/sleep` the Garmin night card can show the recommendation beside eligible actual sleep.
+The timeline opts in with `sleep_need_for=<record_id>` and the exact source on the existing
+`/api/sleep/night` request. The default response and range stay unchanged. The Garmin source page
+uses the same read in its snapshot. Only one unambiguous current session can supply
+`sleep_need_minutes`, from its own verified JSON original (canonical path, ≤1 MiB, size and SHA-256).
+Both `dailySleepDTO.calendarDate` and `dailySleepDTO.sleepNeed.calendarDate` must equal the wake date,
+and the saved duration must agree. Only positive integer `sleepNeed.actual` minutes count, even when
+`displayedForTheDay` is false. Missing or conflicting evidence omits just the recommendation.
+Neither baseline nor next-night values fill gaps. No sleep debt is computed.
 
 ### Independent sleep sources and R05 archive
 

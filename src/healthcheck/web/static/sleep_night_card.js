@@ -361,17 +361,26 @@
       technical(session, intervals, evidence);
   }
 
+  function sleepNeed(series, session) {
+    const minutes = session.sleep_need_minutes;
+    if (series.provider !== "garmin" || !Number.isInteger(minutes) || minutes <= 0) return "";
+    return '<p class="night-card-need" data-sleep-need>Рекомендация Garmin · <strong>' +
+      esc(format.duration(minutes * 60)) + '</strong> · <time datetime="' + esc(session.wake_date) +
+      '">' + esc(longDate(session.wake_date)) + "</time></p>";
+  }
+
   function sessionBody(series, session, evidence) {
     const metrics = session.metrics || {};
+    const need = sleepNeed(series, session);
     const hasStages = STAGES.some(item => cellState(metrics[item[0]]) !== "missing" ||
       (((metrics[item[0]] || {}).evidence || {}).interval_snapshots || []).length);
     const hasBounds = ENDPOINTS.some(item => (metrics[item[0]] || {}).state === "value");
     if (!hasStages && !hasBounds) {
-      return '<p class="night-card-note" data-night-sparse>Сохранена только длительность сна — без стадий и границ.</p>' +
+      return need + '<p class="night-card-note" data-night-sparse>Сохранена только длительность сна — без стадий и границ.</p>' +
         disclosures(session, "", evidence);
     }
     const hypno = hypnogram(session);
-    return windowLine(session) + stagesBlock(session) + hypno.html + tiles(series, session) + notes(session) +
+    return need + windowLine(session) + stagesBlock(session) + hypno.html + tiles(series, session) + notes(session) +
       disclosures(session, hypno.details, evidence);
   }
 

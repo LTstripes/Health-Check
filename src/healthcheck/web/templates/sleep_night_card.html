@@ -19,6 +19,9 @@
     <p class="night-card-label">Длительность сна</p>
     <p class="night-card-figure" data-owner-state="{{ 'present' if duration.eligible else 'unavailable' }}">{{ source_sleep_value(duration, session, 'sleep_duration_asleep_seconds') }}</p>
   </div>
+  {% if provider == 'garmin' and session.sleep_need_minutes %}
+  <p class="night-card-need" data-sleep-need>Рекомендация Garmin · <strong>{{ (session.sleep_need_minutes * 60)|owner_duration }}</strong> · <time datetime="{{ session.wake_date }}">{{ session.wake_date|owner_date }}</time></p>
+  {% endif %}
   <p class="night-card-window">
     {% for code in ('sleep_start_at', 'sleep_end_at') %}<span data-source-sleep-metric="{{ code }}" data-owner-state="{{ 'present' if session.metrics[code].eligible else 'unavailable' }}">{{ source_sleep_value(session.metrics[code], session, code, compact=true) }}</span>{% if not loop.last %}<span aria-hidden="true"> → </span>{% endif %}{% endfor %}
   </p>
