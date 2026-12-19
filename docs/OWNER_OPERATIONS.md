@@ -1648,6 +1648,13 @@ saved readers, authorization denial, binding compatibility, complete output and
 revocation by simulated token replacement. They do not establish tunnel/OAuth or
 ChatGPT interoperability. Independent review and exact-candidate CI are separate.
 
+For a large 30-day synthetic response, run
+`tests/test_assistant_period_mcp.py::test_complete_http_matches_one_saved_read_and_preserves_boundaries[30]`.
+The [server limit](ARCHITECTURE.md#assistant-mcp) for this successful call is 7 MiB of UTF-8 HTTP
+body. A gateway or client can impose smaller transfer or display limits. Check that parsing
+`content[0].text` yields exactly `structuredContent` and validate the complete frame and packet.
+Treat a truncated response or display as unavailable evidence.
+
 After the connection phase is explicitly authorized:
 
 1. Select accepted code and its locked interpreter, one existing external profile

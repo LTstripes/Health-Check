@@ -45,6 +45,8 @@ from healthcheck.weekly_digest import (
 
 PROTOCOL_VERSIONS = ("2025-06-18",)
 MAX_REQUEST_BYTES = 8192
+# Complete 2 MiB packet + 64 KiB digest, once as JSON and once as escaped text.
+MAX_ASSISTANT_RESPONSE_BYTES = 7 * 1024 * 1024
 READ_SCOPE = "health.evidence:read"
 ASSISTANT_VERSION = "health-assistant-period-mcp-v1"
 ASSISTANT_INSTRUCTIONS = (
@@ -196,10 +198,13 @@ def _read_assistant(config: MCPConfig, arguments: AssistantArguments) -> dict:
             evaluated_at_utc=datetime.now(UTC),
         )
         digest = assistant.validate_complete_output(frozen.output)
+        packet_bytes = len(frozen.packet_json.encode("utf-8"))
+        if packet_bytes > assistant.MAX_OUTPUT_BYTES:
+            raise EvidenceError("output_exceeds_byte_limit")
         packet = assistant._load_json(frozen.packet_json)
         canonical = _json({key: value for key, value in packet.items() if key != "envelope_hash"})
         if (digest != assistant._load_json(frozen.digest_json)
-                or digest["evidence"]["utf8_bytes"] != len(frozen.packet_json.encode("utf-8"))
+                or digest["evidence"]["utf8_bytes"] != packet_bytes
                 or digest["evidence"]["envelope_hash"] != packet["envelope_hash"]
                 or packet["envelope_hash"] != hashlib.sha256(canonical.encode("utf-8")).hexdigest()
                 or digest["request"] != packet["request"]):
@@ -340,6 +345,7 @@ def create_app(config: MCPConfig) -> FastAPI:
         if "id" not in message:
             # Notifications cannot read data; stateless server has nothing to cancel.
             return Response(status_code=202)
+        response_limit = MAX_OUTPUT_BYTES
         if method == "initialize":
             if (not isinstance(params.get("protocolVersion"), str)
                     or not isinstance(params.get("capabilities"), dict)
@@ -388,11 +394,13 @@ def create_app(config: MCPConfig) -> FastAPI:
                 result = await run_in_threadpool(
                     _read_assistant if period else _read_weekly if weekly else _read,
                     config, arguments)
+            if period and result.get("isError") is False:
+                response_limit = MAX_ASSISTANT_RESPONSE_BYTES
         else:
             return _error(request_id, -32601, "method_not_found")
         response = JSONResponse({"jsonrpc": "2.0", "id": request_id, "result": result})
         # Include JSON escaping and both MCP representations in the wire budget.
-        if len(response.body) > MAX_OUTPUT_BYTES:
+        if len(response.body) > response_limit:
             return JSONResponse({"jsonrpc": "2.0", "id": request_id,
                                  "result": _tool_error("output_exceeds_byte_limit")})
         return response

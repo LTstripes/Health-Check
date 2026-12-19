@@ -1357,9 +1357,15 @@ stdout is refusal, not evidence.
 
 MCP loopback `/mcp` is stateless Streamable HTTP JSON initialize/ping/notifications/ tools/list/call,
 protocol 2025-06-18. First initialize may omit header; subsequent POST requires MCP-Protocol-Version.
-GET/DELETE 405, no batches/SSE/session store. Body cap 8 KiB; one read at a time, overlap 429
-evidence_busy. Entire serialized HTTP result including text/structuredContent/escaping is 2 MiB;
-oversize refuses, never splits/digest-only succeeds. Host localhost/127.0.0.1; Origin absent for server
+GET/DELETE 405, no batches/SSE/session store. Request body cap 8 KiB. One read at a time, overlap 429
+evidence_busy. The serialized UTF-8 HTTP response body is limited to 2 MiB by default, including
+legacy and weekly results and tool errors. Only a successful bound `read_assistant_period` call
+allows up to 7 MiB. Its packet stays within 2 MiB and its digest within 64 KiB. The complete payload
+appears once in `structuredContent` and once as JSON in `content[0].text`. Compact JSON already escapes
+control characters and preserves UTF-8, so quoting it for text adds at most one byte per byte of
+payload. Three times the packet and digest budgets leaves room for the frame, version, JSON-RPC
+wrapper and request id. The final check measures the actual body and rejects overflow in full.
+Host localhost/127.0.0.1. Origin absent for server
 clients or exact configured allowlist. No access/content logs/forwarded trust; no-store responses.
 
 Both Owner kinds require HEALTHCHECK_MCP_GATEWAY_TOKEN, at least 32 non-whitespace ASCII characters,
