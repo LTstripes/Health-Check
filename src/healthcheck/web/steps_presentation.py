@@ -49,6 +49,12 @@ def steps_mean_display(total: int, count: int) -> str:
     return _group(str(whole))
 
 
+def google_steps_mean_display(summary: dict) -> str | None:
+    if summary["total"] is None:
+        return None
+    return steps_mean_display(summary["total"], summary["observed_day_count"])
+
+
 def _chart(cells: list[dict]) -> dict:
     """Only bounded geometry is numeric in browser data; counts stay strings."""
     maximum = max((c["value"] for c in cells if c["state"] == "value"), default=0)
@@ -106,8 +112,7 @@ def google_steps_view(packet) -> dict | None:
         "provider": "Google", "assessed": assessed,
         "total": summary["total_display"], "mean": summary["mean_display"],
         "total_display": _group(summary["total_display"]),
-        "mean_display": (steps_mean_display(summary["total"], summary["observed_day_count"])
-                         if summary["total"] is not None else None),
+        "mean_display": google_steps_mean_display(summary),
         "count": summary["observed_day_count"], "days": summary["requested_day_count"],
         "contract": summary["contract_version"], "reason": summary["reason"],
         "start": summary["start_date"], "end": summary["end_date"],

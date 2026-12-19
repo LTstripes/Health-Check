@@ -12,7 +12,7 @@ from healthcheck.garmin.steps_statistics import summarize_completed_days
 from healthcheck.garmin.storage import ContentAddressedGarminPayloadStore
 from healthcheck.google.steps_read import read_saved_steps_window, read_saved_steps_windows
 from healthcheck.google.steps_summary import summarize_saved_steps_window
-from healthcheck.web.steps_presentation import google_steps_view, steps_mean_display
+from healthcheck.web.steps_presentation import google_steps_mean_display, steps_mean_display
 
 
 def read_overview_steps(session, *, paths, window, source_id, evaluated_at,
@@ -34,12 +34,12 @@ def read_overview_steps(session, *, paths, window, source_id, evaluated_at,
             packet = (_packets["Google"] if _packets is not None else
                       read_saved_steps_window(session, start_date=start, end_date=end,
                                               source_id=google_source_id))
-            view = google_steps_view(packet)
             summary = summarize_saved_steps_window(packet)
-            item.update(mean_display=view["mean_display"], count=view["count"],
+            item.update(mean_display=google_steps_mean_display(summary),
+                        count=summary["observed_day_count"],
                         mean_value=(Decimal(summary["total"]) / summary["observed_day_count"]
                                     if summary["total"] is not None else None),
-                        reason=packet["reason"] or view["reason"], technical=packet)
+                        reason=packet["reason"] or summary["reason"], technical=packet)
         elif not source_id:
             item["reason"] = "source_not_selected"
         elif window["calendar_days"] > MAX_WINDOW_DAYS:
