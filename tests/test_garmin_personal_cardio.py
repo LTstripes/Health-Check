@@ -158,11 +158,11 @@ def test_invalid_or_conflicting_duplicate_cannot_hide_behind_valid_hrv(wire, pat
     {"userProfilePK": float(PK)}, {"userProfileId": PK + 1}, {"source": "other"},
     {"calendarDate": str(DAYS[1])}, {"calendarDate": {"localDate": str(DAYS[1])}},
     {"calendarDate": "20981229"}, {"calendarDate": None},
-    {"restingHeartRate": True}, {"restingHeartRate": None},
+    {"restingHeartRate": True}, {"restingHeartRate": -1},
     {"startTimestampGMT": None}, {"endTimestampGMT": "2098-12-28T21:04:00.0"},
     {"startTimestampLocal": "2098-12-28T23:59:59.0"},
     {"endTimestampLocal": "2098-12-30T00:00:00.1"},
-    {"heartRateValues": []}, {"heartRateValues": None}, {"heartRateValues": [[42]]},
+    {"heartRateValues": [None]}, {"heartRateValues": None}, {"heartRateValues": [[42]]},
     {"heartRateValueDescriptors": None},
 ])
 def test_heart_requires_exact_date_identity_bounds_and_values(wire, patch):
@@ -193,11 +193,47 @@ def test_bad_value_or_conflict_at_same_instant(wire, value):
         fetch_heart_rate("test-token", DAYS, PK)
 
 
-def test_gaps_alone_cannot_confirm_day(wire):
-    body = _heart(DAYS[0])
-    body["heartRateValues"] = [body["heartRateValues"][1]]
+@pytest.mark.parametrize("weekly,night", [(None, 33), (3, None), (None, None)])
+def test_explicit_hrv_gaps_preserve_the_week(wire, weekly, night):
+    body = _hrv()
+    body["hrvSummaries"][3].update(weeklyAvg=weekly, lastNightAvg=night)
     wire[0].append(body)
-    with pytest.raises(api.PersonalError, match="incomplete_window"):
+    result = fetch_hrv("test-token", DAYS, PK)
+    assert result[DAYS[3]] == {"weeklyAvg": weekly, "lastNightAvg": night}
+    assert [result[day]["weeklyAvg"] for day in DAYS] == [0, 1, 2, weekly, 4, 5, 6]
+
+
+@pytest.mark.parametrize("empty", [True, False])
+def test_empty_and_all_null_series_preserve_dates_and_coordinates(wire, empty):
+    hearts = [_heart(day) for day in DAYS]
+    points = [] if empty else [[t, None] for t, _ in hearts[3]["heartRateValues"]]
+    hearts[3].update(restingHeartRate=None, heartRateValues=points)
+    wire[0].extend(hearts)
+    result = fetch_heart_rate("test-token", DAYS, PK)
+    assert result[DAYS[3]] == {"restingHeartRate": None, "heartRateValues": points}
+    for i, day in enumerate(DAYS):
+        if i != 3:
+            assert result[day]["heartRateValues"] == hearts[i]["heartRateValues"]
+
+
+@pytest.mark.parametrize("key", ["weeklyAvg", "lastNightAvg"])
+def test_missing_hrv_field_is_not_a_null_reading(wire, key):
+    body = _hrv()
+    del body["hrvSummaries"][3][key]
+    wire[0].append(body)
+    with pytest.raises(api.PersonalError, match="invalid_metric"):
+        fetch_hrv("test-token", DAYS, PK)
+
+
+@pytest.mark.parametrize("key", [
+    "heartRateValues", "heartRateValueDescriptors", "restingHeartRate",
+    "startTimestampGMT", "endTimestampGMT", "userProfilePK", "calendarDate",
+])
+def test_empty_series_still_requires_a_complete_bound_response(wire, key):
+    body = _heart(DAYS[0]) | {"heartRateValues": [], "restingHeartRate": None}
+    del body[key]
+    wire[0].append(body)
+    with pytest.raises(api.PersonalError):
         fetch_heart_rate("test-token", DAYS, PK)
 
 
