@@ -1,8 +1,9 @@
-"""Explicitly refresh the last Garmin Personal Fitness Age shown on /brief."""
+"""Refresh the last Garmin Personal Fitness Age shown on /brief."""
 
 import hashlib
 import json
 import re
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
@@ -142,15 +143,33 @@ def _check_binding(profile: Path, digest: str) -> None:
 
 
 def refresh(paths: RuntimePaths) -> str:
-    profile = paths.root
-    as_of = _today()
+    return _refresh(
+        paths.root, _today(), ExternalRuntimeOperationLock(paths, allow_reentrant=False)
+    )
+
+
+def refresh_for_owner(paths: RuntimePaths, *, explicit_date: date | None) -> str | None:
+    """Best effort only. The caller holds OwnerRefreshLock for this profile."""
+    try:
+        today = _today()
+        if explicit_date is not None and explicit_date != today:
+            return None
+        if not api._key_path(paths.root).exists():
+            return None
+        return _refresh(paths.root, today, nullcontext())
+    except Exception:
+        # Keep local errors and provider replies out of the operational report.
+        return "failed"
+
+
+def _refresh(profile: Path, as_of: date, publication_lock: AbstractContextManager) -> str:
     digest = _binding(profile)
     token = api.exchange_key(profile)
     _check_binding(profile, digest)
     route = f"/fitnessage-service/fitnessage/v2/{as_of}?fullHistoryScan=false"
     age = _latest(api._request("fitness_age", route, token), as_of)
     # Competing requests may finish out of order. Compare inside the publication lock.
-    with ExternalRuntimeOperationLock(paths, allow_reentrant=False):
+    with publication_lock:
         _check_binding(profile, digest)
         old = _cached(profile, as_of)
         if old and old[0] == digest:
