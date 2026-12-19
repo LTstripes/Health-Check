@@ -473,6 +473,19 @@ null/invalid/zero.
 | Garmin Intensity Minutes (#541) | `daily_moderate_intensity_min` ← `$.moderateIntensityMinutes`, `daily_vigorous_intensity_min` ← `$.vigorousIntensityMinutes`, `intensity_minutes_goal` ← `$.intensityMinutesGoal`; daily_health only, unit `min`. Independent finite nonnegative numbers including zero; absent/null/invalid unavailable. The goal is Garmin's weekly goal reported on that date, not a daily target. No filling or derived stored metrics. |
 | HRV | Strict agreeing `hrvSummary.calendarDate`; `hrv_weekly_average_ms` is weekly/trailing snapshot, not daily HRV. |
 
+For one saved session on `/garmin/session` (#319), the page reads the selected Garmin Connect
+provider's current activity and its linked activity-list JSON in one database snapshot.
+It checks the original's size (up to 5 MiB), SHA-256, activity ID, local start, sport and
+agreement with the saved total. Identical repeats count once. A conflicting version or
+unverified original withholds the breakdown. A correction follows the current record only.
+For the list fields checked against Garmin Connect and Personal, display active kcal as
+`calories - bmrCalories` and resting kcal as `bmrCalories` only for finite numbers with
+`0 ≤ bmrCalories ≤ calories`. Subtract before rounding, without adjusting pauses or daily totals.
+Independently display each nonnegative finite `hrTimeInZone_1` through `hrTimeInZone_5`
+in minutes and seconds, retaining fractional seconds until display. Preserve zero, missing and
+invalid values separately. Infer no residual time or thresholds. These page-only values stay
+outside the typed session, its hash, comparisons and exports. No replay or network read.
+
 Daily-health shape eligibility omits absent energy/Intensity Minutes placeholders when
 `hrvSummary` is present, and absent HRV placeholders otherwise. Explicit leaves in mixed or
 legacy alias payloads retain their value/null/invalid state and provenance; shared daily
@@ -485,7 +498,7 @@ No daily energy alias, subtraction, proration or fallback is permitted. Owner de
 accept Garmin's `*Kilocalories` naming as kcal and present these daily values as
 «оценка Garmin», «по данным Garmin». This is a product decision, not independently proven units.
 `wellness*`, `burned*`, `restingCaloriesFromActivity`, consumed/remaining/goal fields and Google
-energy are excluded. Session energy remains pending and retains native `unit=None`.
+energy are excluded. Session energy retains native `unit=None` in storage and comparisons.
 Overview averages each metric only across its own days with values, over the page's completed
 window. Statistics uses the same 7/30-day selection as Steps (independent of all-history Steps).
 Readers use one selected Garmin source, current daily-summary projections and provider calendar

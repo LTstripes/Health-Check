@@ -19,7 +19,11 @@
  <p class="muted activity-session-back"><a href="{{ back_href }}">{{ back_label }}</a></p>
  <h2>{{ session.activity_type | owner_activity_type }} · {{ (session.source_local_date or session.local_wall_time or session.measured_at_utc) | owner_date }}</h2>
  <p class="muted">{{ owner.value_meta('Garmin', sel.device_model if sel and sel.device_model else none) }}</p>
- <details class="owner-info"><summary>ⓘ О показателях тренировки</summary><p>Эффект Garmin: шкала от 0 до 5. Нагрузка Garmin — безразмерное значение источника. Средний и максимальный пульс — разные поля Garmin. Пропуски не заменяются нулём. Точные значения, единицы и происхождение — в технических деталях.</p><p>Если источник не сохранил пригодное значение, показатель остаётся отсутствующим, а не нулевым.</p></details>
+ <details class="owner-info"><summary>ⓘ О показателях тренировки</summary>
+  <p>Активные калории считаем по данным Garmin. Из общего расхода за занятие вычитаем расход в покое за то же время. Паузы отдельно не вычитаем.</p>
+  <p>Время в каждой пульсовой зоне округляем до секунды. Garmin может распределить по зонам только часть занятия. Прочерк означает, что данных нет.</p>
+  <p>Эффект Garmin измеряется по шкале от 0 до 5. Нагрузка Garmin — безразмерное значение источника. Средний и максимальный пульс — разные поля Garmin.</p>
+ </details>
  <div class="activity-detail-grid">
   {% for card in detail.cards %}
   <article class="activity-metric-card" data-metric="{{ card.metric_code }}">
@@ -27,7 +31,7 @@
    {% if card.state in ['value', 'zero', 'partial'] %}
    <p class="activity-metric-value">
      {% if card.metric_code == 'session_total_calories' %}
-     <span data-owner-state="present">{{ card.value | owner_number }} ккал</span>
+     <span data-owner-state="present">{{ card.value | session_kcal }}</span>
      {% elif card.metric_code in ['duration_seconds', 'distance_meters'] %}
      <span data-owner-state="present">{% if card.metric_code == 'duration_seconds' and card.unit == 'seconds' %}{{ card.value|owner_duration }}{% elif card.metric_code == 'distance_meters' and card.unit == 'meters' %}{{ card.value|owner_distance }}{% else %}Единица недоступна{% endif %}</span>
      {% elif card.metric_code in ['training_effect', 'anaerobic_training_effect'] %}<span data-owner-state="present">{{ card.value | owner_number }} из 5</span>
@@ -39,14 +43,49 @@
    {% else %}
    <p class="activity-metric-value"><span class="unavailable" data-owner-state="unavailable">—</span></p><p class="activity-metric-hint muted">Не предоставлено: источник не передал значение.</p>
    {% endif %}
+   {% if card.metric_code == 'session_total_calories' and breakdown.state == 'ok' and breakdown.energy.state != 'value' %}
+   <p class="activity-metric-hint muted">
+    {% if breakdown.energy.state == 'conflict' %}Расход в покое превышает общий. Разбивку не показываем.
+    {% elif breakdown.energy.state == 'invalid' %}Некорректные данные для разбивки.
+    {% else %}Нет данных для разбивки.{% endif %}
+   </p>
+   {% endif %}
+  </article>
+  {% if card.metric_code == 'session_total_calories' and breakdown.state == 'ok' and breakdown.energy.state == 'value' %}
+  {% for label, value in [('Активные калории · расчёт', breakdown.energy.active_kcal), ('Калории в покое', breakdown.energy.resting_kcal)] %}
+  <article class="activity-metric-card">
+   <h3>{{ label }}</h3>
+   <p class="activity-metric-value"><span data-owner-state="present">{{ value | session_kcal }}</span></p>
   </article>
   {% endfor %}
+  {% endif %}
+  {% endfor %}
  </div>
+ {% if breakdown.state == 'ok' %}
+ <section class="activity-zones" aria-labelledby="zone-heading">
+  <h3 id="zone-heading">Время в пульсовых зонах Garmin</h3>
+  <dl>
+   {% for zone in breakdown.zones_seconds %}
+   <div>
+    <dt class="muted">Зона {{ loop.index }}</dt>
+    <dd>{% if zone.state == 'value' %}{{ zone.value | zone_time }}{% elif zone.state == 'invalid' %}<span class="muted">Некорректное значение</span>{% else %}<span class="muted" aria-label="Нет данных">—</span>{% endif %}</dd>
+   </div>
+   {% endfor %}
+  </dl>
+ </section>
+ {% elif breakdown.state == 'conflict' %}
+ <p class="activity-breakdown-note">Не удалось проверить исходную запись Garmin. Разбивка калорий и время в пульсовых зонах недоступны.</p>
+ {% else %}
+ <p class="activity-breakdown-note muted">Для этого занятия нет данных о разбивке калорий и пульсовых зонах.</p>
+ {% endif %}
 </section>
 {% call owner.technical_details('activity-session-technical') %}
  <p>Точные значения без округления, состояния, единицы, пути исходных полей и происхождение. Производитель каждой метрики не подтверждён.</p>
  <h2>Запись сессии</h2>
  <pre id="activity-session-evidence">{{ session | tojson(indent=2) }}</pre>
+ <h2>Разбивка по исходной записи Garmin</h2>
+ <p>Активные ккал = calories − bmrCalories. Время в зонах 1–5 задано полями hrTimeInZone_1…5 в секундах. Эти значения не входят в хеш записи сессии.</p>
+ <pre id="activity-breakdown">{{ breakdown | tojson(indent=2) }}</pre>
  <h2>Источник</h2>
  <pre id="activity-session-source">{{ sel | tojson(indent=2) }}</pre>
 {% endcall %}
