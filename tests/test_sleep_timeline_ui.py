@@ -565,6 +565,11 @@ def test_sleep_timeline_read_limit_and_unavailable_stay_honest(tmp_path, monkeyp
         )
         assert page.status_code == 200
         assert "слишком много сохранённых записей" in primary
+        assert "«Сравнить»" not in page.text
+        for view in ("garmin", "google"):
+            source = client.get(f"/sleep?view={view}&wake_date=2099-01-02")
+            assert source.status_code == 200
+            assert "«Сравнить»" not in source.text
         assert "data-sleep-series-toggle" not in primary
         assert '"read_limit_exceeded": true' in technical
     monkeypatch.undo()

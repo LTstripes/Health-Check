@@ -27,7 +27,7 @@
   --trend: var(--series-2);
   --goal: var(--series-3);
   --owner-content-width: 1320px;
-  --owner-rail-width: 232px;
+  --owner-rail-width: max(232px, 9.25rem);
   --owner-focus: var(--accent);
   --owner-sans: "Segoe UI Variable Text", "Segoe UI", "Helvetica Neue", Arial, sans-serif;
   --owner-heading-font: "Segoe UI Variable Display", "Segoe UI", "Helvetica Neue", Arial, sans-serif;
@@ -382,11 +382,11 @@ main, .legal { max-width: var(--owner-content-width); }
 .owner-rail-end { display: grid; gap: 12px; }
 .owner-theme { font-size: .8125rem; color: var(--muted); }
 .owner-theme-hint { display: block; font-size: .75rem; }
-.owner-theme-choices { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; margin-top: 8px; }
+.owner-theme-choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 3.6rem), 1fr)); gap: 4px; margin-top: 8px; }
 .owner-theme-choices button { min-height: 44px; min-width: 0; padding: 6px 4px; border-radius: 8px; border: 1px solid var(--line-strong); background: transparent; color: var(--ink); font-weight: 400; font-size: .8125rem; }
 .owner-theme-choices button[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); font-weight: 600; }
 @media (min-width: 1024px) and (max-width: 1279px) {
-  :root { --owner-rail-width: 200px; }
+  :root { --owner-rail-width: max(200px, 9.25rem); }
   main { padding: 28px 28px 16px; }
   .legal { padding: 16px 28px 0; }
   .top { padding: 20px 10px; }
@@ -442,7 +442,7 @@ main, .legal { max-width: var(--owner-content-width); }
 .weight-view .weight-pending { margin: 12px 0 0; }
 .weight-view .current dd .muted { display: block; font: 400 0.875rem/1.5 var(--owner-sans); }
 .weight-view .chart { min-height: 0; }
-.weight-view .legend { font-size: .8125rem; gap: 8px 16px; margin: 8px 0; }
+.weight-view .legend { font-size: .875rem; gap: 8px 16px; margin: 8px 0; }
 .weight-view #weight-chart-period { margin: 8px 0; font-size: .8125rem; }
 .weight-view .chart svg { display: block; width: 100%; min-width: 260px; height: auto; }
 .weight-view .weight-axis { fill: var(--muted); font: 13px "Segoe UI", sans-serif; }
@@ -722,15 +722,17 @@ main, .legal { margin-inline: auto; }
 .top .owner-nav a:last-child { margin-top: 8px; border-top: 1px solid var(--line); }
 @media (min-width: 1025px) {
   .legal .owner-theme { position: fixed; z-index: 6; left: 24px; bottom: 24px; width: calc(var(--owner-rail-width) - 48px); }
-  .owner-rail-end { margin-bottom: 60px; }
+  .owner-rail-end { margin-bottom: 4rem; }
 }
 @media (max-width: 1024px) {
   body { display: block; background: var(--bg); }
-  .top { position: sticky; height: 56px; padding: 6px 16px; display: flex; flex-direction: row; flex-wrap: nowrap; align-items: center; gap: 12px; overflow: hidden; }
+  .top { position: sticky; height: auto; min-height: 56px; padding: 6px 16px; display: flex; flex-direction: row; flex-wrap: nowrap; align-items: center; gap: 12px; overflow: hidden; }
   .brand { flex: none; margin: 0; }
   .top .owner-nav { display: flex; flex-direction: row; flex-wrap: nowrap; overflow-x: auto; width: auto; flex: 1; }
+  .top .owner-nav a { flex: none; }
   .top .owner-nav a:last-child { margin-top: 0; border-top: 0; border-left: 1px solid var(--line); }
   .owner-rail-end { flex: none; }
+  .owner-rail-end:not(:has(*)) { display: none; }
   .legal .owner-theme { max-width: 240px; margin-top: 12px; }
 }
 
@@ -745,25 +747,32 @@ main, .legal { margin-inline: auto; }
 
 .owner-meta .overview-coverage::before { content: none; }
 
-/* Shared owner chart geometry: labels remain HTML at a fixed readable size. */
-.owner-chart-frame { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 8px; color: var(--muted); font-size: 12px; }
+/* Shared HTML chart labels follow the reader’s text size. */
+.owner-chart-frame { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 8px; color: var(--muted); font-size: .875rem; }
 .owner-chart-y { display: flex; flex-direction: column; justify-content: space-between; align-items: end; line-height: 1; }
 .owner-chart-plot { min-width: 0; height: 110px; }
 .owner-chart-plot svg { display: block; width: 100%; height: 100%; overflow: visible; }
 .owner-chart-plot svg line, .owner-chart-plot svg path { vector-effect: non-scaling-stroke; }
 .owner-chart-x { grid-column: 2; display: flex; justify-content: space-between; }
-.owner-chart-legend, .owner-chart-selection { font-size: 12px; color: var(--muted); margin: 4px 0; }
+.owner-chart-legend, .owner-chart-selection { font-size: .875rem; color: var(--muted); margin: 4px 0; }
 .owner-chart-hatch { display: inline-block; width: 12px; height: 12px; background: repeating-linear-gradient(45deg, transparent 0 3px, var(--line-strong) 3px 4px); }
 
 .overview-figure .owner-chart-plot svg { height: 100%; }
 
-.owner-chart-y .steps-tick { font-size: 12px; }
+.owner-chart-y .steps-tick { font-size: inherit; }
 .owner-chart-plot .steps-daily-chart { min-height: 0; }
 
-/* Fixed-size HTML labels over the dynamic chart geometry. */
-.owner-dynamic-chart { position: relative; }
-.owner-chart-overlay { position: absolute; inset: 0; pointer-events: none; color: var(--muted); font: 12px var(--owner-sans); }
+/* HTML labels over dynamic chart geometry. */
+.owner-dynamic-chart {
+  /* SVG reserves a fixed gutter. Grow the surrounding box with HTML labels. */
+  --chart-top: max(0px, 1.2rem - 12px);
+  --chart-left: max(0px, 3.5rem - 48px);
+  position: relative;
+  padding: var(--chart-top) 0 0 var(--chart-left);
+}
+.owner-chart-overlay { position: absolute; inset: var(--chart-top) 0 0 var(--chart-left); pointer-events: none; color: var(--muted); font: .875rem/1.15 var(--owner-sans); }
 .owner-chart-overlay-label { position: absolute; white-space: nowrap; }
+.owner-chart-overlay-label[data-axis="x"] { margin-top: max(0px, 1.2rem - 16px); }
 
 /* Source-local sleep schedule: fixed HTML type, shared chart legend/hatching. */
 .sleep-schedule { --schedule-label: 104px; display: grid; grid-template-columns: 1fr 1fr 2fr; column-gap: 12px; padding: 8px 12px; font-size: 12px; line-height: 1.25; }
@@ -803,7 +812,7 @@ main, .legal { margin-inline: auto; }
 .sleep-schedule-legend .owner-chart-hatch, .sleep-schedule-free-key { width: 12px; height: 12px; display: inline-block; }
 .sleep-schedule-free-key { background: var(--sunken); border: 1px solid var(--line-strong); }
 .sleep-schedule-free { font-size: 12px; margin-left: 3px; }
-.sleep-schedule-detail { font-size: 12px; margin: 2px 0; min-height: 15px; }
+.sleep-schedule-detail { font-size: .875rem; margin: 2px 0; min-height: 15px; }
 .sleep-schedule-event { position: absolute; transform: translateY(-100%); font-size: 12px; line-height: 12px; }
 .sleep-context th { font-weight: 400; text-align: left; }
 .sleep-context-table { min-width: 800px; table-layout: fixed; }
