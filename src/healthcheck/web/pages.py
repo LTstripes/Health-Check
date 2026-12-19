@@ -1119,7 +1119,7 @@ def period_brief_page(
                     or any(item["mean_display"] is not None for item in overview["steps"]["items"])
                 )
                 overview["garmin"], has_evidence = read_overview_card(
-                    session, start=start, end=end,
+                    session, start=start, end=end, paths=request.app.state.runtime_paths,
                     selected_id=source_selection.get("selected_source_id"),
                     known_evidence=known_evidence,
                     sole_source=len(source_selection["sources"]) == 1,
