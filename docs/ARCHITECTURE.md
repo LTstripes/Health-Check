@@ -632,6 +632,54 @@ no numerical comparison. Even equal eligible counts remain `preliminary_match`. 
 Personal responses supplied usable fields for the window, independently of numerical agreement.
 Exit 1 indicates a failed or partial retrieval or local error.
 
+### Garmin Personal Steps in Test (#667, stage 3a)
+
+Use a restored Test profile directly under the Windows [UAT root](OWNER_OPERATIONS.md#machine-layout).
+The commands require its absolute path. They never select a profile from the environment.
+The profile must have its own database and the [Personal key](#garmin-personal-api-steps-comparison-667-r1)
+for import. Set `$TestProfile` to that directory, `$SourceId` to the chosen local
+`GarminSource.id` and `$Day` to a completed Moscow date in `YYYY-MM-DD` format.
+Run with the candidate Python environment. Keep JSON output and the state file private.
+
+```powershell
+$pilot = 'healthcheck.garmin.personal_steps_pilot'
+python -m $pilot --profile $TestProfile enable --source-id $SourceId
+python -m $pilot --profile $TestProfile import
+python -m $pilot --profile $TestProfile read --date $Day
+python -m $pilot --profile $TestProfile disable
+python -m $pilot --profile $TestProfile read --date $Day
+```
+
+The first offline `enable` checks the selected source in the seven preceding Moscow days.
+At least one [completed](#steps) day must have a proven value. Every available completed
+original in that window must indicate the same positive integer `userProfileId` and no
+foreign origin. The original dates stay fixed for subsequent binding checks. To resume,
+repeat `enable` with the same source, even after the import window has moved beyond all
+saved legacy days. Another source or a conflicting account fails closed.
+
+Only an enabled `import` exchanges the profile key and calls the Personal
+`v2/dailysummaries` endpoint once. Freeze the last seven completed Moscow dates before
+network access. Each row requires explicit Garmin origin, a positive integer
+`userProfilePk` equal to the saved ID, the returned calendar date and a nonnegative
+integer `movement.steps.value`. This ID comparison is a local Test assumption.
+Ignore `userDailySummaryId`. Equal duplicates collapse. A missing or extra date,
+conflict, invalid field, network failure or older receipt leaves the entire previous
+window and last successful receipt unchanged.
+
+All commands share the nonblocking profile operation lock. One atomic replacement of
+`personal_steps_pilot.json` stores the binding, mode, origin, UTC receipt and day histories.
+Each source and date has one current total. An equal repeat updates its confirmation
+time. A change, including a decrease, zero or return to a previous value, adds a version.
+No token or other summary data is persisted. The main database stays read-only.
+The pilot does not change observed Steps, ordinary imports, scheduling or the UI.
+
+Offline `read` reports the selected channel, state, value and receipt. Personal reads
+include the version count and overall `last_success_at`. A missing day is unavailable.
+Offline `disable` retains history and switches reads to the selected legacy completed
+source. Further `import` calls return `disabled` without a request. Exit 0 includes a
+disabled skip or a saved gap. Exit 1 indicates an operational error, including invalid
+state, an unconfigured pilot or lock contention. Exit 2 indicates a usage error.
+
 ### Garmin Personal API daily comparison (#667, stage 2a)
 
 Run `python -m healthcheck.garmin.personal_daily [--profile PATH] compare [--source-id ID]`
