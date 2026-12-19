@@ -144,6 +144,15 @@ def test_complete_garmin_night_is_compact_and_keeps_detail_collapsed(tmp_path):
     assert "<dt>Запись</dt><dd>r1</dd>" in details
 
 
+def test_garmin_need_has_the_session_date_and_does_not_appear_on_google(tmp_path):
+    session = dict(_session(), wake_date=POINT["wake_date"], sleep_need_minutes=515)
+    garmin, google = _render(tmp_path, [
+        {"series": series, "point": POINT, "session": session} for series in (GARMIN, GOOGLE)
+    ])
+    assert "Рекомендация Garmin · 8 ч 35 мин · 26 октября 2026" in _text(garmin["session"])
+    assert "Рекомендация Garmin" not in google["session"]
+
+
 def test_partial_stages_are_labelled_without_bar_shares_or_zero(tmp_path):
     session = _session(
         sleep_stage_deep_seconds=_cell(None, eligible=False, state="missing"),
