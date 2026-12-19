@@ -61,6 +61,14 @@
   {% endfor %}
   {% endif %}
   {% endfor %}
+  {% if breakdown.state == 'ok' and breakdown.vo2_max_ml_kg_min.state == 'value' %}
+  {% set shown = breakdown.vo2_max_ml_kg_min.value | owner_number %}
+  <article class="activity-metric-card" data-metric="session_vo2_max">
+   <h3>VO₂ max за занятие</h3>
+   <p class="activity-metric-value"><span data-owner-state="present">{{ '<0,1' if shown == '0' else shown }}</span> <span class="activity-metric-unit">мл/кг/мин</span></p>
+   <p class="activity-metric-hint muted">Оценка Garmin</p>
+  </article>
+  {% endif %}
  </div>
  {% if breakdown.state == 'ok' %}
  <section class="activity-zones" aria-labelledby="zone-heading">
@@ -86,6 +94,9 @@
  <pre id="activity-session-evidence">{{ session | tojson(indent=2) }}</pre>
  <h2>Разбивка по исходной записи Garmin</h2>
  <p>Активные ккал = calories − bmrCalories. Время в зонах 1–5 задано полями hrTimeInZone_1…5 в секундах. Эти значения не входят в хеш записи сессии.</p>
+ {% if breakdown.state == 'ok' and breakdown.vo2_max_ml_kg_min.state == 'value' %}
+ <p>Оценка VO₂ max взята из поля vO2MaxValue выбранного занятия в мл/кг/мин. Она не входит в хеш записи сессии.</p>
+ {% endif %}
  <pre id="activity-breakdown">{{ breakdown | tojson(indent=2) }}</pre>
  <h2>Источник</h2>
  <pre id="activity-session-source">{{ sel | tojson(indent=2) }}</pre>

@@ -2,6 +2,7 @@
 
 import json
 from datetime import UTC, datetime
+from unittest.mock import patch
 
 import pytest
 
@@ -37,10 +38,10 @@ def _activity(**changes):
     }
 
 
-def _save(engine, paths, rows, *, original=None, day=3):
+def _save(engine, paths, payload, *, original=None, day=3, stream="activity"):
     normalized = normalize_garmin_payload(
-        {"activities": rows},
-        stream="activity",
+        {"activities": payload} if stream == "activity" else payload,
+        stream=stream,
         source_identity=garmin_source_identity(source_kind="provider", device_attributed=False),
     )
     with session_scope(engine) as session:
@@ -48,7 +49,7 @@ def _save(engine, paths, rows, *, original=None, day=3):
             session, payload_store=ContentAddressedGarminPayloadStore(paths.root / "artifacts")
         ).persist_result(
             normalized,
-            payload=json.dumps(rows if original is None else original).encode(),
+            payload=json.dumps(payload if original is None else original).encode(),
             received_at=datetime(2099, 3, day, tzinfo=UTC),
         )
 
@@ -143,6 +144,57 @@ def test_no_fallback_invalid_numbers_and_independent_zones(screen):
         assert _reading(invalid) == {"state": "invalid"}
 
 
+def test_vo2_uses_only_current_activity_even_without_energy_or_zones(screen):
+    client, engine, paths = screen
+    daily = _save(
+        engine,
+        paths,
+        {"calendarDate": "2099-03-02", "maxMetrics": {"vo2MaxRunning": 51.8}},
+        stream="daily_health",
+    )
+    row = _activity(vO2MaxValue=42.6)
+    for key in ("calories", "bmrCalories", *(f"hrTimeInZone_{n}" for n in range(1, 6))):
+        del row[key]
+    other = _activity(activityId=456, vO2MaxValue=47)
+    saved = _save(engine, paths, [other, row])
+    assert daily.source.id == saved.source.id
+    store = ContentAddressedGarminPayloadStore
+    with patch.object(store, "read", autospec=True, side_effect=store.read) as read:
+        page, data = _open(client, saved)
+        read.assert_called_once()
+    assert data["energy"]["state"] == "missing"
+    assert data["zones_seconds"] == [{"state": "missing"}] * 5
+    assert data["vo2_max_ml_kg_min"] == {"state": "value", "value": 42.6}
+    card = _card(page, "session_vo2_max")
+    for text in ("VO₂ max за занятие", "42,6", "мл/кг/мин", "Оценка Garmin"):
+        assert text in card
+    assert "vo2" not in _pre(page, "activity-session-evidence").lower()
+    assert "47" in _card(_open(client, saved, 456)[0], "session_vo2_max")
+
+    # A corrected original with a different key must not revive the previous value.
+    del row["vO2MaxValue"]
+    row["vo2MaxValue"] = 41
+    _save(engine, paths, [other, row], day=4)
+    page, data = _open(client, saved)
+    assert data["vo2_max_ml_kg_min"] == {"state": "missing"}
+    assert "VO₂ max за занятие" not in page
+
+
+def test_vo2_ignores_unusable_values_without_losing_energy_or_zones(screen):
+    client, engine, paths = screen
+    invalid = [0, -1, True, False, "43", {}, [43], 10**400]
+    rows = [_activity(activityId=i, vO2MaxValue=v) for i, v in enumerate(invalid, 1)]
+    rows.extend([_activity(activityId=100, vO2MaxValue=None), _activity(vO2MaxValue=0.01)])
+    saved = _save(engine, paths, rows)
+    for row in rows[:-1]:
+        page, data = _open(client, saved, row["activityId"])
+        state = "missing" if row["vO2MaxValue"] is None else "invalid"
+        assert data["vo2_max_ml_kg_min"] == {"state": state}
+        assert "VO₂ max за занятие" not in page
+        assert "110,1 ккал" in page and "<dd>1 мин 00 с</dd>" in page
+    assert "&lt;0,1" in _card(_open(client, saved)[0], "session_vo2_max")
+
+
 def test_mismatched_original_and_provider_withhold_breakdown(screen, monkeypatch):
     client, engine, paths = screen
     row = _activity()
@@ -155,6 +207,7 @@ def test_mismatched_original_and_provider_withhold_breakdown(screen, monkeypatch
             [_activity(activityType={"typeKey": "walking"})],
             [row, _activity(hrTimeInZone_2=5)],
             [row, _activity(hrTimeInZone_1=False)],
+            [row, _activity(vO2MaxValue=45)],
         ),
         3,
     ):
@@ -190,7 +243,7 @@ def test_ambiguous_current_id_and_disagreeing_local_date(screen):
 
 def test_bounded_artifact_and_digest(screen, monkeypatch):
     client, engine, paths = screen
-    saved = _save(engine, paths, [_activity()])
+    saved = _save(engine, paths, [_activity(vO2MaxValue=42.6)])
     with session_scope(engine) as session:
         artifact = session.get(RawArtifact, saved.raw_payload.raw_artifact_id)
     file = paths.root / "artifacts" / artifact.relative_storage_path
@@ -199,6 +252,8 @@ def test_bounded_artifact_and_digest(screen, monkeypatch):
         patch.setattr(ContentAddressedGarminPayloadStore, "read", lambda *a, **kw: pytest.fail())
         assert _open(client, saved)[1] == {"state": "conflict"}
     file.write_bytes(file.read_bytes().replace(b"10.06", b"10.07"))
-    assert _open(client, saved)[1] == {"state": "conflict"}
+    page, data = _open(client, saved)
+    assert data == {"state": "conflict"}
+    assert "VO₂ max за занятие" not in page
     file.unlink()
     assert _open(client, saved)[1] == {"state": "conflict"}

@@ -1,4 +1,4 @@
-"""Read the selected session's energy split and pulse zones without changing its evidence."""
+"""Read one saved session's energy split, pulse zones and Garmin VO₂ max estimate."""
 
 import hashlib
 import json
@@ -112,12 +112,13 @@ def _activity(content: bytes, current: GarminSourceRecord) -> dict:
     return found
 
 
-def _reading(value) -> dict:
+def _reading(value, *, allow_zero: bool = True) -> dict:
     if value is None:
         return {"state": "missing"}
     try:
-        if type(value) in (int, float) and math.isfinite(value) and value >= 0:
-            return {"state": "value", "value": value}
+        if type(value) in (int, float) and math.isfinite(value):
+            if value > 0 or (allow_zero and value == 0):
+                return {"state": "value", "value": value}
     except OverflowError:
         pass
     return {"state": "invalid"}
@@ -161,4 +162,5 @@ def session_breakdown(session: Session, artifacts: Path, detail: dict) -> dict:
         "state": "ok",
         "energy": _energy(total, _reading(item.get("bmrCalories"))),
         "zones_seconds": [_reading(item.get(f"hrTimeInZone_{n}")) for n in range(1, 6)],
+        "vo2_max_ml_kg_min": _reading(item.get("vO2MaxValue"), allow_zero=False),
     }

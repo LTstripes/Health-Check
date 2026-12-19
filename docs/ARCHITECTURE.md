@@ -494,8 +494,13 @@ For the list fields checked against Garmin Connect and Personal, display active 
 `0 ≤ bmrCalories ≤ calories`. Subtract before rounding, without adjusting pauses or daily totals.
 Independently display each nonnegative finite `hrTimeInZone_1` through `hrTimeInZone_5`
 in minutes and seconds, retaining fractional seconds until display. Preserve zero, missing and
-invalid values separately. Infer no residual time or thresholds. These page-only values stay
-outside the typed session, its hash, comparisons and exports. No replay or network read.
+invalid values separately. Infer no residual time or thresholds.
+For the same verified list item, display «VO₂ max за занятие» (#541) as Garmin's estimate
+in ml/kg/min only when `vO2MaxValue` is a finite positive JSON number. Omit the card for
+zero, missing or invalid values. Missing energy or pulse zones do not hide the estimate.
+Never substitute a daily, profile or other session value. Use no additional read.
+These page-only values stay outside the typed session, its hash, comparisons and exports.
+No replay or network read.
 
 Daily-health shape eligibility omits absent energy/Intensity Minutes placeholders when
 `hrvSummary` is present, and absent HRV placeholders otherwise. Explicit leaves in mixed or
