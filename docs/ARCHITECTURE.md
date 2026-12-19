@@ -1165,7 +1165,13 @@ availability is `available | missing | null | zero | invalid | not_computable | 
 counts/exclusions. Sleep duration does not imply score/stages/naps.
 
 Average/maximum/sample Stress and daily/trailing-seven-day/sample SpO2 are distinct:
-`stress_daily_average=avgStressLevel`, `stress_daily_maximum=maxStressLevel`, `stress_sample`;
+`stress_daily_average=avgStressLevel`, `stress_daily_maximum=maxStressLevel`, `stress_sample`.
+The scalar series accepts [Garmin stress samples](https://www.garmin.com/en-US/garmin-technology/health-science/stress-tracking/)
+in 0–100 inclusive. Values outside this range remain in frozen evidence but are not
+computable readings (`stress_sample_out_of_range`). This applies at read time to prior
+samples too. Daily aggregates retain their own rules.
+
+SpO2 mappings are
 `spo2_daily_average=averageSpO2`, `spo2_trailing_7d_average=lastSevenDaysAvgSpO2`, `spo2_sample`. No
 substitution. Scalar series bounds: 400 calendar days/2000 candidates before selection. Type-7
 interpolation uses `h=1+(n-1)*p`; personal midrank is `100*(less+0.5*equal)/n` (minimum 5 usable). Trend
