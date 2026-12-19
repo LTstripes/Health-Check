@@ -192,7 +192,7 @@ def test_source_selection_before_exchange(profile, saved_database, wire):
 def test_conflicting_account_blocks_entire_comparison(profile, wire, problem):
     data = _responses()
     if problem == "late":
-        data[-1]["userProfilePK"] = 9876
+        data[-1].update(calendarDate=str(DAY), userProfilePK=9876)
     elif problem == "another_day":
         data[0][0]["userProfilePK"] = 9876
     else:
@@ -209,7 +209,7 @@ def test_conflicting_account_blocks_entire_comparison(profile, wire, problem):
 
 def test_heart_never_borrows_request_date_or_another_field(profile, wire):
     data = _responses()
-    data[3]["calendarDate"] = DATES[0]
+    del data[3]["calendarDate"]
     data[4]["calendarDate"] = {"localDate": DATES[0]}
     data[5]["calendarDate"] = {"date": DATES[2]}
     data[6]["restingHeartRate"] = None
@@ -230,6 +230,31 @@ def test_heart_never_borrows_request_date_or_another_field(profile, wire):
     ]
     assert cells[4]["value"] == 0 and cells[-1]["profile"] == "missing"
     assert report["days"][str(DAY)]["rhr"]["comparison"] == "unavailable"
+
+
+def test_heart_string_date_must_be_exact_and_match_the_requested_day(profile, wire):
+    data = _responses()
+    dates = [
+        DATES[1],
+        DATES[1] + " ",
+        DATES[2].replace("-", ""),
+        DATES[3] + "T00:00:00",
+        "2099-02-29",
+        None,
+        str(DAY),
+    ]
+    for row, date in zip(data[3:], dates, strict=True):
+        row["calendarDate"] = date
+    _queue(wire, data)
+    report = probe.compare(profile)
+    pairs = [day["rhr"] for day in report["days"].values()]
+    assert [pair["personal"]["state"] for pair in pairs] == [
+        "date_mismatch",
+        *(["missing_date"] * 5),
+        "value",
+    ]
+    assert all(pair["comparison"] == "unavailable" for pair in pairs[:-1])
+    assert pairs[-1]["comparison"] == "preliminary_match"
 
 
 @pytest.mark.parametrize(
@@ -388,13 +413,40 @@ def test_body_battery_uses_valid_samples_only_and_keeps_all_peak_times():
 
 def test_shared_maximum_does_not_imply_equal_sampling(profile, wire):
     replies = _responses()
-    replies[2][-1]["bodyBatteryValuesArray"] = [["2099-01-02T04:00:00+03:00", 80]]
+    replies[2][-1].update(
+        startTimestampGMT="2099-01-01T21:00:00.0",
+        endTimestampGMT="2099-01-02T21:00:00.0",
+        startTimestampLocal="2099-01-02T00:00:00.0",
+        endTimestampLocal="2099-01-03T00:00:00.0",
+        bodyBatteryValuesArray=[["2099-01-02T04:00:00+03:00", 80]],
+    )
     _queue(wire, replies)
-    pair = probe.compare(profile)["days"][str(DAY)]["body_battery"]
+    report = probe.compare(profile)
+    assert report["acquisition_coverage"] == "unknown"
+    pair = report["days"][str(DAY)]["body_battery"]
     assert pair["comparison"] == "preliminary_match"
     assert pair["personal"]["maximum_times_utc"] == ["2099-01-02T01:00:00+00:00"]
     assert pair["personal"]["single_sample"]
     assert pair["maximum_times_utc_comparison"] == pair["sample_count_comparison"] == "different"
+
+
+def test_body_battery_fractional_gmt_limits_are_half_open_and_do_not_zone_samples():
+    row = _battery(str(DAY))
+    row.update(
+        startTimestampGMT="2099-01-01T21:00:00.5",
+        startTimestampLocal="2099-01-02T00:00:00.5",
+        endTimestampGMT="2099-01-02T21:00:00.0",
+        endTimestampLocal="2099-01-03T00:00:00.0",
+    )
+    for stamp, state in (
+        ("2099-01-01T21:00:00.499999Z", "outside_window"),
+        ("2099-01-01T21:00:00.5Z", "value"),
+        ("2099-01-02T20:59:59.999999Z", "value"),
+        ("2099-01-02T21:00:00.0Z", "outside_window"),
+        ("2099-01-02T00:00:00.0", "invalid_time"),
+    ):
+        row["bodyBatteryValuesArray"] = [[stamp, 80]]
+        assert probe._battery(row, DAY, AT)["state"] == state
 
 
 def test_body_battery_previous_day_peak_does_not_match_saved_day(profile, wire):
@@ -453,6 +505,15 @@ def test_saved_sleep_without_usable_wake_observation(profile, saved_database, wi
         {"startTimestampGMT": "2099-01-02T00:00:01Z"},
         {"endTimestampGMT": "2099-01-02T00:01:00Z"},
         {"endTimestampGMT": "bad"},
+        {"startTimestampGMT": "2099-01-01T21:00:00.0000001"},
+        {"startTimestampGMT": "2099-01-01T21:00:00.0 "},
+        {"startTimestampGMT": "2099-01-01T24:00:00.0"},
+        {"startTimestampGMT": "2099-01-01T21:00:00"},
+        {"startTimestampLocal": "2099-01-02T00:00:00.0"},
+        {
+            "startTimestampGMT": "2099-01-01T21:00:00.5",
+            "startTimestampLocal": "2099-01-02T00:00:00.0",
+        },
         {"startTimestampGMT": "2099-01-02T01:00:00Z", "endTimestampGMT": "2099-01-02T00:00:00Z"},
         {"startTimestampLocal": "2099-01-01T23:00:00Z"},
         {"endTimestampLocal": "2099-01-03T00:01:00+03:00"},
@@ -609,6 +670,8 @@ def test_sleep_checks_duration_and_does_not_infer_local_clock():
     dto = production_sleep()["dailySleepDTO"]
     assert probe._sleep(dict(dto, sleepTimeSeconds=28801), DAY)["state"] == "duration_conflict"
     assert probe._sleep(dict(dto, sleepEndTimestampGMT="wrong"), DAY)["state"] == "invalid_time"
+    naive = {"sleepTimeSeconds": 10, "sleepEndTimestampGMT": "2099-01-02T08:00:00.0"}
+    assert probe._sleep(naive, DAY)["state"] == "invalid_time"
     assert probe._sleep(dict(dto, id=-1), DAY)["state"] == "invalid_id"
     assert probe._sleep({"sleepTimeSeconds": 0}, DAY)["wake_date"] == "unverified"
     impossible = {"sleepTimeSeconds": 10, "sleepEndTimestampGMT": "2099-01-01T00:00:00Z"}
