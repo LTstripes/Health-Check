@@ -45,6 +45,7 @@ from healthcheck.garmin.persistence import PROJECTION_CURRENT, build_garmin_obse
 R03_01_ALGORITHM = "r03-01-garmin-scalar-baselines-v1"
 R03_01_RULE_VERSION = "r03-01-v1"
 R03_01_STRESS_RULE_VERSION = "r03-01-v2"
+STRESS_SAMPLE_RULE_VERSION = "r03-01-stress-sample-range-v1"
 STRESS_APPLICABILITY_VERSION = "r03-01-stress-daily-mean-applicability-v1"
 # Only these inspected intraday surfaces cannot supply the daily stress mean.
 _NON_STRESS_SURFACES = frozenset({"heart_rate", "body_battery", "spo2", "respiration"})
@@ -545,6 +546,10 @@ def _classify_input(dto: AnalyticInputDTO) -> tuple[str, int | float | None, boo
     if state == "value":
         if number is None:
             return "not_computable", None, False, "non_numeric_selected_value"
+        # Garmin's intraday array also carries codes outside its 0–100 point scale.
+        # Keep the original input auditable, including for previously saved samples.
+        if selected.metric_code == "stress_sample" and not 0 <= number <= 100:
+            return "not_computable", None, False, "stress_sample_out_of_range"
         is_zero = float(number) == 0.0
         if dto.coverage.availability.value == "partial":
             return "partial", number, is_zero, None
@@ -848,6 +853,8 @@ def compute_garmin_scalar_series(
         selection_version=STRESS_APPLICABILITY_VERSION if stress_applicability else None,
     )
     definition = _validate_query(query)
+    if query.metric_code == "stress_sample":
+        rule_version = STRESS_SAMPLE_RULE_VERSION
 
     # Fail-closed selected-point bound before assembly / Theil-Sen / frozen result.
     # Fetch cap+1 so over-cap is detected without materializing an unbounded set
