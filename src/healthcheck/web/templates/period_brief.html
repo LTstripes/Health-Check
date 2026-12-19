@@ -110,6 +110,15 @@
   </section>{% endif %}
 </div>
 
+{% if fitness_age %}
+<section class="card brief-priority" data-fitness-age aria-labelledby="fitness-age-heading">
+  <h2 id="fitness-age-heading">Фитнес-возраст (Fitness Age) · Garmin Personal</h2>
+  {% set updated = fitness_age.last_updated[:10] %}
+  {% set years = "%.1f"|format(fitness_age.years)|replace(".", ",") %}
+  <p><strong>{{ years if years != "0,0" else "<0,1" }} года</strong> · Последняя сохранённая оценка от <time datetime="{{ updated }}">{{ updated|owner_date }}</time></p>
+  <p class="muted">Garmin выражает уровень физической формы в годах. Это не биологический возраст. Оценка не зависит от выбранного периода и источника данных об активности.</p>
+</section>
+{% endif %}
 </div>
 {% endblock %}
 

@@ -25,6 +25,7 @@ from healthcheck.db.models import ImportCandidate, IngestEvent
 from healthcheck.db.repositories import restore_stored_utc
 from healthcheck.garmin.daily_energy import read_daily_energy
 from healthcheck.garmin.intensity_minutes import read_intensity_minutes
+from healthcheck.garmin.personal_fitness_age import read_fitness_age
 from healthcheck.google.daily_vitals import (
     GOOGLE_DAILY_VITALS,
     read_google_daily_vitals,
@@ -1176,6 +1177,7 @@ def period_brief_page(
                 "overview_href": overview_href, "overview_params": overview_params,
                 "overview_detail_links": detail_links,
                 "brief_has_usable_evidence": has_evidence,
+                "fitness_age": read_fitness_age(request.app.state.runtime_paths.root),
                 "overview": overview,
                 "comparison_view": build_comparison_view(overview.get("comparison")),
                 "charts": charts,
