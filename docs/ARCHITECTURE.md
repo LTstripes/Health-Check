@@ -567,7 +567,8 @@ envelope at `garmin/auth/personal_key.json` with the protected purpose `garmin-p
 Replacement requires `set-key --replace`. Temporary files contain only encrypted envelopes.
 The existing Garmin session stays independent. Use the [documented exchange](https://developer.garmin.com/gc-developer-program/personal/personal-api/)
 directly. The [pinned reference client](https://github.com/garmin/connect-personal-api-python/tree/958ef5883ba3b74f1b27a5c00dafc4e96351e723)
-is a protocol reference only. The adapter keeps the bearer token in memory for one invocation.
+is a protocol reference only. The adapter checks the returned JWT shape and expiration and
+rejects reflected key text before any GET. It keeps the bearer token in memory for one invocation.
 
 Only HTTPS to `personal.connectapi.garmin.com` with certificate verification is permitted.
 Reject a different `GARMIN_PERSONAL_API_BASE_URL`. No proxy discovery, redirects or retries.
@@ -591,7 +592,8 @@ Only nonnegative JSON integers count. Keep absent fields, nulls, invalid types, 
 and conflicting duplicates distinct. Duplicate JSON keys invalidate a response. Reject foreign
 sources such as Fitbit and inconsistent profiles before collapsing equal values.
 Saved `userProfileId` and Personal `userProfilePk` lack a verified mapping. Conflicting hints
-block comparison and even equal counts remain `preliminary_match`. Exit 0 indicates both
+block comparison. An observed original outside the completed read has `unverified_origin` and
+no numerical comparison. Even equal eligible counts remain `preliminary_match`. Exit 0 indicates both
 Personal responses supplied usable fields for the window, independently of numerical agreement.
 Exit 1 indicates a failed or partial retrieval or local error.
 

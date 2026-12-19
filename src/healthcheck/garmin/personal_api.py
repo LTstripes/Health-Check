@@ -1,9 +1,12 @@
 """Explicit Personal API access. No SDK key discovery, token cache or automatic sync."""
 
+import base64
 import getpass
 import http.client
 import json
+import math
 import os
+import re
 import secrets
 import ssl
 import sys
@@ -11,7 +14,7 @@ import warnings
 from contextlib import closing
 from datetime import date
 from pathlib import Path
-from time import monotonic
+from time import monotonic, time
 
 from healthcheck.garmin.auth import WindowsUserScopedTokenProtection, validate_external_tokenstore
 
@@ -157,13 +160,30 @@ def _request(stage: str, path: str, credential: str) -> bytes:
     raise PersonalError(stage, failure)
 
 
+def _valid_token(token: str, key: str) -> bool:
+    """Check the reference client's JWT shape and expiry, never infer identity from claims."""
+    if key in token or not re.fullmatch(r"[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+", token):
+        return False
+    try:
+        header, claims = (
+            json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)))
+            for part in token.split(".")[:2]
+        )
+        if not isinstance(header, dict) or not isinstance(claims, dict):
+            return False
+        expiry = claims.get("exp")
+        return type(expiry) in (int, float) and math.isfinite(expiry) and expiry > time()
+    except (ValueError, OverflowError, RecursionError):
+        return False
+
+
 def exchange_key(profile: Path) -> str:
     if os.environ.get("GARMIN_PERSONAL_API_BASE_URL", f"https://{HOST}") != f"https://{HOST}":
         raise PersonalError("exchange", "unexpected_host")
     key = _read_key(profile)
     raw = _request("exchange", TOKEN_PATH, key)
     token = raw.strip().decode("ascii", errors="replace")
-    if not _credential(token) or token == key:
+    if not _valid_token(token, key):
         raise PersonalError("exchange", "invalid_token")
     return token
 

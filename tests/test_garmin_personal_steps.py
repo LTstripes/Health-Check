@@ -1,5 +1,6 @@
 """Synthetic only. Exercise HTTP framing, credential handling and the actual saved readers."""
 
+import base64
 import http.client
 import io
 import json
@@ -17,8 +18,15 @@ from test_garmin_auth import SyntheticTokenProtection
 from test_garmin_completed_steps import BOUNDARY, DAY, acquire
 from test_garmin_observed_steps import saved_database as saved_database
 
+
+def _segment(data):
+    return base64.urlsafe_b64encode(json.dumps(data).encode()).decode().rstrip("=")
+
+
 KEY = "test-personal-key-667"
-TOKEN = "test-bearer-token-667"
+HEADER = _segment({"alg": "RS256"})
+PAYLOAD = _segment({"exp": 4102444800})
+TOKEN = f"{HEADER}.{PAYLOAD}.ZmFrZQ"
 ECHO = (KEY + " " + TOKEN).encode()
 AT = BOUNDARY + timedelta(days=1, seconds=-1)
 START = DAY - timedelta(days=6)
@@ -294,6 +302,12 @@ def test_stop_after_first_get_no_error_echo(
         (response(ECHO, 500), "server_error"),
         (response(ECHO), "invalid_token"),
         (response(KEY.encode()), "invalid_token"),
+        (response(b"opaque-token"), "invalid_token"),
+        (response(f"{HEADER}.{PAYLOAD}.{KEY}".encode()), "invalid_token"),
+        (response(f"{HEADER}.e30.ZmFrZQ".encode()), "invalid_token"),
+        (response(f"{HEADER}.{PAYLOAD}.".encode()), "invalid_token"),
+        (response(f"{HEADER}.{_segment({'exp': 1})}.ZmFrZQ".encode()), "invalid_token"),
+        (response(f"{HEADER}.{_segment({'exp': True})}.ZmFrZQ".encode()), "invalid_token"),
         (response(b"abc", length=19), "incomplete"),
         (response(ECHO, length=api.TOKEN_LIMIT + 1), "too_large"),
         (TimeoutError(ECHO), "timeout"),
@@ -308,6 +322,26 @@ def test_exchange_errors_sanitized(tmp_path, reply, category, wire, setup_key, c
     assert exc.value.args == ("exchange", category) and len(calls) == 1
     assert exc.value.__context__ is None
     assert_safe(tmp_path, str(capsys.readouterr()) + caplog.text + repr(exc.value))
+
+
+def test_compact_error_reflecting_key_stops_before_any_get(
+    saved_database,
+    wire,
+    setup_key,
+    monkeypatch,
+    capsys,
+    caplog,
+):
+    profile = _save(*saved_database, [(80, 0)])
+    api.set_key(profile)
+    monkeypatch.setattr(probe, "_now", lambda: AT)
+    calls, replies = wire
+    replies.append(response(json.dumps({"error": KEY}, separators=(",", ":")).encode()))
+    assert probe.main(["--profile", str(profile), "compare"]) == 1
+    out, err = capsys.readouterr()
+    assert len(calls) == 1 and calls[0].startswith(b"POST ")
+    assert json.loads(out) == {"stage": "exchange", "error": "invalid_token"}
+    assert_safe(profile, out + err + caplog.text)
 
 
 def test_preflight_and_environment_override_never_send(tmp_path, wire, monkeypatch, setup_key):
@@ -371,6 +405,45 @@ def test_wrong_profile_is_not_a_match(saved_database, wire, setup_key, monkeypat
     wire[1].extend(_success(pk=43211))
     report = probe.compare(profile)
     assert report["days"][str(DAY)]["summaries"]["vs_completed"] == "identity_conflict"
+
+
+def test_unread_pre_midnight_origin_cannot_match(saved_database, wire, setup_key, monkeypatch):
+    session, store = saved_database
+    profile = _save(session, store, [(80, 0)])
+    early = acquire(
+        session,
+        store,
+        80,
+        day=START,
+        at=BOUNDARY - timedelta(days=6, microseconds=1),
+        extra={"source": "FITBIT", "userProfileId": 123},
+    )
+    SavedDailyStepsRepository(session, payload_store=store).project_day(early.source.id, START)
+    session.commit()
+    api.set_key(profile)
+    monkeypatch.setattr(probe, "_now", lambda: AT)
+    wire[1].extend(_success())
+    row = probe.compare(profile)["days"][str(START)]
+    assert row["saved_observed"]["value"] == 80
+    assert row["saved_completed"]["value"] is None
+    for method in ("steps", "summaries"):
+        assert row[method]["vs_observed"] == "unverified_origin"
+
+
+@pytest.mark.parametrize(
+    "field,first,second,expected",
+    [
+        ("source", "fitbit", "apple", "foreign_source"),
+        ("userProfilePk", -1, "bad", "invalid_profile"),
+    ],
+)
+def test_invalid_origins_take_precedence_over_conflicting_counts(field, first, second, expected):
+    rows = [
+        {"calendarDate": str(DAY), field: origin, "movement": {"steps": {"value": value}}}
+        for value, origin in enumerate((first, second))
+    ]
+    counts, _, partial = probe._rows("summaries", json.dumps({"data": rows}), (DAY,))
+    assert counts[DAY] == (expected, None) and partial
 
 
 def test_summary_shape_and_duplicate_json_keys():

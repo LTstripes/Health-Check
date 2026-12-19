@@ -121,11 +121,14 @@ def _rows(method, raw, days):
             counts[day] = ("incomplete", None)
         elif len(origins) > 1 or len(profiles) > 1:
             counts[day] = ("identity_conflict", None)
-        elif len(values) > 1:
-            counts[day] = ("ambiguous", None)
         else:
             (source, accounts[day]), count = next(iter(values))
-            counts[day] = count if source in (None, "garmin") else (source, None)
+            if source not in (None, "garmin"):
+                counts[day] = (source, None)
+            elif len(values) > 1:
+                counts[day] = ("ambiguous", None)
+            else:
+                counts[day] = count
     incomplete |= any(state != "value" for state, _ in counts.values())
     return counts, accounts, incomplete
 
@@ -134,7 +137,10 @@ def _difference(cell, state, value, profile, origins):
     if state != "value" or cell.state != "value":
         return "unavailable"
     for evidence in cell.evidence:
-        source, old_profile = origins.get(evidence.content_hash, (None, None))
+        # The completed reader can skip originals received before its first midnight.
+        if evidence.content_hash not in origins:
+            return "unverified_origin"
+        source, old_profile = origins[evidence.content_hash]
         if source not in (None, "garmin") or (
             profile is not None and old_profile is not None and profile != old_profile
         ):
