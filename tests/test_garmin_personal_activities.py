@@ -135,6 +135,30 @@ def test_explicit_read_only_two_pages_local_bounds_and_no_raw_output(
     assert before == snapshot()
 
 
+def test_saved_repeated_original_one_current_projection(saved_database, run):
+    saved = save(saved_database, activity(), activity())
+    assert len(saved.records) == 1
+    report = run([activity()])
+    assert report["status"] == "preliminary_match" and len(report["comparisons"]) == 1
+    assert report["saved_repeats"] == 1 and report["repeats"] == 0
+
+
+@pytest.mark.parametrize(
+    ("changed", "error"),
+    [
+        ({"ownerId": OWNER + 1}, "identity_conflict"),
+        ({"source": "Fitbit"}, "foreign_source"),
+        ({"activityId": str(ID)}, "invalid_original"),
+        ({"hrTimeInZone_1": False}, "invalid_original"),
+        ({"duration": 600.002}, "invalid_original"),
+    ],
+)
+def test_saved_original_distinct_versions_stop_before_exchange(saved_database, run, changed, error):
+    raw = json.dumps([activity(), activity(**changed)]).encode()
+    save(saved_database, activity(), raw=raw)
+    assert run(code=1)["error"] == error
+
+
 def test_one_source_current_only_repeat_and_edit_on_next_read(saved_database, run):
     chosen = save(saved_database, activity(), activity(ID + 2, ownerId=9999))
     session, _ = saved_database

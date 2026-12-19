@@ -70,6 +70,11 @@ def _valid_id(value):
     return type(value) is int and 0 < value < 2**63
 
 
+def _version(row):
+    # Compare whole JSON items independently of key order, keeping true, 1 and "1" distinct.
+    return json.dumps(row, sort_keys=True)
+
+
 def _check_owner(row, owners, stage):
     source = row.get("source")
     owner = row.get("ownerId")
@@ -236,6 +241,7 @@ def _saved(profile, source_id, start, end, owners):
         ):
             metrics[metric.record_id].append(metric)
         saved = {}
+        repeats = 0
         originals = {}
         remaining = MAX_SAVED_BYTES
         for r, payload, artifact in records:
@@ -250,12 +256,14 @@ def _saved(profile, source_id, start, end, owners):
                 )
                 remaining -= artifact.byte_size
             matching = originals[r.raw_payload_id][key]
-            if len(matching) != 1:
+            # Persistence can fold identical activities into one current projection.
+            for item in matching:
+                _check_owner(item, owners, "saved")
+            if len({_version(item) for item in matching}) != 1:
                 raise PersonalError("saved", "invalid_original")
-            row = matching[0]
-            _check_owner(row, owners, "saved")
-            saved[int(key)] = _saved_fields(r, row, metrics[r.id])
-        return saved, undated
+            repeats += len(matching) - 1
+            saved[int(key)] = _saved_fields(r, matching[0], metrics[r.id])
+        return saved, undated, repeats
 
 
 def _personal(token, start, end, owners, report):
@@ -289,8 +297,7 @@ def _personal(token, start, end, owners, report):
                 raise PersonalError("activities", "outside_window")
             if key in previous:
                 raise PersonalError("activities", "page_overlap")
-            # Unlike Python equality, JSON distinguishes true from 1.
-            version = json.dumps(row, sort_keys=True)
+            version = _version(row)
             if key in rows:
                 if versions[key] != version:
                     ambiguous.add(key)
@@ -333,7 +340,7 @@ def compare(profile: Path, source_id: str | None = None) -> dict:
     start, end = today - timedelta(days=7), today - timedelta(days=1)
     owners = set()
     try:
-        saved, undated = _saved(profile, source_id, start, end, owners)
+        saved, undated, saved_repeats = _saved(profile, source_id, start, end, owners)
     except PersonalError:
         raise
     except Exception:
@@ -342,6 +349,7 @@ def compare(profile: Path, source_id: str | None = None) -> dict:
         "window": [start.isoformat(), end.isoformat()],
         "account_binding": "unverified",
         "undated_saved": len(undated),
+        "saved_repeats": saved_repeats,
         "list_requests": 0,
         "repeats": 0,
     }
