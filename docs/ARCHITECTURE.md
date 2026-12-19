@@ -603,6 +603,55 @@ no numerical comparison. Even equal eligible counts remain `preliminary_match`. 
 Personal responses supplied usable fields for the window, independently of numerical agreement.
 Exit 1 indicates a failed or partial retrieval or local error.
 
+### Garmin Personal API daily comparison (#667, stage 2a)
+
+Run `python -m healthcheck.garmin.personal_daily [--profile PATH] compare [--source-id ID]`
+explicitly. It shares the Personal key, exchange and transport limits above. The saved side
+uses one read-only SQLite snapshot and one Garmin source. Multiple sources require an exact
+ID before any exchange. The command never imports data or changes the profile. Keep its
+JSON report private. Seven completed Moscow days are fixed before the first request.
+
+After one successful exchange, issue up to ten GETs against the
+[Personal API schema](https://developer.garmin.com/gc-developer-program/personal/swagger-docs/).
+Record receipt time locally after each successful GET. A transport error stops further
+requests. A failed exchange leaves all ten `not_requested`. A malformed response is
+reported separately and cannot supply values.
+
+| Request | Personal field | Saved reader |
+| --- | --- | --- |
+| `/sleep-service/sleep/dailySleepSummariesByDate?startDate=…&endDate=…` | Flat array, `calendarDate`, `sleepTimeSeconds` excluding naps | Source sleep duration by wake date |
+| `/hrv-service/hrv/daily/{fromDate}/{toDate}` | `hrvSummaries[].calendarDate`, `weeklyAvg` in ms | Weekly snapshot via combined vitals |
+| `/wellness-service/wellness/bodyBattery/reports/daily?startDate=…&endDate=…` | `date`, maximum eligible `bodyBatteryValuesArray` level, no `chunks` | Body Battery daily maximum |
+| `/wellness-service/wellness/dailyHeartRate?date=…` × 7 | `calendarDate.localDate` must equal requested date, `restingHeartRate` in bpm | Saved RHR period via combined vitals |
+
+Only returned calendar dates identify days. Retain missing, null, invalid, zero, excluded
+and ambiguous states. Count identical duplicate rows. Reject conflicting rows, foreign
+sources, invalid profile keys and reused sleep IDs. The Personal scalar fields require
+nonnegative int32 values. Incompatible saved weekly averages remain visible without comparison.
+Check sleep duration against available GMT bounds and local wake date against the returned
+day. A reused ID on an undated or out-of-window row also blocks sleep comparison.
+Report saved exclusions by reason. Count missing wake dates only for records with a
+source-local date in the saved window. Missing bounds stay unverified. No device zone,
+sleep stages or intervals are inferred.
+For #541 only report availability of `lastNightAvg`, `baseline.balancedLow/balancedUpper`,
+`napTimeSeconds` and `dailyNapDTOS[].napTimeSec` on those responses.
+
+Body Battery needs unique named `timestamp` and `bodyBatteryLevel` columns with explicit,
+in-range integer indices. Epoch milliseconds and offset-aware ISO instants are provisional
+interpretations. Validate GMT and Local reporting limits as [start, end). Inconsistent
+bounds, out-of-window samples or reused instants across days block comparison. Without
+explicit limits, reject instants that cannot fall on the stated date at any civil offset
+from UTC−12 to UTC+14. Compare the observed maximum, usable sample
+count and UTC times of all maxima separately. One usable point is flagged. Coverage remains
+unknown even when maxima agree.
+
+Sleep and heart rate expose `userProfilePK`, HRV exposes `userProfilePk` on the envelope,
+and Body Battery has no declared profile field. Conflicting account hints anywhere in
+the replies block every comparison. Saved readers provide no cross-API account mapping.
+Even matching values stay preliminary. Exit 0 means the Personal window supplied usable
+values without a detected account conflict. Exit 1 indicates a failed, incomplete or
+conflicting read. No account or device equivalence has been established.
+
 <a id="google"></a>
 ## 3.9 Google records and acquisition contracts
 
@@ -1320,9 +1369,15 @@ stdout is refusal, not evidence.
 
 MCP loopback `/mcp` is stateless Streamable HTTP JSON initialize/ping/notifications/ tools/list/call,
 protocol 2025-06-18. First initialize may omit header; subsequent POST requires MCP-Protocol-Version.
-GET/DELETE 405, no batches/SSE/session store. Body cap 8 KiB; one read at a time, overlap 429
-evidence_busy. Entire serialized HTTP result including text/structuredContent/escaping is 2 MiB;
-oversize refuses, never splits/digest-only succeeds. Host localhost/127.0.0.1; Origin absent for server
+GET/DELETE 405, no batches/SSE/session store. Request body cap 8 KiB. One read at a time, overlap 429
+evidence_busy. The serialized UTF-8 HTTP response body is limited to 2 MiB by default, including
+legacy and weekly results and tool errors. Only a successful bound `read_assistant_period` call
+allows up to 7 MiB. Its packet stays within 2 MiB and its digest within 64 KiB. The complete payload
+appears once in `structuredContent` and once as JSON in `content[0].text`. Compact JSON already escapes
+control characters and preserves UTF-8, so quoting it for text adds at most one byte per byte of
+payload. Three times the packet and digest budgets leaves room for the frame, version, JSON-RPC
+wrapper and request id. The final check measures the actual body and rejects overflow in full.
+Host localhost/127.0.0.1. Origin absent for server
 clients or exact configured allowlist. No access/content logs/forwarded trust; no-store responses.
 
 Both Owner kinds require HEALTHCHECK_MCP_GATEWAY_TOKEN, at least 32 non-whitespace ASCII characters,
