@@ -484,6 +484,19 @@ null/invalid/zero.
 | Garmin Intensity Minutes (#541) | `daily_moderate_intensity_min` ← `$.moderateIntensityMinutes`, `daily_vigorous_intensity_min` ← `$.vigorousIntensityMinutes`, `intensity_minutes_goal` ← `$.intensityMinutesGoal`; daily_health only, unit `min`. Independent finite nonnegative numbers including zero; absent/null/invalid unavailable. The goal is Garmin's weekly goal reported on that date, not a daily target. No filling or derived stored metrics. |
 | HRV | Strict agreeing `hrvSummary.calendarDate`; `hrv_weekly_average_ms` is weekly/trailing snapshot, not daily HRV. |
 
+For one saved session on `/garmin/session` (#319), the page reads the selected Garmin Connect
+provider's current activity and its linked activity-list JSON in one database snapshot.
+It checks the original's size (up to 5 MiB), SHA-256, activity ID, local start, sport and
+agreement with the saved total. Identical repeats count once. A conflicting version or
+unverified original withholds the breakdown. A correction follows the current record only.
+For the list fields checked against Garmin Connect and Personal, display active kcal as
+`calories - bmrCalories` and resting kcal as `bmrCalories` only for finite numbers with
+`0 ≤ bmrCalories ≤ calories`. Subtract before rounding, without adjusting pauses or daily totals.
+Independently display each nonnegative finite `hrTimeInZone_1` through `hrTimeInZone_5`
+in minutes and seconds, retaining fractional seconds until display. Preserve zero, missing and
+invalid values separately. Infer no residual time or thresholds. These page-only values stay
+outside the typed session, its hash, comparisons and exports. No replay or network read.
+
 Daily-health shape eligibility omits absent energy/Intensity Minutes placeholders when
 `hrvSummary` is present, and absent HRV placeholders otherwise. Explicit leaves in mixed or
 legacy alias payloads retain their value/null/invalid state and provenance; shared daily
@@ -496,7 +509,7 @@ No daily energy alias, subtraction, proration or fallback is permitted. Owner de
 accept Garmin's `*Kilocalories` naming as kcal and present these daily values as
 «оценка Garmin», «по данным Garmin». This is a product decision, not independently proven units.
 `wellness*`, `burned*`, `restingCaloriesFromActivity`, consumed/remaining/goal fields and Google
-energy are excluded. Session energy remains pending and retains native `unit=None`.
+energy are excluded. Session energy retains native `unit=None` in storage and comparisons.
 Overview averages each metric only across its own days with values, over the page's completed
 window. Statistics uses the same 7/30-day selection as Steps (independent of all-history Steps).
 Readers use one selected Garmin source, current daily-summary projections and provider calendar
@@ -633,7 +646,7 @@ reported separately and cannot supply values.
 | `/sleep-service/sleep/dailySleepSummariesByDate?startDate=…&endDate=…` | Flat array, `calendarDate`, `sleepTimeSeconds` excluding naps | Source sleep duration by wake date |
 | `/hrv-service/hrv/daily/{fromDate}/{toDate}` | `hrvSummaries[].calendarDate`, `weeklyAvg` in ms | Weekly snapshot via combined vitals |
 | `/wellness-service/wellness/bodyBattery/reports/daily?startDate=…&endDate=…` | `date`, maximum eligible `bodyBatteryValuesArray` level, no `chunks` | Body Battery daily maximum |
-| `/wellness-service/wellness/dailyHeartRate?date=…` × 7 | `calendarDate.localDate` must equal requested date, `restingHeartRate` in bpm | Saved RHR period via combined vitals |
+| `/wellness-service/wellness/dailyHeartRate?date=…` × 7 | `calendarDate` or `calendarDate.localDate` must match the requested day as `YYYY-MM-DD`, `restingHeartRate` in bpm | Saved RHR period via combined vitals |
 
 Only returned calendar dates identify days. Retain missing, null, invalid, zero, excluded
 and ambiguous states. Count identical duplicate rows. Reject conflicting rows, foreign
@@ -649,12 +662,15 @@ For #541 only report availability of `lastNightAvg`, `baseline.balancedLow/balan
 
 Body Battery needs unique named `timestamp` and `bodyBatteryLevel` columns with explicit,
 in-range integer indices. Epoch milliseconds and offset-aware ISO instants are provisional
-interpretations. Validate GMT and Local reporting limits as [start, end). Inconsistent
+interpretations. Only Body Battery `startTimestampGMT` and `endTimestampGMT` also accept
+`YYYY-MM-DDTHH:MM:SS` with a decimal point and 1–6 fractional digits as UTC without an
+explicit offset. Local limits retain wall time, including next midnight as an exclusive
+end. Never infer a zone for sample timestamps. Validate both limits as [start, end). Inconsistent
 bounds, out-of-window samples or reused instants across days block comparison. Without
 explicit limits, reject instants that cannot fall on the stated date at any civil offset
 from UTC−12 to UTC+14. Compare the observed maximum, usable sample
 count and UTC times of all maxima separately. One usable point is flagged. Coverage remains
-unknown even when maxima agree.
+unknown even when maxima agree. The observed maximum need not be the full-day peak.
 
 Sleep and heart rate expose `userProfilePK`, HRV exposes `userProfilePk` on the envelope,
 and Body Battery has no declared profile field. Conflicting account hints anywhere in
