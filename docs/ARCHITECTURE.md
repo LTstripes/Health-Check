@@ -63,7 +63,7 @@ acquisition and dashboard. No required Redis/Celery/Kafka/Postgres/container or 
 infrastructure.
 
 ```text
-provider / image / document / optional openScale webhook
+provider / image / document
   -> immutable artifacts and acquisition observations
   -> provider-specific typed current records
   -> canonical references and deterministic analytics
@@ -75,10 +75,9 @@ generic default; actual roles belong in [machine layout](OWNER_OPERATIONS.md#mac
 can create/migrate its selected profile and is not a read-only diagnostic. Code updates do not refresh
 restored copies. Copied real data remains real, excluded from fixtures/CI.
 
-UI/read/import defaults to `127.0.0.1` with Host/Origin protections. A separate ingest-only app exposes
-`GET /healthz` and authenticated `POST /api/ingest/openscale`, without product/read/admin routes.
-Independent port/credential/transport policy applies. HTTPS/encrypted overlay is preferred; plaintext
-trusted-LAN ingest requires explicit opt-in/confidentiality warning. Public exposure is unsupported.
+UI/read/import defaults to `127.0.0.1` with Host/Origin protections. `GET /healthz` reports UI
+liveness. Public exposure is unsupported. Neither UI mode accepts openScale requests.
+The separate ingest listener, its credentials and its bind options are retired.
 
 <a id="home-server"></a>
 ### Optional single-owner home server
@@ -109,7 +108,8 @@ an installed home-server setup.
 
 Read, ingest, Context/import write and admin are distinct capabilities. OS/user controls protect local
 files. MIT core retains donor attribution/license obligations. openScale/openScale-sync are external GPL
-programs connected through data contracts; AGPL VitaSync and unlicensed `garmin_ai` are reference-only.
+programs referenced by historical records. AGPL VitaSync and unlicensed
+`garmin_ai` are reference-only.
 
 | Version | Where used | Preserves | Limitations |
 | --- | --- | --- | --- |
@@ -419,21 +419,15 @@ Coverage retains unique dates, cadence bins, oldest/latest/freshness/longest gap
 breakdown/states. Trend/slope gates are independent. No interpolated measurement date or manufactured
 confidence interval.
 
-### Optional openScale webhook
+### Historical openScale records
 
-Compatibility target: openScale-sync `32e38651cf78bbf230e33d17abb00b147130f305`. Events
-`insert | update | delete | clear | test`; item `id`, `userId`, `username`, `date`, convenience fields,
-optional `values[]`; batch `measurements[]`. Values retain `key`, `name`, `unit`, `isDerived`, optional
-numeric `value`/`text`. Authoritative `values[]` prevents missing convenience zeros becoming
-measurements. Unknown fields stay raw.
-
-Authorization is forwarded verbatim: narrow rotatable Bearer credential, distinct stable sender
-`source_instance_id` UUID. Insert/update key `(source_instance_id, userId, id)`; delete fallback
-`(source_instance_id, userId, measured_at)`; semantic fallback includes source/
-user/time/metrics/algorithm/configuration, not hash alone. Rotation cannot fork identity. Malformed
-envelope/auth returns non-2xx/no acknowledged batch. Mixed valid batches store raw once, process item
-savepoints, durably retain valid and quarantined failures before 2xx. Lost-ACK retry converges.
-Delete/clear retain tombstones/recompute canonical without deleting raw history.
+[#671](https://github.com/LTstripes/Health-Check/issues/671) retires the openScale-sync receiver.
+New S400 measurements use the Xiaomi Home screenshot confirmation flow. Stored `webhook` evidence
+retains the original source instance, events, raw payloads, revisions, quarantine states and
+tombstones. Reads and profile backup/restore preserve measurement identity, provenance and
+composition compatibility groups. No migration, replay or conversion to photo evidence is required.
+The [former contract](https://github.com/LTstripes/Health-Check/blob/8565f5a87386f378a87f5d5a633c7dd797a3bf23/docs/ARCHITECTURE.md#optional-openscale-webhook)
+documents the original sender and event semantics.
 
 | Version | Where used | Preserves | Limitations |
 | --- | --- | --- | --- |
@@ -441,7 +435,7 @@ Delete/clear retain tombstones/recompute canonical without deleting raw history.
 | `r01-photo-v1` | Extraction schema | Groups/candidates | Not confirmation. |
 | `r01-xiaomi-s400-v1` | Vision prompt | Xiaomi instructions | No invented confidence/time. |
 | `owner-weight-screenshot-import-v1` | Owner adapter | Sidecar/replay/confirmation | Review outside narrow gate. |
-| `r01-openscale-contract-v1` | Webhook | Sender/item field semantics | External transport. |
+| `r01-openscale-contract-v1` | Historical records | Sender/item field semantics | Receiver retired. |
 
 <a id="garmin"></a>
 ## 3.8 Garmin records, capability and native metrics
@@ -1112,7 +1106,7 @@ and remain keyboard accessible without JS.
 | `/api/import-events/{event_id}/reprocess` | Explicit retained-photo reprocessing POST. |
 | `/api/imports/saved-sleep`, `/api/imports/saved-rhr` | Bounded saved latest observations. |
 | `/api/analysis-export/sources`, `/api/analysis-export` | Source GET, explicit bounded download POST. |
-| `/healthz`, `/login`, `/logout` | Health and home-server authentication; listener separation in 3.2. |
+| `/healthz`, `/login`, `/logout` | UI liveness and home-server authentication (3.2). |
 
 Overview detail `period_at` pins an aware selected instant: original civil date anchors rolling
 controls, Moscow date completed days, while evaluation stays current. Source changes/Back/Reload

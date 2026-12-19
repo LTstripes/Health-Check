@@ -25,21 +25,13 @@ class _HttpResult:
 def run_smoke(
     *,
     ui_url: str = "http://127.0.0.1:8120",
-    ingest_url: str | None = None,
     timeout: float = 3.0,
 ) -> list[SmokeResult]:
     """Run deterministic status/shape probes without printing response bodies."""
 
     results: list[SmokeResult] = []
     ui_base = ui_url.rstrip("/")
-    _check_health(
-        results,
-        ui_base,
-        "/healthz",
-        expected_service="loopback-ui",
-        display_path="/healthz",
-        timeout=timeout,
-    )
+    _check_health(results, ui_base, timeout=timeout)
     _check_html(results, ui_base, "/", timeout=timeout)
     _check_weight_api(
         results,
@@ -55,39 +47,12 @@ def run_smoke(
         required=("trend", "latest_composition", "coverage"),
         timeout=timeout,
     )
-    _check_status(
-        results,
-        ui_base,
-        "/api/ingest/openscale",
-        method="POST",
-        expected=404,
-        timeout=timeout,
-    )
-
-    if ingest_url is None:
-        results.append(SmokeResult("SKIP", "/ingest/healthz", "ingest URL not supplied"))
-        results.append(SmokeResult("SKIP", "/ingest route isolation", "ingest URL not supplied"))
+    path = "/api/ingest/openscale"
+    response = _request(ui_base + path, method="POST", timeout=timeout)
+    if response.status_code == 404:
+        results.append(SmokeResult("PASS", path, "route returned HTTP 404"))
     else:
-        ingest_base = ingest_url.rstrip("/")
-        _check_health(
-            results,
-            ingest_base,
-            "/healthz",
-            expected_service="ingest",
-            display_path="/ingest/healthz",
-            timeout=timeout,
-        )
-        for path in ("/", "/api/weight/series", "/static/dashboard.js"):
-            _check_status(
-                results,
-                ingest_base,
-                path,
-                method="GET",
-                expected=404,
-                display_path=f"/ingest{path}",
-                timeout=timeout,
-            )
-
+        _append_http_failure(results, path, response, expected="HTTP 404")
     return results
 
 
@@ -101,32 +66,25 @@ def format_smoke_results(results: list[SmokeResult]) -> str:
     return "\n".join(lines)
 
 
-def _check_health(
-    results: list[SmokeResult],
-    base: str,
-    path: str,
-    *,
-    expected_service: str,
-    display_path: str,
-    timeout: float,
-) -> None:
+def _check_health(results: list[SmokeResult], base: str, *, timeout: float) -> None:
+    path = "/healthz"
     response = _request(base + path, timeout=timeout)
     if response.status_code != 200:
-        _append_http_failure(results, display_path, response, expected="HTTP 200")
+        _append_http_failure(results, path, response, expected="HTTP 200")
         return
     try:
         payload = json.loads(response.body)
     except (UnicodeDecodeError, ValueError):
-        results.append(SmokeResult("FAIL", display_path, "invalid JSON"))
+        results.append(SmokeResult("FAIL", path, "invalid JSON"))
         return
     if (
         not isinstance(payload, dict)
         or payload.get("status") != "ok"
-        or payload.get("service") != expected_service
+        or payload.get("service") != "loopback-ui"
     ):
-        results.append(SmokeResult("FAIL", display_path, "unexpected health response"))
+        results.append(SmokeResult("FAIL", path, "unexpected health response"))
         return
-    results.append(SmokeResult("PASS", display_path, "service ready"))
+    results.append(SmokeResult("PASS", path, "service ready"))
 
 
 def _check_html(results: list[SmokeResult], base: str, path: str, *, timeout: float) -> None:
@@ -162,24 +120,6 @@ def _check_weight_api(
     results.append(SmokeResult("PASS", path, "API shape valid"))
 
 
-def _check_status(
-    results: list[SmokeResult],
-    base: str,
-    path: str,
-    *,
-    method: str,
-    expected: int,
-    display_path: str | None = None,
-    timeout: float,
-) -> None:
-    response = _request(base + path, method=method, timeout=timeout)
-    result_path = display_path or path
-    if response.status_code == expected:
-        results.append(SmokeResult("PASS", result_path, f"route returned HTTP {expected}"))
-    else:
-        _append_http_failure(results, result_path, response, expected=f"HTTP {expected}")
-
-
 def _append_http_failure(
     results: list[SmokeResult], path: str, response: _HttpResult, *, expected: str
 ) -> None:
@@ -193,6 +133,9 @@ def _append_http_failure(
 
 def _request(url: str, *, method: str = "GET", timeout: float) -> _HttpResult:
     request = Request(url, method=method)
+    if method == "POST":
+        # Exercise routing behind the ordinary same-origin guard.
+        request.add_header("Origin", f"{request.type}://{request.host}")
     try:
         with urlopen(request, timeout=timeout) as response:
             return _HttpResult(

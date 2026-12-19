@@ -10,9 +10,11 @@
 ## Есть
 
 - Xiaomi Home/S400: импорт скриншотов, оригиналы, кандидаты/подтверждение,
-  исправления и история веса/состава тела с разделением методов; openScale —
-  отдельный совместимый вход ([#229](https://github.com/LTstripes/Health-Check/issues/229),
-  [#240](https://github.com/LTstripes/Health-Check/issues/240)).
+  исправления и история веса/состава тела с разделением методов
+  ([#229](https://github.com/LTstripes/Health-Check/issues/229),
+  [#240](https://github.com/LTstripes/Health-Check/issues/240)). Вход openScale выведен
+  из эксплуатации. Старые записи сохранили сведения об источнике и методе измерения
+  ([#671](https://github.com/LTstripes/Health-Check/issues/671)).
 - Garmin/Google: сохранённые типизированные данные, ограниченные sync/backfill,
   история исправлений, диагностика источников. Отдельно реализованы
   [Google Steps](GOOGLE_STEPS_ACQUISITION.md) и [exercise import](GOOGLE_EXERCISE_IMPORT.md).
@@ -80,6 +82,10 @@
 
 <a id="history"></a>
 ## История
+
+19.12.2026 в `main` вошёл [PR #674](https://github.com/LTstripes/Health-Check/pull/674).
+Из «Обзора» убрали скрытый недельный предпросмотр и повторную обработку шагов Google.
+Старые ссылки открывают прежний «Обзор», недельный дайджест сохранён.
 
 Предыдущий релиз `38a4f57f` сократил число обращений к базе при открытии «Обзора»
 на 57 за каждый из проверенных периодов. [Замеры предыдущего релиза](https://github.com/LTstripes/Health-Check/blob/0e97bc2a4960aa5c55a6e105cecffe06a07cd6a0/docs/PROJECT_WIKI.md#установлено)

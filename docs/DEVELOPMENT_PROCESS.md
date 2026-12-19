@@ -381,7 +381,8 @@ The five jobs are:
 - `windows-smoke`: locked sync; explicit bootstrap/demo, Garmin auth (including
   native DPAPI), Google protection and timezone tests; Windows PowerShell 5.1
   workspace cleanup/relocation regressions; synthetic CLI prepare/seed and
-  loopback UI/ingest smoke. Only the directly launched server processes are stopped.
+  loopback UI smoke. The old listener command must fail before startup and the retired
+  webhook must return 404 with a valid Origin. Only the launched UI process is stopped.
 - `checks`: always runs and is the required status name. It requires `changes`
   success and all three product jobs to succeed, or to be skipped for docs-only.
   Failed, cancelled or unexpected skipped jobs fail the gate.
@@ -890,8 +891,8 @@ a disposable checkout is not an Ops install.
 | [`fettle`](https://github.com/Deekshith-Dade/fettle/tree/82929df268124f0a3470b180adbbbeb0802d03cd) | `82929df268124f0a3470b180adbbbeb0802d03cd` | MIT | **Selective donor** for Google Health v4 registry/client/sync/sleep/test patterns. No module-level direct reuse approved. |
 | [`healthquery`](https://github.com/nikira-studio/healthquery/tree/f175148f67cb954fc4db2e026e497984dfccac29) | `f175148f67cb954fc4db2e026e497984dfccac29` | MIT | **Selective pattern donor** for raw batch replay, migrations and typed MCP shapes; reject its generic SQL/capability boundary. |
 | [`garmin_ai`](https://github.com/TolmachevKirill/garmin_ai/tree/ca6d298cc4a7e4e95e036c76dce69d211a47aeee) | `ca6d298cc4a7e4e95e036c76dce69d211a47aeee` | **UNVERIFIED**: no LICENSE/COPYING in reviewed tree | **REFERENCE ONLY**; no code copying. |
-| [`openScale`](https://github.com/oliexdev/openScale/tree/6613db5838e4674a19652441073f82b3ee3d7009) | `6613db5838e4674a19652441073f82b3ee3d7009`; stable S400 code also in `v3.1.2` | GPL-3.0 | **EXTERNAL Android component**; use its BLE/output boundary, copy no code into core. Current upstream has moved to an identity-based API-v3 measurement model; re-audit before future Xiaomi ingest changes. |
-| [`openScale-sync`](https://github.com/oliexdev/openScale-sync/tree/32e38651cf78bbf230e33d17abb00b147130f305) | `32e38651cf78bbf230e33d17abb00b147130f305` | GPL-3.0 | **EXTERNAL Android component**; implement/maintain a compatible generic-webhook receiver contract, but re-audit current API-v3 identity semantics before changing the released R01 path. |
+| [`openScale`](https://github.com/oliexdev/openScale/tree/6613db5838e4674a19652441073f82b3ee3d7009) | `6613db5838e4674a19652441073f82b3ee3d7009`; stable S400 code also in `v3.1.2` | GPL-3.0 | **Historical Android source.** Preserve recorded algorithm identity. Copy no code into core. |
+| [`openScale-sync`](https://github.com/oliexdev/openScale-sync/tree/32e38651cf78bbf230e33d17abb00b147130f305) | `32e38651cf78bbf230e33d17abb00b147130f305` | GPL-3.0 | **Historical sender.** The receiver was retired in [#671](https://github.com/LTstripes/Health-Check/issues/671). Keep stored evidence readable. |
 | [`open-wearables`](https://github.com/the-momentum/open-wearables/tree/72351e24de045e87da4fe4fd86142494e304e17b) | `72351e24de045e87da4fe4fd86142494e304e17b` | MIT | **ARCHITECTURE/SELECTIVE PATTERN**: typed MCP-over-API, provider registry/chunking, sync diagnostics; reject SaaS infrastructure and unsafe derived math. Current upstream observations are secondary evidence only. |
 | [`haelan`](https://github.com/bardesss/haelan/tree/89d512115acc9b1529a6380399a0d451556da0b1) | `89d512115acc9b1529a6380399a0d451556da0b1` (`1.6.0`) | **AGPL-3.0** | **REFERENCE ONLY / NO CODE COPYING**: adversarial Google Health v4 observations; raw/cache/derived rebuild patterns; correction/rederive; bounded shared query layer; source-staleness idea. |
 | [`VitaSync`](https://github.com/biosync-io/vitasync/tree/f299cd134edea8effca9ac52436fc83d439792b6) | `f299cd134edea8effca9ac52436fc83d439792b6` | AGPL-3.0 | **REFERENCE ONLY**; do not copy. Product/infrastructure mismatch. |
@@ -1303,7 +1304,7 @@ Required suites:
 - configuration/runtime-directory isolation on Windows-compatible paths;
 - synthetic photo batch, extractor contract, per-field normalization, edit/reject/confirm, and reprocessing;
 - exact-image and semantic-record idempotency;
-- pinned openScale-sync webhook contract fixture, listener route isolation, auth/secret rotation with stable sender identity, unknown fields, malformed envelope, mixed valid/invalid batch, out-of-order replay, lost-response duplicate retry, and transaction failure;
+- historical openScale provenance and separate composition groups after profile backup/restore, rejection of retired listener commands and absence of the webhook in both UI modes;
 - algorithm-provenance and incompatible-series rejection;
 - canonical selection-run determinism/input-snapshot hash under input reordering, failed-run behavior, and rule/input version change;
 - time-aware EWMA with irregular gaps and same-day medians;

@@ -44,8 +44,8 @@ from healthcheck.ingestion.photo.synthetic import (
     six_month_synthetic_batch,
     weigh_in_payload,
 )
+from healthcheck.profile_backup import create_backup, restore_profile, verify_backup
 from healthcheck.runtime import prepare_runtime
-from healthcheck.web.ingest_app import create_ingest_app
 from healthcheck.web.ui_app import create_ui_app
 
 
@@ -442,20 +442,22 @@ def test_incompatible_composition_groups_are_separated(tmp_path):
         assert "происхождение доступны в общей таблице" in page.text
         assert "xiaomi-home-unknown" in page.text
         assert "openscale-brozek" in page.text
-    del settings
+        assert {
+            (p["provenance"]["provider_code"], p["provenance"]["input_method"])
+            for p in series["raw_points"]
+        } == {("openscale", "webhook"), ("xiaomi_home", "photo_import")}
 
-
-def test_ingest_listener_does_not_expose_dashboard_or_import_routes(tmp_path):
-    settings = Settings(data_dir=tmp_path / "runtime")
-    ingest, _ = create_ingest_app(settings)
-    ui, _ = create_ui_app(settings, photo_extractor=FakeImageMeasurementExtractor())
-    with TestClient(ingest) as client:
-        assert client.get("/healthz").json() == {"status": "ok", "service": "ingest"}
-        assert client.get("/api/ingest/openscale").status_code == 405
-        # Without configured credentials the route exists but fails closed.
-        assert client.post("/api/ingest/openscale", content=b"{}").status_code in {401, 503}
-    with TestClient(ui, base_url="http://127.0.0.1:8120") as client:
-        assert client.get("/healthz").json() == {"status": "ok", "service": "loopback-ui"}
+    archive = tmp_path / "mixed.zip"
+    target = tmp_path / "restored"
+    create_backup(settings.data_dir, archive)
+    verify_backup(archive)
+    restore_profile(archive, target)
+    restored, _ = create_ui_app(Settings(data_dir=target))
+    with TestClient(restored, base_url="http://127.0.0.1:8120") as client:
+        reread = client.get("/api/weight/series").json()
+        assert reread["raw_points"] == series["raw_points"]
+        assert reread["composition_by_group"] == groups
+        assert reread["algorithm_boundary"]["present"] is True
 
 
 def test_safe_error_pages_do_not_leak_sql_or_payloads(tmp_path):

@@ -727,8 +727,7 @@ class Runtime:
         b = read_json(release["ui_binding"])
         require(not (Path(release["ui_binding"]).parent / b["receipt"]).exists(),
                 "ui_startup_receipt_exists")
-        env = dict(os.environ, HEALTHCHECK_DATA_DIR=self.config["profile"],
-                   HEALTHCHECK_INGEST_ENABLED="false")
+        env = dict(os.environ, HEALTHCHECK_DATA_DIR=self.config["profile"])
         occupied = {p["LocalPort"] for p in self.processes.inventory()["listeners"]}
         require(not occupied.intersection((self.config.get("ui_port", 8120),
                                            self.config.get("mcp_port", 8787))),
