@@ -726,6 +726,25 @@ Disable keeps all versions, prevents exchange and directs reads back to the save
 application. Enable resumes the same binding. No Steps results, main database, UI,
 regular collection or scheduling changes occur here. Keep the output private.
 
+#### Separate SpO2 pilot in Test (#667)
+
+Use the same CLI with `--spo2` before each action. For example,
+`python -m $vitals --profile $TestProfile --spo2 enable` enables only SpO2.
+The same flag selects its `import`, `read --date $Day` and `disable` actions.
+The flag selects a separate file `personal_spo2_pilot.json` with its own mode,
+versions and last success. Existing commands continue to operate on the three
+original streams. Neither disable action deletes history or changes the other file.
+
+One exchange and seven GETs to
+`/wellness-service/wellness/daily/spo2acclimation/{calendarDate}` must confirm
+the requested dates and bound profile. Preserve `averageSpO2` and
+`lastSevenDaysAvgSpO2` independently, including explicit nulls. Read timestamp and
+`spo2Level` from the hourly descriptors, ignoring the environment column.
+Require a complete hourly grid from local midnight to the next midnight under
+the supplied GMT bounds. A null slot is a gap. A missing slot rejects the window.
+Percentages must be within 0–100. Single readings and sleep series stay outside
+this pilot. No scheduled jobs are added.
+
 ### Garmin Personal API daily comparison (#667, stage 2a)
 
 Run `python -m healthcheck.garmin.personal_daily [--profile PATH] compare [--source-id ID]`
