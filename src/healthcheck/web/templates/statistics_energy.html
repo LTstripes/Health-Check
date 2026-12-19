@@ -2,6 +2,7 @@
 {% if energy %}
 <section class="statistics-energy" data-statistics-energy aria-labelledby="daily-energy-title">
   <h2 id="daily-energy-title">Калории · оценка Garmin</h2>
+  {% if shifted_to_yesterday %}<p class="muted">Только завершённые дни по Москве.</p>{% endif %}
   <div class="statistics-energy-layout">
     <dl class="statistics-energy-summary">
       {% if not energy.summary.total.count and not energy.summary.active.count and not energy.summary.bmr.count %}
