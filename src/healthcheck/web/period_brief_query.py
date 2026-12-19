@@ -145,6 +145,7 @@ class PeriodBriefService:
             sources[code] = {
                 "state": cell["state"],
                 "source_id": cell["source_selection"]["selected_source_id"],
+                "source_selection": cell["source_selection"],
                 "eligible_nights": cell["aggregation"]["eligible_count"],
                 "last_eligible_date": cell["effective_dates"]["max_observed"],
                 "mean_duration_seconds": cell["aggregation"]["value"],

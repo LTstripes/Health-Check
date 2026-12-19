@@ -1,4 +1,4 @@
-"""Deterministic period brief v1 — evidence packet + thin rendering (#119).
+"""Deterministic period brief v3 — evidence packet + thin rendering (#119).
 
 Assembles one versioned evidence packet over existing analytics contracts.
 Does not reimplement weight/sleep/activity/coverage formulas. Renderers must
@@ -392,8 +392,14 @@ def _sleep_section(
         else:
             state = "unknown"
     primary_state = state
-    if any((item.get("sleep") or {}).get("eligible_nights") for item in source_dq):
+    sources = [item["sleep"] for item in source_dq if item.get("sleep")]
+    if any(source.get("eligible_nights") for source in sources):
         state = "present"
+    elif not usable_nights and any(
+        source.get("state") in {"selection_required", "search_incomplete", "window_limit_exceeded"}
+        for source in sources
+    ):
+        state = "unknown"
     facts: list[dict[str, Any]] = []
     for metric in primary_metrics:
         code = str(metric.get("metric_code") or "")
@@ -1083,11 +1089,15 @@ def render_period_brief_text(packet: Mapping[str, Any]) -> str:
                 sleep = source.get("sleep")
                 if sleep:
                     value = sleep.get("mean_duration_seconds")
-                    summary = (
-                        f"{value:g} seconds, {sleep['eligible_nights']} nights, "
-                        f"last {sleep['last_eligible_date']}" if value is not None
-                        else "no eligible duration"
-                    )
+                    if value is not None:
+                        summary = (
+                            f"{value:g} seconds, {sleep['eligible_nights']} nights, "
+                            f"last {sleep['last_eligible_date']}"
+                        )
+                    elif sleep.get("state") == "no_eligible_values":
+                        summary = "no eligible duration"
+                    else:
+                        summary = "duration undetermined"
                     lines.append(f"- {source['provider_code']}: {summary} [{sleep.get('state')}]")
         lines.append("")
     lines.append("## notable_changes")

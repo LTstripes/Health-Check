@@ -681,7 +681,9 @@ The current timeline, independent source pages and assistant exports have no dep
 Period Brief v3 and its text renderer use the Statistics sleep reader for each source over the
 requested period (at most 366 days, otherwise an explicit limit state). Each sleep coverage entry
 retains the exact selected source ID, eligible night count, mean duration in seconds, exclusions
-and latest eligible wake date. The provider-wide sync and coverage state remains separate.
+and latest eligible wake date. Selection options keep exclusions by source ID, including nap-only
+nights. Without usable values, an unresolved selection or incomplete search keeps the overall sleep
+state unknown even when Garmin has confirmed an empty period. Provider-wide sync remains separate.
 The Garmin baseline keeps its own 180-day cap. A Google-only period can contain sleep evidence
 without any Garmin baseline. The packet hash covers these per-source observations.
 The former Agreement groups, thresholds, claims and notes have been retired.

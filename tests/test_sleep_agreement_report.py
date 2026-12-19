@@ -24,7 +24,7 @@ from healthcheck.web.ui_app import create_ui_app
 from test_sleep_metrics import projection_database as projection_database
 
 
-def legacy_run(session, previous=None):
+def legacy_run(session, previous=None, *, fault=None):
     """Small self-contained legacy snapshot with no live Garmin/Google records."""
     rules = session.get(AgreementRuleSet, "legacy")
     if not rules:
@@ -35,32 +35,41 @@ def legacy_run(session, previous=None):
         session.add(rules)
         session.flush()
     day = date(2099, 1, 2)
-    ids = dict(garmin_record_id="g", google_record_id="f",
-               garmin_source_id="watch", google_source_id="band")
-    pair = dict(**ids, cohort="device_pair", source_class="fitbit_device",
-                wake_date=day.isoformat())
+    pairs = [
+        dict(garmin_record_id=f"g{n}", google_record_id=f"f{n}",
+             garmin_source_id="watch", google_source_id="band",
+             cohort="device_pair", source_class="fitbit_device", wake_date=f"2099-01-0{n}")
+        for n in (2, 3)
+    ]
     exclusion = dict(cohort="family_pair", wake_date=day.isoformat(),
-                     reason="missing_google_main", garmin_record_ids=["g"],
+                     reason="missing_google_main", garmin_record_ids=["g2"],
                      google_record_ids=[], details={})
     code = "sleep_duration_asleep_seconds"
-    provenance = {"status": "complete", "normalization_fingerprint": digest(ids)}
+    provenance = {"status": "complete", "normalization_fingerprint": digest(pairs)}
     side = dict(state="value", unit="seconds", eligible=True,
                 evidence={"normalization_provenance": provenance})
     fields = dict(variant="STAGES", status="comparable",
                   difference=-120 if previous else -60, difference_unit="seconds")
-    manifest = dict(**fields, metric_definition={"metric_code": code},
-                    garmin=dict(**side, record_id="g", provider="garmin", value=28800),
-                    google=dict(**side, record_id="f", provider="google",
-                                value=28680 if previous else 28740))
-    manifest["manifest_hash"] = digest(manifest)
-    coverage = dict(metric_code=code, variant="STAGES", comparable_count=1,
+    manifests, projections = [], []
+    for index, pair in enumerate(pairs):
+        seconds = 28800 if index == 0 else 25200
+        garmin = dict(**side, record_id=pair["garmin_record_id"], provider="garmin", value=seconds)
+        google = dict(**side, record_id=pair["google_record_id"], provider="google",
+                      value=seconds + fields["difference"])
+        manifest = dict(**fields, metric_definition={"metric_code": code},
+                        pair=pairs[1 - index] if fault == "manifest_pair" else pair,
+                        garmin=garmin, google=google)
+        manifest["manifest_hash"] = digest(manifest)
+        manifests.append(manifest)
+        projections.append(dict(**fields, metric_code=code, pair=pair, garmin=garmin,
+                                google=google, input_manifest_hash=manifest["manifest_hash"]))
+    coverage = dict(metric_code=code, variant="STAGES", comparable_count=2,
                     excluded_count=0, unavailable_count=0)
     projection = dict(
         contract_version="v3", rule_version="v3", algorithm="v3", query={},
-        pairing={"pairs": [pair], "exclusions": [exclusion]},
+        pairing={"pairs": pairs, "exclusions": [exclusion]},
         metric_definitions=[manifest["metric_definition"]], excluded_metric_codes=[],
-        projections=[dict(**fields, metric_code=code, pair=pair)],
-        frozen_inputs=[manifest], coverage=[coverage],
+        projections=projections, frozen_inputs=manifests, coverage=[coverage],
     )
     projection["result_hash"] = digest(projection)
     snapshot = dict(
@@ -79,30 +88,38 @@ def legacy_run(session, previous=None):
     session.add(run)
     session.flush()
     key = dict(run_id=run.id, ordinal=0)
-    stored_pair = AgreementRunPair(
-        **key, **ids, wake_date=day, pair_key="synthetic", cohort=pair["cohort"],
-        source_class=pair["source_class"], eligibility_json="{}", pair_json=dump(pair),
-    )
-    session.add(stored_pair)
-    session.flush()
     session.add_all([
         AgreementRunExclusion(
             **key, wake_date=day, cohort=exclusion["cohort"], reason=exclusion["reason"],
-            garmin_record_ids_json='["g"]', google_record_ids_json="[]", details_json="{}",
+            garmin_record_ids_json='["g2"]', google_record_ids_json="[]", details_json="{}",
             exclusion_json=dump(exclusion),
-        ),
-        AgreementMetricResult(
-            **key, pair_id=stored_pair.id, metric_code=code, variant="STAGES",
-            variant_key="STAGES", status="comparable", comparable=True,
-            difference_number=fields["difference"], difference_unit="seconds",
-            garmin_json=dump(manifest["garmin"]), google_json=dump(manifest["google"]),
-            manifest_json=dump(manifest), manifest_hash=manifest["manifest_hash"],
         ),
         AgreementCoverage(**key, **coverage, variant_key="STAGES", coverage_json=dump(coverage)),
     ])
+    for index, pair in enumerate(pairs):
+        pair_key = ":".join(pair[k] for k in (
+            "wake_date", "cohort", "garmin_record_id", "google_record_id"))
+        stored_pair = AgreementRunPair(
+            run_id=run.id, ordinal=index, pair_key=pair_key + ("!" if fault == "key" else ""),
+            **{**pair, "wake_date": date.fromisoformat(pair["wake_date"])},
+            eligibility_json="{}", pair_json=dump(pair),
+        )
+        session.add(stored_pair)
+        session.flush()
+        # A storage error can transpose both sides and their valid hashes while
+        # the ordinal, pair reference, metric and difference remain untouched.
+        manifest = manifests[1 - index] if fault == "swap" else manifests[index]
+        session.add(AgreementMetricResult(
+            run_id=run.id, ordinal=index, pair_id=stored_pair.id, metric_code=code,
+            variant="STAGES", variant_key="STAGES", status="comparable", comparable=True,
+            difference_number=fields["difference"], difference_unit="seconds",
+            garmin_json=dump(manifest["garmin"]), google_json=dump(manifest["google"]),
+            manifest_json=dump(manifest), manifest_hash=manifest["manifest_hash"],
+        ))
     session.flush()
     run.status, run.completed_at = "succeeded", datetime.now(UTC)
-    run.pair_count = run.metric_count = run.exclusion_count = run.coverage_count = 1
+    run.pair_count = run.metric_count = 2
+    run.exclusion_count = run.coverage_count = 1
     session.commit()
     return run.id
 
@@ -129,13 +146,13 @@ def test_restored_archive_keeps_replaced_and_newer_observations(projection_datab
             assert result["run"]["metric_version"] == "v3"
             assert result["claims"]["canonical_switch"] == "not_applied"
             assert "statistics" not in result and "source_data_quality" not in result
-            assert result["coverage"][0]["comparable_count"] == 1
+            assert result["coverage"][0]["comparable_count"] == 2
             assert result["exclusions"][0]["reason"] == "missing_google_main"
             metric = result["nights"][0]["metrics"][0]
             assert metric["google"]["value"] == value
             assert metric["garmin"]["value"] == 28800
             assert metric["difference"] == value - 28800
-            assert client.get(url, params={"wake_date": "2099-01-03"}).json()["nights"] == []
+            assert client.get(url, params={"wake_date": "2099-01-04"}).json()["nights"] == []
             assert client.get(url, params={"metric_code": "absent"}).json()["nights"][0][
                 "metrics"] == []
         assert client.get("/api/agreement/report/missing/nights").status_code == 404
@@ -177,3 +194,14 @@ def test_unreadable_snapshot_isolated_from_other_runs(projection_database):
         assert {item["run_id"]: item["available"] for item in runs} == {bad: False, good: True}
         assert client.get(f"/api/agreement/report/{bad}/nights").status_code == 409
         assert client.get(f"/api/agreement/report/{good}/nights").status_code == 200
+
+@pytest.mark.parametrize("fault", ["swap", "manifest_pair", "key"])
+def test_rejects_misbound_night_even_when_both_differences_match(projection_database, fault):
+    session, _ = projection_database
+    run_id = legacy_run(session, fault=fault)
+    archive = SleepAgreementArchive(session)
+    with pytest.raises(ValueError):
+        archive.night_detail(run_id)
+    assert archive.index()["runs"] == [
+        {"run_id": run_id, "available": False, "reason": "invalid_snapshot"}
+    ]

@@ -737,6 +737,57 @@ def test_period_sleep_keeps_source_dates_values_and_missing_nights_separate(
         )
 
 
+@pytest.mark.parametrize("scenario", [
+    "selection_required", "search_incomplete", "window_limit_exceeded", "no_eligible_values",
+])
+def test_sleep_unknown_selection_or_incomplete_read_is_not_empty(
+    pairing_database, scenario, monkeypatch,
+):
+    from test_sleep_account_cohort import START, _garmin, _google
+
+    session, paths = pairing_database
+    end = START + timedelta(days=366 if scenario == "window_limit_exceeded" else 6)
+    source = _garmin(session, paths, START - timedelta(days=10)).source
+    repositories_for(session).coverage.record(
+        provider_id=source.provider_id, acquisition_source_id=source.acquisition_source_id,
+        stream_code="sleep", metric_code="sleep",
+        interval_start=datetime.combine(START, datetime.min.time(), tzinfo=UTC),
+        interval_end=datetime.combine(end + timedelta(days=1), datetime.min.time(), tzinfo=UTC),
+        resolution="day", status="confirmed_empty", observed_count=0,
+        calculation_rule_version=GARMIN_COVERAGE_RULE_VERSION,
+    )
+    only_naps = scenario == "no_eligible_values"
+    source_ids = {
+        _google(session, paths, START, source=f"synthetic-{minutes}", minutes=minutes,
+                main="false" if only_naps else "true",
+                nap="true" if only_naps else "false").source.id
+        for minutes in ("60", "120")
+    }
+    session.commit()
+    if scenario == "search_incomplete":
+        monkeypatch.setattr("healthcheck.analytics.period_summary_read.MAX_PERIOD_SOURCES", 1)
+    result = PeriodBriefService(session, Settings(data_dir=paths.root)).build_with_render(
+        start_date=START, end_date=end, garmin_source_id=source.id,
+    )
+    sleep = result["packet"]["sections"]["sleep"]
+    assert sleep["coverage"]["primary"]["state"] == "confirmed_empty"
+    google = next(row["sleep"] for row in sleep["coverage"]["source_data_quality"]
+                  if row["provider_code"] == "google_health")
+    assert google["state"] == scenario
+    assert google.get("eligible_nights") is None and google.get("mean_duration_seconds") is None
+    if not only_naps:
+        assert sleep["state"] == "unknown"
+        assert f"no eligible duration [{scenario}]" not in result["rendered_text"]
+    if scenario in {"selection_required", "no_eligible_values"}:
+        options = google["source_selection"]["options"]
+        assert {option["source_identity"]["source_id"] for option in options} == source_ids
+        assert all(item["eligible_count"] == (0 if only_naps else 1) for item in options)
+        if only_naps:
+            assert all(item["exclusions"] == [
+                {"reason_code": "google_nap_only", "count": 1}
+            ] for item in options)
+
+
 def test_period_sleep_hash_covers_source_dates_and_never_switches_provider():
     period = normalize_period(date(2099, 1, 1), date(2099, 2, 28))
 

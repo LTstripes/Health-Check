@@ -2496,7 +2496,11 @@ class AgreementRunRepository:
                 raise ValueError("agreement pair row does not match its frozen snapshot")
             _agreement_mapping(json.loads(row.eligibility_json), f"pair {row.id}.eligibility")
             if (
-                row.wake_date.isoformat() != actual_mapping.get("wake_date")
+                row.pair_key != ":".join((
+                    row.wake_date.isoformat(), row.cohort,
+                    row.garmin_record_id, row.google_record_id,
+                ))
+                or row.wake_date.isoformat() != actual_mapping.get("wake_date")
                 or row.cohort != actual_mapping.get("cohort")
                 or row.source_class != actual_mapping.get("source_class")
                 or any(getattr(row, field) != actual_mapping.get(field) for field in (
@@ -2540,6 +2544,8 @@ class AgreementRunRepository:
             embedded_hash = manifest_body.pop("manifest_hash", None)
             if embedded_hash != manifest_hash or _agreement_hash(manifest_body) != manifest_hash:
                 raise ValueError("agreement metric manifest hash is inconsistent")
+            if expected_mapping.get("input_manifest_hash") != manifest_hash:
+                raise ValueError("agreement metric manifest differs from its projection ordinal")
             frozen = frozen_by_hash.get(manifest_hash)
             if frozen is None:
                 raise ValueError("agreement metric is missing its frozen input manifest")
@@ -2561,7 +2567,10 @@ class AgreementRunRepository:
                     raise ValueError(f"agreement metric projection field {key} is inconsistent")
             if row.run_id != run.id or row.pair_id not in pair_by_id:
                 raise ValueError("agreement metric references a pair outside its run")
-            if expected_mapping.get("pair") != pair_by_id[row.pair_id]:
+            if (
+                expected_mapping.get("pair") != pair_by_id[row.pair_id]
+                or manifest.get("pair") != pair_by_id[row.pair_id]
+            ):
                 raise ValueError("agreement metric pair differs from frozen input")
             garmin_json = _agreement_object(row.garmin_json, f"metric {row.id}.garmin")
             google_json = _agreement_object(row.google_json, f"metric {row.id}.google")

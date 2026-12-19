@@ -1852,3 +1852,7 @@ def _run_offsite(args: argparse.Namespace) -> int:
         report = {"status": "failed", "action_required": ["invalid_offsite_request"]}
     print(json.dumps(report, sort_keys=True))
     return 0 if report["status"] == "succeeded" else 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
