@@ -33,6 +33,8 @@ def activity(number=ID, **changes):
         "elapsedDuration": 640,
         "movingDuration": 520,
         "distance": 1100.25,
+        "averageSpeed": 2.41,
+        "avgPower": 127,
         "averageHR": 125.5,
         "maxHR": 161,
         "aerobicTrainingEffect": 2.8,
@@ -78,7 +80,10 @@ def run(saved_database, wire, monkeypatch, capsys, caplog):
             replies.extend(p if isinstance(p, bytes) else response(p) for p in pages)
         actual = probe.main(args)
         out, err = capsys.readouterr()
-        for marker in (KEY, TOKEN, str(ID), str(OWNER), "private-garmin-text", "546.001"):
+        for marker in (
+            KEY, TOKEN, str(ID), str(OWNER), "private-garmin-text", "546.001",
+            "2098-12-31", "51.0123", "73.015", "123456780", "85321690",
+        ):
             assert marker not in out + err + caplog.text
         report = json.loads(out)
         assert actual == code, report
@@ -123,8 +128,12 @@ def test_explicit_read_only_two_pages_local_bounds_and_no_raw_output(
     for row in report["comparisons"]:
         assert row["anaerobicTrainingEffect"]["saved"] == "zero"
         assert row["calories"]["comparison"] == "preliminary_match"
-        assert row["hrTimeInZone_1"] == {"saved": "value", "personal": "value"}
-        assert row["hrTimeInZone_5"] == {"saved": "missing", "personal": "missing"}
+        assert row["hrTimeInZone_1"] == {
+            "saved": "zero", "personal": "zero", "comparison": "preliminary_match",
+        }
+        assert row["hrTimeInZone_5"] == {
+            "saved": "missing", "personal": "missing", "comparison": "unavailable",
+        }
     calls, _ = wire
     assert calls[0].startswith(f"POST {api.TOKEN_PATH} ".encode())
     for page, offset in zip(calls[1:], (0, 2), strict=True):
@@ -178,6 +187,8 @@ def test_one_source_current_only_repeat_and_edit_on_next_read(saved_database, ru
         duration=600.00100001,
         calories=140.750000001,
         distance=1100.3,
+        averageSpeed=2.42,
+        avgPower=126,
         averageHR=126,
         maxHR=165,
         aerobicTrainingEffect=3,
@@ -198,6 +209,8 @@ def test_missing_null_invalid_zero_quality_and_zone_availability(saved_database,
         averageHR=175,
         maxHR=140,
         distance=False,
+        averageSpeed=-1,
+        avgPower=True,
         anaerobicTrainingEffect=None,
         aerobicTrainingEffect=6,
         activityTrainingLoad=-1,
@@ -213,8 +226,8 @@ def test_missing_null_invalid_zero_quality_and_zone_availability(saved_database,
     )
     del row["duration"], row["calories"]
     report = run([row])
-    assert report["status"] == "coverage_difference"
-    assert report["field_counts"]["coverage_difference"] == len(probe.METRICS)
+    assert report["status"] == "different"
+    assert report["field_counts"]["coverage_difference"] == len(probe.METRICS) + 1
     result = report["comparisons"][0]
     for name in ("averageHR", "maxHR", "distance", "aerobicTrainingEffect", "activityTrainingLoad"):
         assert result[name]["personal"] == "invalid"
@@ -230,9 +243,59 @@ def test_missing_null_invalid_zero_quality_and_zone_availability(saved_database,
         "invalid",
         "missing",
     ]
-    assert all("comparison" not in result[k] for k in probe.ZONES)
+    assert result["hrTimeInZone_1"]["comparison"] == "different"
+    assert result["hrTimeInZone_2"]["comparison"] == "coverage_difference"
+    assert result["hrTimeInZone_3"]["comparison"] == "unavailable"
     row = run([activity(duration=0)])["comparisons"][0]
     assert row["duration"]["personal"] == row["distance"]["personal"] == "invalid"
+
+
+def test_session_fields_change_independently_and_restore_without_writes(saved_database, run):
+    original = activity(
+        activityType={"typeKey": "cycling"}, averageBikingCadenceInRevPerMinute=73.015,
+        vO2MaxValue=51.0123, trainingEffectLabel="private-garmin-text",
+        deviceId=123456780, timeZoneId=85321690,
+        hrTimeInZone_3=50, hrTimeInZone_4=1, hrTimeInZone_5=0,
+    )
+    save(saved_database, original)
+    expected = run([original])
+    assert expected["status"] == "preliminary_match"
+    for key, changed in {
+        "bmrCalories": 22, "vO2MaxValue": 51.011, "trainingEffectLabel": "OTHER",
+        "deviceId": 123456781, "timeZoneId": 85321691, "startTimeGMT": "2098-12-31 20:00:01",
+        "averageSpeed": 0, "avgPower": 0, "averageBikingCadenceInRevPerMinute": 0,
+        **dict.fromkeys(probe.ZONES, 11.01),
+    }.items():
+        edited = run([{**original, key: changed}])
+        assert edited["status"] == "different", key
+        assert edited["field_counts"]["different"] == 1
+        assert edited["comparisons"][0][key]["comparison"] == "different"
+        absent = run([{k: v for k, v in original.items() if k != key}])
+        assert absent["status"] == "coverage_difference", key
+        assert absent["comparisons"][0][key]["personal"] == "missing"
+    assert run([{**original, "startTimeGMT": "2098-12-31T20:00:00Z"}]) == expected
+    assert run([original]) == expected
+
+
+def test_no_daily_vo2_or_running_cadence_fallback_and_no_invalid_matches(saved_database, run):
+    original = activity(averageRunningCadenceInStepsPerMinute=82, bmrCalories=0, avgPower=-1)
+    save(saved_database, original)
+    report = run([{**original, "deviceId": True, "timeZoneId": "1", "vO2MaxValue": 0,
+                   "startTimeGMT": "2098-12-31", "trainingEffectLabel": " ", "bmrCalories": None,
+                   "averageBikingCadenceInRevPerMinute": 82}])
+    assert report["status"] == "coverage_difference"
+    fields = report["comparisons"][0]
+    for key in ("deviceId", "timeZoneId", "vO2MaxValue", "trainingEffectLabel"):
+        assert fields[key] == {"saved": "missing", "personal": "invalid",
+                               "comparison": "unavailable"}
+    assert fields["bmrCalories"] == {"saved": "zero", "personal": "null",
+                                     "comparison": "coverage_difference"}
+    assert fields["startTimeGMT"]["personal"] == "invalid"
+    assert fields["avgPower"] == {"saved": "invalid", "personal": "invalid",
+                                  "comparison": "unavailable"}
+    assert fields["averageBikingCadenceInRevPerMinute"] == {
+        "saved": "missing", "personal": "value", "comparison": "coverage_difference",
+    }
 
 
 def test_only_complete_search_can_report_unpaired(saved_database, run):
@@ -372,6 +435,9 @@ def test_saved_aliases_require_reviewed_paths_and_units(saved_database, run):
     assert fields["duration"]["saved"] == fields["distance"]["saved"] == "invalid"
     assert fields["activityTrainingLoad"]["comparison"] == "preliminary_match"
     assert fields["aerobicTrainingEffect"]["comparison"] == "preliminary_match"
+    for key in ("native.activityTrainingLoad", "native.aerobicTrainingEffect"):
+        assert fields[key] == {"saved": "missing", "personal": "value",
+                               "comparison": "coverage_difference"}
     assert fields["calories"] == {
         "saved": "null",
         "personal": "zero",
@@ -386,7 +452,8 @@ def test_unavailable_total_on_both_sides_is_not_a_match(saved_database, run, sta
         del row["calories"]
     save(saved_database, {**row, "activityType": "running"})
     report = run([row])
-    assert report["field_counts"]["unavailable"] == 1
+    # In addition to the usual absent optional fields, the total is unavailable.
+    assert report["field_counts"]["unavailable"] == 9
     assert report["comparisons"][0]["calories"] == {
         "saved": state,
         "personal": state,
