@@ -41,7 +41,7 @@ def _fetch(stage, path, token, profile_pk, required_key):
 
 def _metric(stage, row, key):
     cell = _field(row, key)
-    if cell["state"] != "value":
+    if cell["state"] not in ("value", "null"):
         raise PersonalError(stage, "invalid_metric")
     return cell["value"]
 
@@ -114,8 +114,6 @@ def _readings(body, day):
             raise PersonalError("heart_rate", "invalid_metric")
         if readings.setdefault(epoch, value) != value:
             raise PersonalError("heart_rate", "conflicting_sample")
-    if not any(value is not None for value in readings.values()):
-        raise PersonalError("heart_rate", "incomplete_window")
     return readings
 
 
