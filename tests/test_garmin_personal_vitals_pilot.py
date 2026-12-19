@@ -61,6 +61,31 @@ def _queue(wire, data):
     wire[1].extend(item if isinstance(item, Exception) else response(item) for item in data)
 
 
+def _oxygen_week(end=DAY):
+    rows = []
+    columns = ("spo2Level", "monitoringEnvironmentLevel", "timestamp")
+    for i in range(7):
+        day = end - timedelta(days=6 - i)
+        start = BOUNDARY - timedelta(days=(DAY - day).days + 1)
+        rows.append({
+            "calendarDate": str(day), "userProfilePK": ACCOUNT,
+            "startTimestampGMT": f"{day - timedelta(days=1)}T21:00:00.0",
+            "endTimestampGMT": f"{day}T21:00:00.0",
+            "startTimestampLocal": f"{day}T00:00:00.0",
+            "endTimestampLocal": f"{day + timedelta(days=1)}T00:00:00.0",
+            "averageSpO2": 96.5, "lastSevenDaysAvgSpO2": 95,
+            "spO2HourlyAveragesDescriptorList": [
+                {"spo2ValueDescKey": name, "spo2ValueDescIndex": index}
+                for index, name in enumerate(columns)
+            ],
+            "spO2HourlyAverages": [
+                [96 + hour if hour < 2 else None, 3, int(start.timestamp()) * 1000 + hour * 3600000]
+                for hour in reversed(range(24))
+            ],
+        })
+    return rows
+
+
 def _clock(monkeypatch, at):
     for module in (pilot, cardio, battery):
         monkeypatch.setattr(module, "_now", lambda: at, raising=False)
@@ -83,6 +108,81 @@ def vitals(bound, monkeypatch, capsys):
     assert call("import", code=1)["error"] == "not_configured"
     assert call("enable") == {"status": "enabled"}
     return call, profile / pilot.STATE
+
+
+def test_oxygen_is_independent_preserves_gaps_and_versions(vitals, wire, monkeypatch):
+    call, state = vitals
+    before = state.read_bytes()
+    assert call("--spo2", "import", code=1)["error"] == "not_configured"
+    assert call("--spo2", "enable")["status"] == "enabled"
+    for i, (average, weekly, changes) in enumerate((
+        (96.5, 95, 7), (96.5, 95, 0), (None, 95, 1), (None, None, 1), (96.5, 95, 1),
+    )):
+        rows = _oxygen_week()
+        row = rows[-1]
+        row.update(averageSpO2=average, lastSevenDaysAvgSpO2=weekly)
+        if average is None:
+            for point in row["spO2HourlyAverages"]:
+                point[0] = None
+        _clock(monkeypatch, BOUNDARY + timedelta(seconds=i))
+        _queue(wire, rows)
+        report = call("--spo2", "import")
+        assert report["status"] == "ok" and report["streams"]["spo2"]["changed_days"] == changes
+        assert not wire[1] and len(wire[0]) == 8 * (i + 1)
+        assert wire[0][-1].startswith(
+            f"GET /wellness-service/wellness/daily/spo2acclimation/{DAY} ".encode()
+        )
+        current = call("--spo2", *READ)["streams"]["spo2"]
+        assert current["versions"] == max(1, i)
+        assert current["state"] == ("no_data" if weekly is None else "value")
+        assert current["value"] == {
+            "averageSpO2": average, "lastSevenDaysAvgSpO2": weekly,
+            "spO2HourlyAverages": [[t, v] for v, _, t in reversed(row["spO2HourlyAverages"])],
+        }
+    assert call("--spo2", "disable") == call("--spo2", "import") == {"status": "disabled"}
+    assert call("--spo2", *READ)["channel"] == "legacy"
+    assert len(wire[0]) == 40 and state.read_bytes() == before
+    call("--spo2", "enable")
+    saved = state.with_name(pilot.SPO2_STATE)
+    history = saved.read_bytes()
+    call("disable")
+    assert call("--spo2", *READ)["streams"]["spo2"] == current
+    assert saved.read_bytes() == history
+    _clock(monkeypatch, AT + timedelta(days=1))
+    _queue(wire, _oxygen_week(DAY + timedelta(days=1)))
+    assert call("--spo2", "import")["streams"]["spo2"]["changed_days"] == 1
+
+
+def test_oxygen_keeps_prior_week_on_bad_or_interrupted_response(vitals, wire, monkeypatch):
+    call, state = vitals
+    path = state.with_name(pilot.SPO2_STATE)
+    call("--spo2", "enable")
+    _queue(wire, _oxygen_week())
+    call("--spo2", "import")
+    before = path.read_bytes()
+    _clock(monkeypatch, AT + timedelta(microseconds=1))
+    day = _oxygen_week()[-1]
+    hours = day["spO2HourlyAverages"]
+    descriptors = day["spO2HourlyAveragesDescriptorList"]
+    for invalid in (
+        {k: v for k, v in day.items() if k != "averageSpO2"},
+        {**day, "lastSevenDaysAvgSpO2": True},
+        {**day, "userProfilePK": ACCOUNT + 1},
+        {**day, "calendarDate": str(START)},
+        {**day, "endTimestampGMT": None},
+        {**day, "spO2HourlyAveragesDescriptorList": [descriptors[0], *descriptors[:2]]},
+        {**day, "spO2HourlyAverages": hours[1:]},
+        {**day, "spO2HourlyAverages": [[101, 3, hours[0][2]], *hours[1:]]},
+        {**day, "spO2HourlyAverages": [[96, 3, 0], *hours[1:]]},
+        {**day, "spO2HourlyAverages": [hours[1], *hours[1:]]},
+        OSError("interrupted"),
+    ):
+        rows = _oxygen_week()
+        rows[0]["averageSpO2"] = 91
+        rows[-1] = invalid
+        _queue(wire, rows)
+        assert call("--spo2", "import", code=1)["status"] == "failed"
+        assert not wire[1] and path.read_bytes() == before
 
 
 def test_daily_detail_repeats_corrections_and_switches(vitals, wire, monkeypatch, caplog):

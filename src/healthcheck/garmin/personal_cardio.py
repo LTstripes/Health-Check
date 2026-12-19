@@ -1,6 +1,6 @@
-"""Complete seven-day HRV and heart-rate windows for the Personal Test pilot."""
+"""Seven-day HRV, heart-rate and pulse oximetry windows for the Personal Test pilot."""
 
-from datetime import date
+from datetime import date, time, timedelta
 
 from healthcheck.garmin import personal_api as api
 from healthcheck.garmin.observed_steps import _calendar_date, _decode
@@ -68,24 +68,25 @@ def fetch_hrv(token: str, days: tuple[date, ...], profile_pk: int) -> dict[date,
     return result
 
 
-def _columns(descriptors):
+def _columns(descriptors, *, stage="heart_rate", metric="heartrate", prefix=""):
     if not isinstance(descriptors, list):
-        raise PersonalError("heart_rate", "invalid_descriptors")
+        raise PersonalError(stage, "invalid_descriptors")
+    key_field, index_field = (prefix + "Key", prefix + "Index") if prefix else ("key", "index")
     columns, indices = {}, set()
     for descriptor in descriptors:
         if not isinstance(descriptor, dict):
-            raise PersonalError("heart_rate", "invalid_descriptors")
-        key, index = descriptor.get("key"), descriptor.get("index")
+            raise PersonalError(stage, "invalid_descriptors")
+        key, index = descriptor.get(key_field), descriptor.get(index_field)
         if (
             not isinstance(key, str) or not key or key in columns
             or type(index) is not int or not 0 <= index < len(descriptors) or index in indices
         ):
-            raise PersonalError("heart_rate", "invalid_descriptors")
+            raise PersonalError(stage, "invalid_descriptors")
         columns[key] = index
         indices.add(index)
-    if not {"timestamp", "heartrate"} <= columns.keys():
-        raise PersonalError("heart_rate", "invalid_descriptors")
-    return columns["timestamp"], columns["heartrate"], len(columns)
+    if not {"timestamp", metric} <= columns.keys():
+        raise PersonalError(stage, "invalid_descriptors")
+    return columns["timestamp"], columns[metric], len(columns)
 
 
 def _readings(body, day):
@@ -136,5 +137,57 @@ def fetch_heart_rate(token: str, days: tuple[date, ...], profile_pk: int) -> dic
         result[day] = {
             "restingHeartRate": _metric("heart_rate", body, "restingHeartRate"),
             "heartRateValues": [[epoch, readings[epoch]] for epoch in sorted(readings)],
+        }
+    return result
+
+
+def _oxygen_hours(body, day):
+    # Garmin supplies a slot even when the reading is null. A missing slot is
+    # an incomplete response, not permission to erase an earlier reading.
+    required = {"startTimestampGMT", "endTimestampGMT", "startTimestampLocal", "endTimestampLocal"}
+    bounds = _battery_window(body, day) if required <= body.keys() else None
+    if not bounds or any(
+        _stamp(body[key], local=True).time() != time.min
+        for key in ("startTimestampLocal", "endTimestampLocal")
+    ):
+        raise PersonalError("spo2", "invalid_window")
+    clock, level, width = _columns(
+        body.get("spO2HourlyAveragesDescriptorList"), stage="spo2",
+        metric="spo2Level", prefix="spo2ValueDesc",
+    )
+    samples = body.get("spO2HourlyAverages")
+    if not isinstance(samples, list) or len(samples) not in (23, 24, 25):
+        raise PersonalError("spo2", "incomplete_window")
+    start, end = bounds
+    if end - start != timedelta(hours=len(samples)):
+        raise PersonalError("spo2", "invalid_window")
+    readings = {}
+    for sample in samples:
+        if not isinstance(sample, list) or len(sample) != width:
+            raise PersonalError("spo2", "invalid_sample")
+        epoch = sample[clock]
+        if type(epoch) is not int or epoch in readings:
+            raise PersonalError("spo2", "invalid_time")
+        readings[epoch] = sample[level]
+    result = sorted(readings.items())
+    if any(_stamp(epoch) != start + timedelta(hours=i) for i, (epoch, _) in enumerate(result)):
+        raise PersonalError("spo2", "invalid_time")
+    return result
+
+
+def fetch_spo2(token: str, days: tuple[date, ...], profile_pk: int) -> dict[date, dict]:
+    _check_window("spo2", days, profile_pk)
+    result = {}
+    for day in days:
+        path = f"/wellness-service/wellness/daily/spo2acclimation/{day}"
+        body = _fetch("spo2", path, token, profile_pk, "userProfilePK")
+        if _calendar_date(body) != day:
+            raise PersonalError("spo2", "date_mismatch")
+        if not {"averageSpO2", "lastSevenDaysAvgSpO2"} <= body.keys():
+            raise PersonalError("spo2", "invalid_metric")
+        result[day] = {
+            "averageSpO2": body["averageSpO2"],
+            "lastSevenDaysAvgSpO2": body["lastSevenDaysAvgSpO2"],
+            "spO2HourlyAverages": _oxygen_hours(body, day),
         }
     return result

@@ -548,9 +548,13 @@ checks one source’s current activities and linked originals read-only for the 
 Moscow dates. Use local starts and activity IDs within that source. After the existing key exchange,
 read only the [Personal activity list](https://developer.garmin.com/gc-developer-program/personal/swagger-docs/)
 (up to five pages of 20, no FIT). Count exact repeats once. Overlap or a full fifth page blocks
-absence claims. Undated rows prevent a Personal-only count. Compare type, local start, duration,
-distance, average and maximum HR, both effects, session load and raw `calories` exactly. Report
-availability separately, including presence only for `hrTimeInZone_1…5`. No active calorie estimates,
+absence claims. Undated rows prevent a Personal-only count. Compare type, local and GMT start,
+duration, distance, average speed and power, average and maximum HR, both effects, effect label,
+session load, `calories`, `bmrCalories`, session `vO2MaxValue`, seconds in each `hrTimeInZone_1…5`,
+and native `averageBikingCadenceInRevPerMinute` (never running cadence). Compare `deviceId` and
+`timeZoneId` without inferring either. A saved load or effect supplied by an analytical alias
+also reports missing `native.*` evidence. Preserve zero, missing, null and invalid states. Two
+unavailable readings are not a field match. No active calorie estimates,
 IDs or measurement values in output. Matches remain preliminary. Errors, identity conflicts,
 ambiguous versions and incomplete pagination return 1. A complete comparison returns 0 even
 with differences.
@@ -725,6 +729,25 @@ Offline read exposes the latest version, counts, times and detailed points.
 Disable keeps all versions, prevents exchange and directs reads back to the saved
 application. Enable resumes the same binding. No Steps results, main database, UI,
 regular collection or scheduling changes occur here. Keep the output private.
+
+#### Separate SpO2 pilot in Test (#667)
+
+Use the same CLI with `--spo2` before each action. For example,
+`python -m $vitals --profile $TestProfile --spo2 enable` enables only SpO2.
+The same flag selects its `import`, `read --date $Day` and `disable` actions.
+The flag selects a separate file `personal_spo2_pilot.json` with its own mode,
+versions and last success. Existing commands continue to operate on the three
+original streams. Neither disable action deletes history or changes the other file.
+
+One exchange and seven GETs to
+`/wellness-service/wellness/daily/spo2acclimation/{calendarDate}` must confirm
+the requested dates and bound profile. Preserve `averageSpO2` and
+`lastSevenDaysAvgSpO2` independently, including explicit nulls. Read timestamp and
+`spo2Level` from the hourly descriptors, ignoring the environment column.
+Require a complete hourly grid from local midnight to the next midnight under
+the supplied GMT bounds. A null slot is a gap. A missing slot rejects the window.
+Percentages must be within 0–100. Single readings and sleep series stay outside
+this pilot. No scheduled jobs are added.
 
 ### Garmin Personal API daily comparison (#667, stage 2a)
 
@@ -1146,7 +1169,13 @@ availability is `available | missing | null | zero | invalid | not_computable | 
 counts/exclusions. Sleep duration does not imply score/stages/naps.
 
 Average/maximum/sample Stress and daily/trailing-seven-day/sample SpO2 are distinct:
-`stress_daily_average=avgStressLevel`, `stress_daily_maximum=maxStressLevel`, `stress_sample`;
+`stress_daily_average=avgStressLevel`, `stress_daily_maximum=maxStressLevel`, `stress_sample`.
+The scalar series accepts [Garmin stress samples](https://www.garmin.com/en-US/garmin-technology/health-science/stress-tracking/)
+in 0–100 inclusive. Values outside this range remain in frozen evidence but are not
+computable readings (`stress_sample_out_of_range`). This applies at read time to prior
+samples too. Daily aggregates retain their own rules.
+
+SpO2 mappings are
 `spo2_daily_average=averageSpO2`, `spo2_trailing_7d_average=lastSevenDaysAvgSpO2`, `spo2_sample`. No
 substitution. Scalar series bounds: 400 calendar days/2000 candidates before selection. Type-7
 interpolation uses `h=1+(n-1)*p`; personal midrank is `100*(less+0.5*equal)/n` (minimum 5 usable). Trend
