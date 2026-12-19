@@ -62,10 +62,22 @@ def test_discovery_is_single_bound_tool_and_default_stays_unchanged(config):
             "get_period_evidence"]
 
 
+def _seed_large_month(profile):
+    # Valid notes with control characters expand to six bytes each inside the packet.
+    with session_scope(profile[1]) as session:
+        service = ContextService(session)
+        for index in range(46):
+            service.add(text=f'Тест "{index}" \\ ' + "\x01" * 3900,
+                        temporal=parse_date_only(str(DAY)), capture_source="cli")
+
+
 @pytest.mark.parametrize("days", [7, 30])
 def test_complete_http_matches_one_saved_read_and_preserves_boundaries(
-    config, days, monkeypatch, caplog
+    config, profile, days, monkeypatch, caplog
 ):
+    config = replace(config, gateway_token=TOKEN)
+    if days == 30:
+        _seed_large_month(profile)
     calls = []
     reads = []
     original = runner.read_assistant_period
@@ -96,17 +108,22 @@ def test_complete_http_matches_one_saved_read_and_preserves_boundaries(
         "healthcheck.google.storage.ContentAddressedGooglePayloadStore.read", forbidden)
     with client(config) as http:
         monkeypatch.setattr(socket.socket, "connect", forbidden)
-        response = call(http, {**ARGS, "days": days})
+        response = call(http, {**ARGS, "days": days}, headers={"Authorization": "Bearer " + TOKEN})
     result = response.json()["result"]
     assert result["isError"] is False
     body = result["structuredContent"]
     assert body == json.loads(result["content"][0]["text"])
-    assert body["version"] == mcp.ASSISTANT_VERSION
+    assert body["version"] == "health-assistant-period-mcp-v1"
     digest = runner.validate_complete_output(_json(body["frame"]))
     assert len(calls) == 1 and calls[0]["binding"] is config.assistant_period
     expected = reads[0]
     assert body["packet"] == json.loads(expected.packet_json)
     assert digest == json.loads(expected.digest_json)
+    if days == 30:
+        assert digest["evidence"]["utf8_bytes"] < 2 * 1024 * 1024 < len(response.content)
+        assert len(response.content) <= 7 * 1024 * 1024
+        notes = body["packet"]["sections"]["context"]["rows"]
+        assert any(row["original_text"].startswith('Тест "0" \\ ') for row in notes)
     assert body["packet"]["request"]["days"] == days
     assert set(body["packet"]["sections"]) == {"sleep", "activity", "context", "weight"}
     assert set(body["packet"]["sections"]["sleep"]["providers"]) == {"garmin", "google"}
@@ -242,6 +259,52 @@ def test_unexpected_errors_are_sanitized(config, error, monkeypatch, caplog):
     assert "SECRET" not in caplog.text
 
 
+def test_assistant_response_limit_counts_final_utf8_body_including_id(config, monkeypatch):
+    # A real packet cannot fill 7 MiB. Isolate HTTP framing after the reader succeeds.
+    limit = 7 * 1024 * 1024
+    payload = {"text": 'Тест "\\'}
+
+    def read(*_):
+        return {"isError": False, "structuredContent": payload,
+                "content": [{"type": "text", "text": _json(payload)}]}
+
+    monkeypatch.setattr(mcp, "_read_assistant", read)
+    with client(config) as http:
+        def post(request_id):
+            return http.post("/mcp", json={
+                "jsonrpc": "2.0", "id": request_id, "method": "tools/call",
+                "params": {"name": "read_assistant_period", "arguments": ARGS}})
+
+        # Each ASCII byte of padding appears twice. Put the odd byte in the id.
+        count, odd = divmod(limit - len(post("Я").content), 2)
+        payload["text"] += "x" * count
+        request_id = "Я" + "x" * odd
+        exact = post(request_id)
+        assert len(exact.content) == limit and exact.json()["result"] == read()
+        assert post(request_id + "x").json() == {
+            "jsonrpc": "2.0", "id": request_id + "x",
+            "result": mcp._tool_error("output_exceeds_byte_limit")}
+
+
+def test_assistant_error_and_discovery_keep_original_response_limit(config, monkeypatch):
+    monkeypatch.setattr(mcp, "MAX_OUTPUT_BYTES", 64)
+    monkeypatch.setattr(mcp, "_read_assistant", lambda *_: mcp._tool_error("evidence_read_failed"))
+    with client(config) as http:
+        for response in (rpc(http, "tools/list"), call(http)):
+            assert response.json()["result"] == mcp._tool_error("output_exceeds_byte_limit")
+
+
+def test_oversize_packet_never_uses_larger_response_budget(config, monkeypatch):
+    original = runner.read_assistant_period
+
+    def oversized(**kwargs):
+        return replace(original(**kwargs), packet_json="я" * (1024 * 1024) + "x")
+
+    monkeypatch.setattr(runner, "read_assistant_period", oversized)
+    with client(config) as http:
+        assert call(http).json()["result"] == mcp._tool_error("output_exceeds_byte_limit")
+
+
 def test_wire_cap_rejects_whole_result_without_retry(config, monkeypatch):
     calls = []
     original = runner.read_assistant_period
@@ -251,7 +314,7 @@ def test_wire_cap_rejects_whole_result_without_retry(config, monkeypatch):
         return original(**kwargs)
 
     monkeypatch.setattr(runner, "read_assistant_period", capture)
-    monkeypatch.setattr(mcp, "MAX_OUTPUT_BYTES", 1000)
+    monkeypatch.setattr(mcp, "MAX_ASSISTANT_RESPONSE_BYTES", 1000)
     with client(config) as http:
         result = call(http).json()["result"]
     assert result == mcp._tool_error("output_exceeds_byte_limit") and len(calls) == 1
