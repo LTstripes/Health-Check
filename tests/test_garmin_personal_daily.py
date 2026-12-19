@@ -503,6 +503,60 @@ def test_bad_row_cannot_hide_reused_coordinate_later_in_an_adjacent_report(profi
     assert pair["comparison"] == "unavailable"
 
 
+@pytest.mark.parametrize(
+    "case",
+    [
+        "short_version",
+        "short_level",
+        "clock_second",
+        "no_level_descriptor",
+        "no_date",
+        "distant_date",
+        "extreme_date",
+    ],
+)
+def test_known_body_battery_timestamp_blocks_match_even_in_rejected_rows(profile, wire, case):
+    data = _responses()
+    prev = data[2][-2]
+    columns = prev["bodyBatteryValueDescriptorDTOList"]
+    stamp = "2099-01-02T00:00:00Z"
+    prev["bodyBatteryValuesArray"] = [[stamp, 1]]
+    if case == "short_version":
+        columns.append(_column("bodyBatteryVersion", 2))
+    elif case == "short_level":
+        prev["bodyBatteryValuesArray"] = [[stamp]]
+    elif case == "clock_second":
+        columns[:] = [_column("timestamp", 1), _column("bodyBatteryLevel", 2)]
+        prev["bodyBatteryValuesArray"] = [[0, "2099-01-02T03:00:00+03:00"]]
+    elif case == "no_level_descriptor":
+        columns[:] = [_column("timestamp", 0)]
+    elif case == "no_date":
+        del prev["date"]
+    else:
+        prev["date"] = "9999-12-31" if case == "extreme_date" else "2099-01-05"
+    _queue(wire, data)
+    pair = probe.compare(profile)["days"][str(DAY)]["body_battery"]
+    assert pair["comparison"] == "unavailable"
+    assert pair["personal"]["state"] == "ambiguous_sample_coordinates"
+
+
+@pytest.mark.parametrize("case", ["ambiguous", "short_clock", "over_limit"])
+def test_no_body_battery_coordinate_from_untrusted_or_unread_timestamp(monkeypatch, case):
+    row = _battery(str(DAY))
+    if case == "ambiguous":
+        row["bodyBatteryValueDescriptorDTOList"].append(_column("timestamp", 2))
+    elif case == "short_clock":
+        row["bodyBatteryValueDescriptorDTOList"] = [
+            _column("timestamp", 2),
+            _column("bodyBatteryLevel", 1),
+        ]
+    else:
+        monkeypatch.setattr(probe, "MAX_RECORDS_PER_DAY", 1)
+    coordinates = {}
+    assert probe._battery(row, DAY, AT, coordinates)["value"] is None
+    assert not coordinates
+
+
 @pytest.mark.parametrize("state", ["ambiguous", "invalid", "excluded", "null", "missing"])
 def test_nonempty_fields_in_ineligible_cells_are_never_compared(state):
     good = probe._cell("value", 31, sample_count=1)

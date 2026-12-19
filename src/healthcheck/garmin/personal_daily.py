@@ -247,15 +247,15 @@ def _battery(row, day, at, coordinates=None):
                 return _cell("invalid_descriptors")
             columns[name] = index
             indices.add(index)
-    if not {"timestamp", "bodyBatteryLevel"} <= columns.keys():
+    if "timestamp" not in columns:
         return _cell("invalid_descriptors")
-    clock, level = columns["timestamp"], columns["bodyBatteryLevel"]
+    clock, level = columns["timestamp"], columns.get("bodyBatteryLevel")
     last_index = max(indices)
     # A bad row cannot hide a later instant already attributed to another day.
     readings = {}
     error = None
     for sample in samples:
-        if not isinstance(sample, list) or len(sample) <= last_index:
+        if not isinstance(sample, list) or len(sample) <= clock:
             error = "incomplete_sample"
             continue
         stamp = _stamp(sample[clock])
@@ -264,9 +264,14 @@ def _battery(row, day, at, coordinates=None):
             continue
         if coordinates is not None:
             coordinates[stamp].add(day)
+        if level is None or len(sample) <= last_index:
+            error = "invalid_descriptors" if level is None else "incomplete_sample"
+            continue
         if stamp in readings:
             error = "ambiguous_sample_coordinates"
         readings[stamp] = sample[level]
+    if day is None:
+        return _cell("unassigned")
     if error:
         return _cell(error)
     window = _battery_window(row, day)
@@ -376,12 +381,10 @@ def _rows(method, days, raw, received, profiles):
         # A duplicate outside the requested interval can still disqualify a reported day.
         if method == "sleep" and type(row.get("id")) is int:
             sleep_ids[row["id"]].add(day)
-        if (
-            method == "body_battery"
-            and day is not None
-            and days[0] - timedelta(days=1) <= day <= days[-1] + timedelta(days=1)
-        ):
-            battery[day] = _battery(row, day, received, coordinates)
+        if method == "body_battery":
+            # Unassigned rows can contradict an instant, never supply a daily value.
+            owner = day if day in days else None
+            battery[owner] = _battery(row, owner, received, coordinates)
         if day not in days:
             if method == "rhr":
                 raise api.PersonalError(method, "missing_date" if day is None else "date_mismatch")
