@@ -26,7 +26,6 @@
 .statistics-energy-summary dd { margin: 0; font-size: 1.125rem; font-variant-numeric: tabular-nums; }
 .statistics-energy-summary dd small { font-size: .8125rem; }
 .statistics-energy-summary > div:first-child > dd:first-of-type { font: 300 2rem/1.15 var(--owner-heading-font); }
-.statistics-page .owner-chart-y .steps-tick { font-size: 12px; }
 .statistics-energy-hit { fill: transparent; }
 .statistics-energy-chart g:focus-visible .statistics-energy-hit { stroke: var(--accent); stroke-width: 3px; vector-effect: non-scaling-stroke; }
 .statistics-energy-chart .energy-bmr { fill: var(--muted); opacity: .45; }
@@ -52,7 +51,7 @@
 .statistics-training table { min-width: 400px; font-size: .8125rem; }
 .statistics-page table td { text-align: right; font-variant-numeric: tabular-nums; }
 .statistics-page table th:first-child { text-align: left; }
-.statistics-row-source { display: block; color: var(--muted); font-size: .75rem; }
+.statistics-row-source { display: block; color: var(--muted); font-size: .875rem; }
 .statistics-empty { padding: 12px; border: 1px dashed var(--line-strong); border-radius: 8px; }
 .statistics-page .statistics-bottom .statistics-info-content { width: min(28rem, 60vw); }
 @media (max-width: 1100px) {
