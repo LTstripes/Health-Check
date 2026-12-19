@@ -8,14 +8,17 @@ needed for the assignment; optional clients and orchestration are not prerequisi
 <a id="book--1-core-operating-model"></a>
 ## 1. Core operating model
 
-1. Integrator records the outcome, boundaries, assignment and necessary acceptance checks in an issue.
-2. One Worker uses its assigned isolated branch/workspace and pinned base; investigates and implements within scope without repeated approval.
-3. Worker runs proportional checks, stabilizes the candidate, pushes the authorized branch and returns the [completion report](../AGENTS.md#completion-reporting).
-4. Required Reviewer and Integrator inspect actual diff/contract/evidence; add focused checks for gaps, not duplicate full suites by role.
-5. Integrator accepts, requests fixes or rejects; integrates only after required gates, then records a concise linked outcome.
-6. Release integration and genuinely private/device UAT use the separate [release gate](#10-release-integration-and-uat).
+| Step | Who does what |
+| --- | --- |
+| 1. Assign | Integrator records [scope, acceptance, risk, exact base, target, branch and workspace](#book--5-task-definition) in one issue. |
+| 2. Implement | One Worker [claims the checkout](#checkout-ownership) and works on the pinned base within scope without repeated approval. |
+| 3. Deliver | Worker runs [checks for the change](#verification-by-change), pushes the authorized branch and returns one [report](../AGENTS.md#completion-reporting). |
+| 4. Review | Integrator opens the PR by default and [checks the candidate](#book--7-worker--orchestrator-completion---integrator-review). Required [independent review](#c4--critical--architecture--independent-review-triggers) can overlap [CI](#ci-gates) on the same frozen SHA. |
+| 5. Integrate | Integrator [manually checks base, head, tested merge and final `checks` under #126](#accepted-ci-decisions--repository-protection--126) before authorized merge, verifies integration/main CI and links the outcome. |
+| 6. Decide on Stable | A merge leaves Stable untouched. For an authorized release, [classify the full installed-to-target diff and plan affected UAT](#10-release-integration-and-uat). |
 
-Explicit requirements of ongoing tasks remain in force. A new default does not silently amend an accepted contract/assignment.
+Explicit task requirements stay in force. If the target moves, follow
+[parallel work](#book--parallel-work) before integration.
 
 <a id="book--11-owner-execution-intent"></a>
 ### 1.1 Owner execution intent
@@ -93,7 +96,10 @@ Add dependency/parallel/early-contract/queue details only when applicable. For a
 <a id="book--6-launch-prompt-convention"></a>
 ## 6. Launch prompt convention
 
-Use the [Owner task proposal](#c4--critical--architecture--owner-task-proposal): short Russian explanation/model recommendation outside a copyable locator prompt. The prompt gives the issue/note, role, base/target, branch/workspace and authorized delivery. Give an offline Worker a readable local copy of the issue or its acceptance criteria. If the Worker lacks tools for checks, commit or push, name the Integrator responsible for those steps at handoff. Link the shared [local verification limit](#verification-by-change) instead of restating it in each prompt.
+Use the [Owner task proposal](#c4--critical--architecture--owner-task-proposal)
+and link [verification by change](#verification-by-change). Give an offline
+Worker a readable local copy of the issue or acceptance criteria and identify
+the Integrator responsible for any unavailable checks, commit or push.
 
 <a id="book--7-worker--orchestrator-completion---integrator-review"></a>
 ## 7. Worker / Orchestrator completion -> Integrator review
@@ -122,43 +128,40 @@ candidate invalidates affected evidence, not the record of the earlier attempt.
 | Independent Reviewer | Inspect pinned candidate, actual contract and existing evidence; add tests for concrete gaps, not an automatic second complete run |
 | Integration/release | Validate the actual integrated result and required exact integration/main CI; perform genuinely necessary Owner UAT separately |
 
-A full local suite is conditional on the issue or concrete risk, not an automatic addition to every remote CI run. No repeated full suite just because a different participant is reviewing, polling was lost or extra reassurance is desired. Existing exact-candidate/PR/integration/main gates remain governed by [section 13](#13-ci-evidence-and-complete-suite-gates); no cross-attempt mixing or relabeling old evidence as new.
-
-Classify a failed run before repeating: code, tests, environment or unknown. Unchanged source plus red CI does not prove a product defect; a later green result does not explain the failure. Preserve it, fix identified conditions and use focused diagnosis before the required complete gate. Do not inflate timeouts, exclude failures or weaken assertions to obtain a pass.
+Run the full local suite only for an explicit requirement or concrete risk.
+Use the [repeat and failure rules](#ci-gates--stabilize-before-a-full-gate)
+and keep the [exact CI gates](#ci-gates) for PR, integration and main.
 
 On the shared Owner development machine, use one primary Worker and one heavyweight local verification process at a time across projects. At most two independent writers may run when explicitly authorized, with compatible scope, separate trees and available resources; do not kill sibling/Owner processes. CI gates are unaffected by this local resource limit.
 
 <a id="proportionate-cosmetic-changes"></a>
 #### Proportionate cosmetic changes
 
-Classify the actual effects first. Static icons, wording or layout are cosmetic
-only when data meaning, calculations, privacy, security and runtime contracts are
-unchanged. Use relevant visual/asset/markup checks and focused lint/format checks,
-plus mandatory existing CI. Reuse valid exact-candidate evidence; a handoff or
-extra reassurance alone does not justify another full suite.
-
-Cosmetic implementation alone does not call for migrations, private-data
-rehearsals, repeated whole-suite tests or evidence re-attestation. Prefer the next
-planned substantive release. For actual Stable installation, classify the *whole
-installed-code-to-candidate diff* under [release routes](#10-release-integration-and-uat):
-a proven compatible code-only update uses the short operator path, not the
-migration-grade backup/restore runbook. If a real dependency breaks that
-classification, record the exact reason and use the risk-bearing route; do not
-silently turn an icon change into unrelated provider/auth/recovery work.
-Existing health/data, security and recovery protections remain mandatory.
+Static icons, wording or layout are cosmetic only when data meaning, calculations,
+privacy, security and runtime contracts stay unchanged. Check the relevant assets,
+markup and visuals, run focused lint/format checks and retain required CI.
+Prefer the next planned substantive release. A cosmetic change alone needs no
+migration or private-data rehearsal. Apply [release rules](#10-release-integration-and-uat)
+to the whole diff and record any dependency that rules out the code-only route.
 
 <a id="book--quick-local-checks"></a>
 ### Quick local checks
 
-In the assigned isolated workspace, establish the locked toolchain and use focused checks. Before commands that can access runtime, set `HEALTHCHECK_DATA_DIR` to an assigned external **synthetic** directory and use an external pytest temp path; never fall back to Owner/private defaults.
+For local product checks, use the assigned isolated workspace. Before any runtime
+access set `HEALTHCHECK_DATA_DIR` to an assigned external **synthetic** directory
+and use an external disposable pytest temp path unless workspace-local synthetic
+paths are explicitly assigned. Never fall back to Owner/private defaults.
 
 ```text
 uv sync --locked
-uv run ruff check .
-uv run pytest <affected-test-paths> --basetemp <external-synthetic-temp-dir>
+uv run --locked ruff check .
+uv run --locked pytest <affected-test-paths> --basetemp <synthetic-pytest-temp>
 ```
 
-For migration work, also use `uv run python -m healthcheck.db.migration_guard`. The matching local CI commands are in section 13. These are command examples, not instructions to run every check for a documentation edit.
+For migrations also run `uv run --locked python -m healthcheck.db.migration_guard`.
+When a full local run is needed, replace the focused pytest command with
+`uv run --locked pytest -n auto --durations=15 --basetemp <synthetic-pytest-temp>`
+without `HEALTHCHECK_TEST_SHARD`. Omit `-n auto` for serial diagnosis.
 
 
 <a id="engineering-history"></a>
@@ -280,16 +283,27 @@ adopt another chat's identity. A paused task retains ownership until handed off.
 If occupied, use a fresh authorized checkout; read-only remote review can continue.
 The helper is cooperative coordination, not an OS lock against arbitrary editors.
 
-When the Integrator provisions a managed clone for an offline Worker, the Integrator owns its lifecycle: Create the directory, clone, Bind, and CheckActive before handing it to the sole writer. The Worker returns the checkout before the Integrator verifies or publishes it. The Integrator checks the same claim before delivery and calls Complete after delivery. Keep the claim token with its owner.
-If the helper is unavailable, use a freshly created uniquely named checkout and
-record its owner once; do not turn missing tooling into repeated approval requests.
-This fallback never permits resuming/reusing an enrolled checkout. Such unmanaged
-clones remain preserved by automatic cleanup. For managed standalone clones use
-the [workspace lifecycle protocol](OWNER_OPERATIONS.md#workspace-lifecycle): Create/Bind before work,
-Check the active claim before writing/verification, Pause while paused, Resume with
-the current owner/ClaimId before further writes, and Complete only after delivery.
-The matching helper and janitor share one mutex; loose completion/`released`
-markers and elapsed time never release ownership. Legacy workspaces are not adopted.
+<a id="client-codex--managed-owner-local-task-checkout"></a>
+<a id="client-grok--managed-owner-local-task-checkout"></a>
+<a id="client-hermes--managed-owner-local-task-checkout"></a>
+<a id="managed-owner-local-task-checkout-1"></a>
+<a id="managed-owner-local-task-checkout-2"></a>
+### Managed Owner-local task checkout
+
+For an explicit managed v1 assignment use the [shared checkout recipe](#worker-checkout-workflow).
+The [lifecycle protocol](OWNER_OPERATIONS.md#workspace-lifecycle) keeps claims
+and retirement under the same mutex. Loose markers never release a claim.
+
+If the Integrator provisions a managed clone for an offline Worker, the
+Integrator keeps the token and performs Create, clone, Bind and CheckActive
+before handoff. The sole writer returns the checkout before the Integrator
+verifies or publishes. The Integrator checks the same claim before delivery
+and calls Complete after delivery.
+
+Without a managed assignment use a fresh unmanaged checkout. If the helper
+is unavailable, create a unique assigned checkout and record its owner once.
+Never use this fallback to resume or adopt an enrolled clone. Automatic cleanup
+preserves unmanaged clones.
 
 <a id="checkout-ownership--review-and-proportional-verification"></a>
 ### Review and proportional verification
@@ -301,10 +315,8 @@ the diagnostic and repair the cause before one new preflight. Do not repeatedly
 launch model reviews with the same broken environment or enlarge packets to disguise
 missing source access. Required review remains required; retain useful prior findings.
 
-Routine prose/UI work does not acquire a second reviewer, a full local suite or real
-runtime UAT merely because an agent can imagine a risk. Apply the existing risk and
-verification policies. Reuse applicable evidence with its original candidate/scope;
-rerun only invalidated or missing checks, including explicitly required CI gates.
+Reuse applicable evidence within its original candidate and scope. Follow
+[verification by change](#verification-by-change) for missing or invalidated checks.
 
 <a id="checkout-ownership--concrete-blockers"></a>
 ### Concrete blockers
@@ -391,22 +403,7 @@ Docs-only runs skip all three product jobs. There is no separate docs validator,
 lane manifest, CI receipt, transcript verifier or CI artifact aggregation.
 Documentation links/content and privacy still require ordinary review.
 
-Run the same Linux quality/suite commands locally with an explicitly selected
-synthetic data directory and a disposable pytest temp directory. With no
-`HEALTHCHECK_TEST_SHARD` selection the local command runs the complete suite; CI
-runs the same pytest command in each of its three selected shards:
-
-```text
-uv sync --locked
-uv run --locked python -m healthcheck.db.migration_guard
-uv run --locked ruff check .
-uv run --locked pytest -n auto --durations=15 --basetemp <synthetic-pytest-temp>
-```
-
-The usual Owner-machine runtime/temp isolation rules apply unless the task
-explicitly assigns workspace-local synthetic paths. `uv run --locked pytest`
-is the serial diagnostic alternative. Do not exclude product tests or weaken
-assertions to obtain a green gate.
+For local reproduction use [quick local checks](#book--quick-local-checks).
 
 The Integrator records the exact candidate, workflow run URL and relevant job
 results from GitHub. Missing, interrupted, superseded or mismatched results are
@@ -428,9 +425,18 @@ Its own audit artifacts and the Garmin VCS coverage limit are unchanged; see
 
 For a shared DB/session, serialization, restore or other cross-cutting primitive, map its direct consumers and failure/lifecycle boundaries before the expensive gate. Cover those boundaries with focused regressions, including known failure clusters and the actual production entry points. Review an unresolved contract early when warranted; this is not an extra mandatory review for every small task or a replacement for final independent review.
 
-Finish formatting/lint fixes and focused tests before starting the full suite. Freeze its source, relevant configuration and dependencies until it finishes; do not run a formatter or another writer against the candidate in parallel. If a full suite fails, preserve its failures, diagnose and rerun the failed nodes plus the affected contract tests first. Run the required complete gate after the fixes stabilize, not as the next diagnostic command after every change.
+Finish focused tests and lint fixes first. Freeze source, configuration and
+dependencies throughout a full run, including against concurrent formatters.
+Preserve failures and classify the cause as code, tests, environment or unknown.
+Fix known conditions and rerun failed nodes plus affected contract tests first.
+Keep the original failure even after a pass. Never inflate timeouts, exclude
+product tests or weaken assertions to pass.
 
-Before any repeat record the previous evidence, what changed and the concrete unresolved risk/gate. A changed commit SHA, lost polling session or desire for extra confidence alone is not a reason. A nonsemantic-only edit can reuse evidence only where policy permits and its exact diff is proven; a source-changed or interrupted record is never silently relabeled passed. Keep stricter issue/CI/independent-review/UAT requirements. There is no blanket numeric cap that waives a required full gate.
+Before repeating, record prior evidence, the change and the remaining risk or
+required gate. A handoff, new SHA or lost polling alone does not justify another
+run. Reuse evidence for a nonsemantic edit only where policy allows and the exact
+diff proves it. Complete required gates once fixes stabilize, regardless of retry
+count.
 
 Readiness means an actual writable, short external temp/cache and resolved toolchain plus an appropriate small check, not only a path/dry-run check. Once an infrastructure fault is known, fix its conditions before another expensive suite; do not weaken the tested safety contract.
 
@@ -520,9 +526,10 @@ Use the canonical roles; do not require a Builder/Breaker/Auditor pipeline. An O
 <a id="orchestration--launch-compatibility-assessment"></a>
 ### Launch compatibility assessment
 
-For a genuinely isolated single task, the issue assignment is sufficient: no compatibility table or N/A sections. For dependencies/shared contracts or proposed parallel work, record the compact decision required by [Parallel work](#book--parallel-work): dependency readiness, pinned interface/base, shared artifact owner, boundaries and order. Add applicable comment IDs when they establish that decision.
-
-Parallel execution requires explicit Owner opt-in and compatible scopes, not merely separate worktrees. Unresolved shared schema/API/module/export/migration/version ownership blocks the affected launch. Do not inspect other workspaces to discover ownership; use assignment records. Do not silently change an existing assignment.
+Use [parallel work](#book--parallel-work) for dependencies, shared contracts or
+explicitly authorized parallel execution. Cite relevant assignment comments
+when they establish ownership. Never inspect other workspaces to infer it or
+silently change an assignment. An isolated task needs only its issue assignment.
 
 <a id="orchestration--early-contract-checkpoint-and-final-gates"></a>
 ### Early contract checkpoint and final gates
@@ -869,11 +876,9 @@ Existing worktrees stay outside managed v1. Client root/helper-path selection an
 adoption of these prompts remain explicit setup/rollout steps; this change does
 not edit app configuration, install Ops, register tasks or activate scheduling.
 
-The standalone CLI retains diagnostic `Check` and also accepts `CheckActive`.
-Diagnostic success alone is never a write guard. Scan is the default; real scan
-or Apply is a separate authorized operation, not a worker completion hook. Finance
-derives roots from the accepted installation directory, so source execution inside
-a disposable checkout is not an Ops install.
+The standalone CLI accepts diagnostic `Check` and `CheckActive`. Only the latter
+checks write readiness. Worker completion never runs cleanup. See
+[separate scan and retirement operations](OWNER_OPERATIONS.md#workspace-retirement).
 
 
 <a id="reuse-and-license"></a>
@@ -1149,13 +1154,6 @@ Only an explicit request activates [Agent orchestration](#orchestration). A ment
 
 Load only a relevant procedure skill; keep implicit delivery-loop invocation disabled and avoid duplicate active skills. Skills may add mechanics, not weaken policy. Concrete model IDs/effort/local paths stay in local configuration; return the technical [completion report](../AGENTS.md#completion-reporting).
 
-<a id="client-codex--managed-owner-local-task-checkout"></a>
-### Managed Owner-local task checkout
-
-Use the shared [worker checkout workflow](#worker-checkout-workflow--worker-checkout-workflow)
-when managed lifecycle v1 is explicitly assigned. Otherwise use the
-[fresh-unmanaged ownership fallback](#checkout-ownership--one-writer-per-physical-checkout).
-
 <a id="client-grok"></a>
 
 <a id="client-grok--optional-grok-client-chapter"></a>
@@ -1169,13 +1167,6 @@ Grok Build is an ordinary Worker under [AGENTS.md](../AGENTS.md), not a mandator
 Exploration and browser/UI inspection are useful inside the assigned scope; they do not authorize redesign or access to private Owner data. Use synthetic browser fixtures and distinguish observed browser checks from code inspection.
 
 Return the shared [completion report](../AGENTS.md#completion-reporting). Only explicit authorization changes delivery permissions or enables coordinated bots.
-
-<a id="client-grok--managed-owner-local-task-checkout"></a>
-### Managed Owner-local task checkout
-
-Use the shared [worker checkout workflow](#worker-checkout-workflow--worker-checkout-workflow)
-when managed lifecycle v1 is explicitly assigned. Otherwise use the
-[fresh-unmanaged ownership fallback](#checkout-ownership--one-writer-per-physical-checkout).
 
 <a id="client-hermes"></a>
 
@@ -1214,13 +1205,6 @@ Report material effects of delegation/fallback on scope, verification or review 
 
 Hermes does not need the Codex-local `$delivery-loop` skill. Only explicit coordination/queue authorization loads [Agent orchestration](#orchestration). Ordinary Hermes execution follows [Development Process](#1-core-operating-model).
 
-<a id="client-hermes--managed-owner-local-task-checkout"></a>
-### Managed Owner-local task checkout
-
-Use the shared [worker checkout workflow](#worker-checkout-workflow--worker-checkout-workflow)
-when managed lifecycle v1 is explicitly assigned. Otherwise use the
-[fresh-unmanaged ownership fallback](#checkout-ownership--one-writer-per-physical-checkout).
-
 <a id="accepted-ci-decisions"></a>
 
 <a id="accepted-ci-decisions--accepted-ci-and-repository-protection-decisions"></a>
@@ -1229,12 +1213,8 @@ when managed lifecycle v1 is explicitly assigned. Otherwise use the
 <a id="accepted-ci-decisions--ci-verification-and-repository-integration"></a>
 #### CI, verification and repository integration
 
-#561 replaces the historical lane/receipt/transcript machinery with the five
-jobs in [section 13](#13-ci-evidence-and-complete-suite-gates). Keep targeted
-iteration, a frozen candidate, exact PR/integration/post-main gates and the
-required `checks` status. The full Linux suite uses pytest-xdist; Windows retains
-focused product, workspace-operation and CLI smoke coverage. The separate
-#242 dependency audit is unchanged. Preserve old failures as historical evidence.
+For the current gates after #561 see [CI and dependency audit](#ci-gates).
+Preserve old failures as historical evidence.
 
 <a id="accepted-ci-decisions--repository-protection--126"></a>
 ##### Repository protection / #126
