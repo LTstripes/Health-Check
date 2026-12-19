@@ -1232,7 +1232,17 @@ Hash binds all indices. All other domains remain identical to detailed, not trun
 <a id="assistant-mcp"></a>
 ### Assistant, MCP and report delivery
 
-Local assistant request is only end_date/days 7|30. Trusted operator binding fixes physical
+Local assistant requests accept only `end_date` and integer `days` (1, 7 or 30). For 1, the end
+date must equal the previous civil date in the operator's evaluation zone at the single read
+clock. Reject other dates before profile access. Both bounds equal that date, even across
+daylight saving changes. The internal single-day path shares the same snapshot and reducers.
+Sleep uses each source's wake date, Activity uses its persisted local date and current Context
+uses local interval overlap. Original endpoints can cross midnight. Missing dates stay empty.
+Keep both providers' observed Steps separate with unknown finality. The daily digest includes
+available RHR stream refresh chronology separately from observation age and snapshot provenance.
+Public Sleep, Activity, combined and Google Steps export windows remain 7/30.
+
+Trusted operator binding fixes physical
 profile/classification/code/dependency/interpreter/schema/evaluation zone/ exact sources. Preflight
 rechecks compatibility, not authentication. It fixes compact observed semantics, including bound Google
 Steps, without auto-choice or retry. Complete packet freezes before sampled digest (at most 3
@@ -1242,7 +1252,7 @@ stdout is refusal, not evidence.
 
 | Version | Where used | Preserves | Limitations |
 | --- | --- | --- | --- |
-| `health-assistant-period-read-v1` | Bound local reader | Fixed-profile 7/30 snapshot | No transport/startup/provider call. |
+| `health-assistant-period-read-v1` | Bound local reader | Fixed-profile yesterday or 7/30 snapshot | No transport/startup/provider call. |
 | `health-assistant-period-output-v1` | Framed output | Complete packet/digest integrity | Complete serialization is not complete collection. |
 | `health-assistant-period-mcp-v1` | Bound MCP result | Complete packet plus validated frame | Entire wire cap includes duplicated text/structure. |
 | `health-weekly-digest-v2` | Weekly adapter | Compact packet including Weight/text/hash | Explicit Sunday seven-date read; no scheduler in adapter. |
@@ -1251,7 +1261,7 @@ stdout is refusal, not evidence.
 | --- | --- | --- | --- | --- |
 | Default | get_period_evidence(start,end,domains) | Weight/current Context only | 1–90 dates | Trusted startup profile/kind/zone/rows/cadence; Owner gateway required. |
 | Optional weekly config | get_weekly_digest_evidence(week_end) | Configured compact combined/Weight | Seven dates ending explicit Sunday | Python config exact sources/view; same authenticated gateway. |
-| assistant_period / --assistant-binding | read_assistant_period(end_date,days) | Bound source domains/full packet/frame | 7/30 | Exclusive of legacy/weekly tools; binding cannot be overridden by request/startup profile flags. |
+| assistant_period / --assistant-binding | read_assistant_period(end_date,days) | Bound source domains/full packet/frame | Yesterday or 7/30 | Exclusive of legacy/weekly tools. Requests and startup profile flags cannot override the binding. |
 
 MCP loopback `/mcp` is stateless Streamable HTTP JSON initialize/ping/notifications/ tools/list/call,
 protocol 2025-06-18. First initialize may omit header; subsequent POST requires MCP-Protocol-Version.

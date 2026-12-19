@@ -1,4 +1,4 @@
-"""Synthetic HTTP entrypoint for the operator-bound 7/30-day read mode."""
+"""Synthetic HTTP entrypoint for the operator-bound saved-period read mode."""
 
 from __future__ import annotations
 
@@ -51,7 +51,7 @@ def test_discovery_is_single_bound_tool_and_default_stays_unchanged(config):
         assert tools[0]["annotations"]["readOnlyHint"] is True
         schema = tools[0]["inputSchema"]
         assert set(schema["properties"]) == set(schema["required"]) == {"end_date", "days"}
-        assert schema["properties"]["days"]["enum"] == [7, 30]
+        assert schema["properties"]["days"]["enum"] == [1, 7, 30]
         assert schema["additionalProperties"] is False
         for name in ("get_period_evidence", "get_weekly_digest_evidence", "sync", "read_sql"):
             assert rpc(http, "tools/call", {"name": name, "arguments": ARGS}).json()[
