@@ -99,6 +99,9 @@
         if (missing.length) card.append(node("p", "Более новые записи без пригодной длительности: " + missing.length + " (последняя — " + date(missing[0].wake_date) + ")."));
         if (dated.length < item.newer_exclusions.length) card.append(node("p", "Есть записи без даты пробуждения; их возраст неизвестен."));
       }
+      const success = body.sleep_stream_last_success_utc?.[p];
+      card.append(node("p", "Последнее успешное обновление потока сна " + name + " — " +
+        (success ? date(success) : "неизвестно") + "."));
       grid.append(card);
     }
     host.replaceChildren(grid);
@@ -111,9 +114,7 @@
     host.setAttribute("aria-busy", "true"); host.replaceChildren();
     feedback.setAttribute("role", "status"); feedback.textContent = "Читаем сохранённый сон…";
     try {
-      const now = new Date();
-      const local = now.getFullYear() + "-" + String(now.getMonth() + 1).padStart(2, "0") + "-" + String(now.getDate()).padStart(2, "0");
-      const params = new URLSearchParams({evaluated_at_utc: now.toISOString(), evaluation_local_date: local});
+      const params = window.healthcheckDataClock();
       for (const [p, id] of Object.entries(selected)) if (id) params.set(p + "_source_id", id);
       const response = await fetch("/api/imports/saved-sleep?" + params, {signal: active.signal, cache: "no-store", headers: {Accept: "application/json"}});
       if (!response.ok) throw Error();

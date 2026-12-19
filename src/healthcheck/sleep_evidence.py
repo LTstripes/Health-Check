@@ -21,6 +21,7 @@ from healthcheck.analytics.sleep_source_view import (
     MAX_SOURCE_SLEEP_RANGE_RECORDS,
     MAX_SOURCE_SLEEP_RECORDS,
     SOURCE_SLEEP_RANGE_VERSION,
+    _read_source_sleep_range,
     read_source_sleep_range,
 )
 from healthcheck.chat_evidence import (
@@ -44,6 +45,17 @@ PROVIDERS = {"garmin": (GarminSource, "garmin_connect"),
              "google": (GoogleSource, "google_health")}
 
 
+def _validate_calendar_window(end_date: date, days: int, *, assistant_day: bool) -> None:
+    if type(end_date) is not date:
+        raise EvidenceError("invalid_calendar_date")
+    allowed = (1,) if assistant_day else (7, 30)
+    if type(days) is not int or days not in allowed:
+        raise EvidenceError("unsupported_period_request" if assistant_day
+                            else "exact_7_or_30_days_required")
+    if end_date == date.max or end_date.toordinal() < days:
+        raise EvidenceError("range_out_of_bounds")
+
+
 @dataclass(frozen=True)
 class SleepEvidenceRequest:
     """Exact inclusive source-local wake window and at most one ID per provider."""
@@ -61,12 +73,10 @@ class SleepEvidenceRequest:
         return self.end_date - timedelta(days=self.days - 1)
 
     def validate(self) -> None:
-        if type(self.end_date) is not date:
-            raise EvidenceError("invalid_calendar_date")
-        if type(self.days) is not int or self.days not in {7, 30}:
-            raise EvidenceError("exact_7_or_30_days_required")
-        if self.end_date == date.max or self.end_date.toordinal() < self.days:
-            raise EvidenceError("range_out_of_bounds")
+        self._validate(assistant_day=False)
+
+    def _validate(self, *, assistant_day: bool) -> None:
+        _validate_calendar_window(self.end_date, self.days, assistant_day=assistant_day)
         if type(self.google_auto_select) is not bool:
             raise EvidenceError("invalid_source_selection")
         if not self.google_auto_select and not any(
@@ -270,7 +280,8 @@ def _assemble(
                                              "basis": "stored_presence_is_not_collection_coverage"},
                 }
                 continue
-        packet = read_source_sleep_range(
+        reader = _read_source_sleep_range if request.days == 1 else read_source_sleep_range
+        packet = reader(
             session, provider=provider, source_id=identity,
             wake_date=request.end_date, days=request.days,
         )
@@ -325,7 +336,8 @@ def _assemble(
                     "include_context": request.include_context,
                     "requested_range": window, "effective_range": dict(window),
                     "range_truncated": False},
-        "limits": {"allowed_calendar_days": [7, 30], "context_limit": request.context_limit,
+        "limits": {"allowed_calendar_days": [1] if request.days == 1 else [7, 30],
+                   "context_limit": request.context_limit,
                    "max_context_rows": MAX_ROWS, "max_records_per_provider":
                    MAX_SOURCE_SLEEP_RANGE_RECORDS,
                    "max_records_per_night": MAX_SOURCE_SLEEP_RECORDS,

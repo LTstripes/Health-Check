@@ -361,10 +361,25 @@ def test_data_saved_rhr_inventory_cap_and_read_failure(data_saved, monkeypatch):
 def test_data_saved_rhr_production_script_synthetic_dom(data_ui):
     import json
     import subprocess
+    from datetime import UTC, date, datetime
     from pathlib import Path
 
-    app, _, _ = data_ui
-    packet = _saved_get(app).json()
+    from healthcheck.db.models import GarminSource, GoogleSleepRecord, SyncStreamState
+    from test_sleep_metrics import _google_sleep_payload, _persist_garmin, _persist_google
+
+    app, _, paths = data_ui
+    engine = create_sqlite_engine(paths)
+    with session_scope(engine) as session:
+        _persist_garmin(session, paths)
+        _persist_google(session, paths, payload=_google_sleep_payload())
+        session.scalar(select(GoogleSleepRecord)).wake_date = date(2099, 1, 1)
+        session.add(SyncStreamState(
+            provider_id=session.scalar(select(GarminSource)).provider_id, stream_code="sleep",
+            diagnostic_status="reauth_required", last_attempt_at=datetime(2099, 1, 4, tzinfo=UTC),
+            last_success_at=datetime(2099, 1, 3, 12, 45, tzinfo=UTC)))
+    engine.dispose()
+    packet = {"rhr": _saved_get(app).json(),
+              "sleep": _sleep_get(app, evaluated_at_utc="2099-01-04T12:00:00Z").json()}
     repo = Path(__file__).resolve().parents[1]
     result = subprocess.run(
         ["node", str(repo / "scripts/check_data_saved_rhr.cjs")], cwd=repo,
@@ -372,6 +387,44 @@ def test_data_saved_rhr_production_script_synthetic_dom(data_ui):
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout.startswith("PASS:")
+
+
+def test_data_owner_zone_reloads_without_moving_explicit_day(data_ui):
+    app, settings, _ = data_ui
+    with TestClient(app, base_url="http://127.0.0.1:8120") as client:
+        for zone in ("America/Los_Angeles", "Pacific/Kiritimati"):
+            settings.owner_timezone = zone
+            page = client.get("/imports?export_end_date=2099-01-03&export_days=7").text
+            assert f'data-owner-zone="{zone}"' in page
+            assert 'name="end_date" value="2099-01-03"' in page
+    assert _sleep_get(app).json()["evaluation_local_date"] == "2099-01-05"
+    assert _saved_get(app).json()["evaluation_local_date"] == "2099-01-03"
+
+
+def test_sleep_refresh_is_provider_stream_evidence_even_when_night_missing(data_ui):
+    from datetime import UTC, datetime
+
+    from healthcheck.db.models import GoogleSource, SyncStreamState
+    from test_saved_values import GoogleSourceRepository, _fitbit_identity
+
+    app, _, paths = data_ui
+    engine = create_sqlite_engine(paths)
+    with session_scope(engine) as session:
+        GoogleSourceRepository(session).get_or_create(_fitbit_identity())
+        session.flush()
+        provider_id = session.scalar(select(GoogleSource)).provider_id
+        for stream, hour in (("google:refresh:sleep:list:any", 8),
+                             ("google:refresh:sleep:reconcile:google-wearables", 9)):
+            session.add(SyncStreamState(
+                provider_id=provider_id, stream_code=stream,
+                last_success_at=datetime(2099, 1, 4, hour, tzinfo=UTC)))
+    engine.dispose()
+    data = _sleep_get(app).json()
+    assert not any(item["observation"] for item in data["items"])
+    assert data["sleep_stream_last_success_utc"] == {
+        "garmin": None, "google": "2099-01-04T08:00:00+00:00"}
+    before_success = _sleep_get(app, evaluated_at_utc="2099-01-04T07:00:00Z").json()
+    assert before_success["sleep_stream_last_success_utc"]["google"] is None
 
 
 def test_data_provider_summary_synthetic_dom(tmp_path):
