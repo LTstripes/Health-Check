@@ -680,6 +680,52 @@ source. Further `import` calls return `disabled` without a request. Exit 0 inclu
 disabled skip or a saved gap. Exit 1 indicates an operational error, including invalid
 state, an unconfigured pilot or lock contention. Exit 2 indicates a usage error.
 
+### Garmin Personal HRV, heart rate and Body Battery in Test (#667, stage 3b)
+
+Use the same restored Windows Test profile and first establish the
+[Steps binding](#garmin-personal-steps-in-test-667-stage-3a). Its display mode can be off.
+The new CLI rechecks the fixed original dates, source and positive profile ID offline.
+All commands share the nonblocking profile lock. Only an enabled import uses the key.
+
+```powershell
+$vitals = 'healthcheck.garmin.personal_vitals_pilot'
+python -m $vitals --profile $TestProfile enable
+python -m $vitals --profile $TestProfile import
+python -m $vitals --profile $TestProfile read --date $Day
+python -m $vitals --profile $TestProfile disable
+```
+
+Freeze seven completed Moscow days before one exchange. Use the
+[daily comparison endpoints](#garmin-personal-api-daily-comparison-667-stage-2a)
+with the same transport limits and no retries. Check the returned dates explicitly.
+One HRV GET requires the parent's matching `userProfilePk` and both `weeklyAvg` and
+`lastNightAvg` (ms). Seven daily heart-rate GETs each require a matching
+`userProfilePK`, `restingHeartRate` and `heartRateValues` (bpm). Preserve nulls.
+Detailed series use named descriptors and explicit GMT bounds, inclusive start and
+exclusive end. Keep one ordered pair of epoch milliseconds and value per instant.
+
+Body Battery requests the range with `chunks=480`. It has no own profile key.
+Require a successful bound stream under the same token, or verify the profile on
+all seven Garmin rows via one v2 daily summaries GET. A conflicting account in
+either stream blocks Body Battery. Accept only identical adjacent min/max pairs,
+reject repeated coordinates after collapsing the pairs and preserve levels 0–100.
+For private UAT compare `bodyBatteryValuesArray` by time and level with the saved
+stress detail separately. Leave that source intact. Full-day coverage remains unknown.
+
+One atomic replacement of private `personal_vitals_pilot.json` records the binding,
+mode and each stream's origin, UTC confirmation and versions per day. Repeats update
+confirmation. Corrections add a version, including an explicit day with no values.
+A missing date, missing required field, inconsistent coordinates, failed request or
+stale receipt preserves that stream's entire previous window. Other valid streams
+can advance. Import reports each outcome and last success. Exit 1 includes partial
+success and errors, 0 includes a disabled skip, and 2 indicates invalid arguments.
+
+Offline read exposes the latest version, counts, times and detailed points.
+`no_data` retains explicit nulls or empty arrays. `unavailable` has no saved day.
+Disable keeps all versions, prevents exchange and directs reads back to the saved
+application. Enable resumes the same binding. No Steps results, main database, UI,
+regular collection or scheduling changes occur here. Keep the output private.
+
 ### Garmin Personal API daily comparison (#667, stage 2a)
 
 Run `python -m healthcheck.garmin.personal_daily [--profile PATH] compare [--source-id ID]`
