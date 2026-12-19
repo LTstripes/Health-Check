@@ -75,7 +75,7 @@ def _latest(raw: bytes, as_of: date) -> FitnessAge:
                         or component.get("staleInputs") not in (None, [])):
                     raise ValueError
             estimate = _estimate(row, as_of)
-            if estimates.setdefault(estimate.wall_time, estimate) != estimate:
+            if estimates.setdefault(estimate.wall_time, estimate).years != estimate.years:
                 raise PersonalError("fitness_age", "conflict")
         return estimates[max(estimates)]
     except (ValueError, RecursionError):
@@ -154,11 +154,13 @@ def refresh(paths: RuntimePaths) -> str:
         _check_binding(profile, digest)
         old = _cached(profile, as_of)
         if old and old[0] == digest:
-            if age == old[1]:
+            previous = old[1]
+            if age.wall_time < previous.wall_time:
+                raise PersonalError("fitness_age", "older")
+            if age.wall_time == previous.wall_time:
+                if age.years != previous.years:
+                    raise PersonalError("fitness_age", "conflict")
                 return "unchanged"
-            if age.wall_time <= old[1].wall_time:
-                reason = "older" if age.wall_time < old[1].wall_time else "conflict"
-                raise PersonalError("fitness_age", reason)
         path = profile / CACHE
         row = {
             "source": SOURCE, "as_of": as_of.isoformat(), "key_envelope_sha256": digest,

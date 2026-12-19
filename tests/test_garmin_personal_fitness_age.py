@@ -91,6 +91,25 @@ def test_no_ambiguous_or_missing_estimate_and_no_fallback(reply):
         age._latest(json.dumps(reply).encode(), DAY)
 
 
+def test_array_matches_wall_time_and_years_and_preserves_first_source_stamp():
+    rows = [ROW, dict(ROW, lastUpdated=STAMP[:-2]), dict(ROW, lastUpdated=STAMP + "00")]
+    assert age._latest(json.dumps(rows).encode(), DAY) == age.FitnessAge(32.06, STAMP)
+    rows[-1]["fitnessAge"] = 32.07
+    with pytest.raises(api.PersonalError, match="conflict"):
+        age._latest(json.dumps(rows).encode(), DAY)
+
+
+def test_equivalent_wall_time_does_not_replace_saved_stamp(profile, wire, monkeypatch, capsys):
+    assert _refresh(profile, wire, ROW) == 0
+    monkeypatch.setattr(Path, "replace", lambda *_: pytest.fail("unexpected cache replacement"))
+    for stamp in (STAMP[:-2], STAMP + "00"):
+        assert _refresh(profile, wire, dict(ROW, lastUpdated=stamp)) == 0
+        assert "unchanged" in capsys.readouterr().out
+    assert _refresh(profile, wire, dict(ROW, lastUpdated=STAMP + "00", fitnessAge=32.07)) == 1
+    assert "conflict" in capsys.readouterr().out
+    assert age.read_fitness_age(profile) == age.FitnessAge(32.06, STAMP)
+
+
 def test_out_of_order_repeat_and_conflicts_preserve_exact_snapshot(profile, wire, monkeypatch):
     assert _refresh(profile, wire, ROW) == 0
     assert _refresh(profile, wire, [NEW, ROW, NEW]) == 0
