@@ -28,6 +28,7 @@ from healthcheck.external_runtime_lock import (
     ExternalRuntimeOperationLockError,
 )
 from healthcheck.garmin.auth import GarminAuthService
+from healthcheck.garmin.personal_fitness_age import refresh_for_owner as refresh_fitness_age
 from healthcheck.garmin.sync import (
     GarminIncrementalSync,
     GarminSyncReport,
@@ -167,6 +168,7 @@ class OwnerRefreshReport:
     timing: dict[str, Any] = field(default_factory=dict)
 
     google_steps: dict[str, Any] | None = None
+    garmin_fitness_age: str | None = None
 
     def as_dict(self) -> dict[str, Any]:
         result = {
@@ -202,6 +204,8 @@ class OwnerRefreshReport:
                 else OWNER_REFRESH_STEPS_CONTRACT_VERSION
             )
             result["google_steps"] = self.google_steps
+        if self.garmin_fitness_age is not None:
+            result["garmin_fitness_age"] = {"status": self.garmin_fitness_age}
         return result
 
     def to_json(self) -> str:
@@ -720,6 +724,7 @@ def run_owner_refresh(
     Garmin remains the owner of incremental-window validation. Training and both
     Google layers receive the exact inclusive date window derived from that same
     validated Garmin window and retain their own refresh/checkpoint semantics.
+    The optional Personal Fitness Age cache uses today's Moscow date only.
     """
 
     if google_steps_catchup and (not include_google_steps or as_of is not None):
@@ -891,6 +896,9 @@ def run_owner_refresh(
             # provider result and expose only a stable consumer-level failure.
             freshness = _freshness_evaluation_failed_projection()
         freshness_duration_ms = _elapsed_milliseconds(freshness_started_ns)
+        fitness_age = refresh_fitness_age(
+            paths, explicit_date=as_of_date if as_of is not None else None
+        )
 
     return OwnerRefreshReport(
         status=refresh_status,
@@ -904,6 +912,7 @@ def run_owner_refresh(
         google_wearables_sleep=google_wearables_sleep,
         freshness=freshness,
         google_steps=google_steps,
+        garmin_fitness_age=fitness_age,
         timing={
             "clock": "monotonic",
             "unit": "milliseconds",

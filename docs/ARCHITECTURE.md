@@ -684,18 +684,28 @@ Even matching values stay preliminary. Exit 0 means the Personal window supplied
 values without a detected account conflict. Exit 1 indicates a failed, incomplete or
 conflicting read. No account or device equivalence has been established.
 
-### Garmin Personal Fitness Age (#541)
+### Garmin Personal Fitness Age (#541, #667)
 
-To update an installed profile with an existing Personal key, run its Python executable
-once with the profile directory explicitly selected. For example, in PowerShell replace
-both paths with those of the installation and its data directory.
+With a Personal key configured, `owner-refresh` makes one best-effort update of the
+display cache after the regular streams, optional Steps and freshness evaluation.
+This includes scheduled runs with Steps catch-up, regardless of the number of dates.
+Use today's Moscow date even if the default collection window ends on a different
+local day. Skip the update without network access if the key is absent or an explicit
+`--date` differs from today in Moscow. No historical imports or automatic comparisons.
+
+The optional `garmin_fitness_age.status` in reports v1–v3 is `updated`, `unchanged`
+or `failed`. Omit the field on skip. The result never changes other streams, freshness,
+overall status or exit code. Failures preserve the previous snapshot.
+
+For a standalone update, run the installed Python executable with the profile directory
+explicitly selected. In PowerShell replace both paths with those of the installation.
 
 ```powershell
 & 'C:\Health-Check\.venv\Scripts\python.exe' -m healthcheck.garmin.personal_fitness_age --profile 'C:\Health-Check-Data' refresh
 ```
 
-Without an action the module prints help. Only `refresh` exchanges the existing protected
-key and sends one GET to `/fitnessage-service/fitnessage/v2/{calendarDate}?fullHistoryScan=false`
+Without an action the module prints help. Both `refresh` and the owner step exchange the
+protected key and send one GET to `/fitnessage-service/fitnessage/v2/{calendarDate}?fullHistoryScan=false`
 using the Personal transport above. Freeze today's Moscow date before the exchange. Accept
 either the observed object or the [documented array](https://developer.garmin.com/gc-developer-program/personal/swagger-docs/).
 Validate every row before choosing the latest. Reject duplicate JSON keys, missing estimates,
@@ -711,13 +721,14 @@ This optional display cache is separate from the evidence store in 3.3 and acqui
 3.5. One replaceable profile file `garmin/personal_fitness_age.json` (≤1 KiB) contains
 `garmin-personal-fitness-age-v1`, the as-of date, source timestamp, unrounded years and
 the SHA-256 of the **protected key file**. No original response, token, daily series,
-account mapping to Garmin Connect, import, scheduled refresh, API or export changes.
+account mapping to Garmin Connect, primary source changes or exports.
 The fingerprint binds a key installation only. Check it around the exchange and again
-under the external runtime lock before atomic replacement. For the same key only a newer
+under the external runtime lock before atomic replacement. The owner step reuses the
+held profile lock. Standalone refresh acquires it for publication. For the same key only a newer
 source timestamp may replace a snapshot. Missing or replaced keys hide the previous
 value. A successful fetch with the new key starts independently.
 
-Exit 0 reports `updated` or `unchanged`. Network failures, older or conflicting replies and
+Standalone exit 0 reports `updated` or `unchanged`. Network failures, older or conflicting replies and
 invalid cache contents exit 1 with a fixed error and preserve the file. An invalid snapshot
 is hidden and requires separate local repair. Ordinary profile backup and restore include
 both files without a format change. Finish the update before starting a backup.
