@@ -95,7 +95,7 @@ are owned by [Architecture](ARCHITECTURE.md#garmin-steps).
 <a id="product-decisions--sources"></a>
 ## Sources
 
-- **Xiaomi Body Composition Scale S400:** the accepted operational path is historical/routine screenshot import; openScale/openScale-sync compatibility remains an optional delivered contract, with #153 closed as not planned.
+- **Xiaomi Body Composition Scale S400:** use Xiaomi Home screenshots for historical and routine imports with confirmation. Existing openScale records retain their provenance and separate composition methods. The webhook is retired ([#671](https://github.com/LTstripes/Health-Check/issues/671)).
 - **Garmin Vivoactive 5 / Garmin Connect:** released ingestion, historical backfill, deterministic analytics and owner dashboard; current collection health still needs source-specific evidence.
 - **Google Health API v4:** released ingestion for sleep and supported health metrics/measurements, with preserved source/device metadata and explicit source-family semantics.
 - **Google wearable / Fitbit evidence:** device-level agreement requires explicit persisted Fitbit/device attribution. Broader wearable-family and account observations are not automatically device evidence.
