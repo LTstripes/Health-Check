@@ -3,9 +3,10 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const path = require('node:path');
-const packet = JSON.parse(fs.readFileSync(0, 'utf8'));
+const {rhr: packet, sleep} = JSON.parse(fs.readFileSync(0, 'utf8'));
+class Clock extends Date { constructor() { super('2099-01-04T12:00:00Z'); } }
 class Element {
-  constructor(tag) { this.tag = tag; this.children = []; this.dataset = {}; this.attrs = {}; this.events = {}; this.text = ''; }
+  constructor(tag) { this.tag = tag; this.children = []; this.dataset = {}; this.style = {}; this.attrs = {}; this.events = {}; this.text = ''; }
   set textContent(text) { this.text = String(text); this.children = []; }
   get textContent() { return this.text + this.children.map(item => item.textContent).join(' '); }
   append(...items) { this.children.push(...items); }
@@ -54,10 +55,11 @@ function fixture(params, mode = 'saved') {
 }
 function setup(mode = 'saved') {
   const elements = Object.fromEntries(['saved-diagnostics', 'saved-rhr-results', 'saved-rhr-feedback', 'saved-rhr-refresh', 'saved-rhr-clock'].map(id => [id, new Element('div')]));
+  elements['data-status'] = {dataset: {ownerZone: 'Pacific/Kiritimati'}};
   const requests = [];
   const doc = {activeElement: null, querySelectorAll: () => [], createElement: tag => new Element(tag),
     getElementById: id => elements[id] || tree(elements['saved-rhr-results']).find(item => item.id === id)};
-  const context = {document: doc, window: {}, Date, Intl, URLSearchParams, AbortController, setTimeout, clearTimeout,
+  const context = {document: doc, window: {}, Date: Clock, Intl, URLSearchParams, AbortController, setTimeout, clearTimeout,
     fetch: (url, options) => new Promise(resolve => requests.push({url, options, resolve}))};
   vm.createContext(context);
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../src/healthcheck/web/static/owner_dates.js'), 'utf8'), context);
@@ -66,6 +68,7 @@ function setup(mode = 'saved') {
   assert.equal(requests.length, 0);
   detail.open = true; detail.events.toggle();
   assert.equal(requests.length, 1);
+  assert.match(requests[0].url, /evaluation_local_date=2099-01-05/);
   assert.equal(detail.events.toggle, undefined);
   async function finish(index, mutate, status = 200) {
     const request = requests[index], params = new URL(request.url, 'http://localhost').searchParams;
@@ -73,11 +76,21 @@ function setup(mode = 'saved') {
     request.body = body;
     request.resolve({ok: status === 200, status, json: async () => body}); await tick();
   }
-  return {elements, requests, doc, finish, formatDate: context.window.healthcheckOwnerDate,
+  return {elements, requests, doc, finish, context, formatDate: context.window.healthcheckOwnerDate,
     refresh: () => elements['saved-rhr-refresh'].events.click()};
 }
 (async () => {
   const current = setup(); await current.finish(0);
+  for (const key of ['results', 'refresh', 'feedback']) current.elements['saved-sleep-' + key] = new Element('div');
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../src/healthcheck/web/static/data_saved_sleep.js'), 'utf8'), current.context);
+  const sleepRequest = current.requests[1];
+  assert.match(sleepRequest.url, /saved-sleep.*evaluation_local_date=2099-01-05/);
+  sleepRequest.resolve({ok: true, json: async () => sleep});
+  await tick();
+  const [garmin, google] = current.elements['saved-sleep-results'].children[0].children;
+  assert.match(garmin.textContent, /Пробуждение: 2 января 2099.*потока сна Garmin — 3 января 2099, 12:45 UTC/s);
+  assert.match(google.textContent, /Пробуждение: 1 января 2099.*потока сна Google — неизвестно/s);
+  current.requests.pop();
   const text = current.elements['saved-rhr-results'].textContent;
   assert.match(text, /0 bpm/); assert.match(text, /59 bpm/); assert.match(text, /Возраст: 3 дн/);
   assert.match(text, /Нужен повторный вход/); assert.match(text, /Отдельный поток «Пульс» отключён/);
