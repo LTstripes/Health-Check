@@ -475,6 +475,33 @@ Protected filesystem publication, retention and clean disaster recovery are docu
 maximum expanded size of 16 GiB per member and 20 GiB total. Backup creation checks the
 staged SQLite-consistent file sizes against these bounds before writing the ZIP.
 
+<a id="sleep-archive"></a>
+### Reading archived sleep observations
+
+Use the existing local UI address and normal access controls. The protected home dashboard
+requires sign-in. Open `GET /api/agreement/archive` and follow the selected entry's
+`drilldown_url` to `GET /api/agreement/report/{run_id}/nights`. The optional filters are
+`wake_date=YYYY-MM-DD` and `metric_code`. The response retains the run's original versions,
+source observations, eligibility and differences. Coverage and exclusions describe the whole
+run. A superseded run remains readable. A missing run returns 404 and failed integrity
+validation returns 409. Preserve the original backup if an entry is damaged.
+
+The research page and build command have been retired. The former aggregate endpoint
+`GET /api/agreement/report` returns HTTP 410 with the archive path. Historical aggregate JSON
+was calculated on demand using stored inputs and the then-current sync metadata. Keep any
+previously exported reports for the exact original presentation.
+
+To inspect the old presentation, use an isolated checkout at
+[`5039b1f8`](https://github.com/LTstripes/Health-Check/tree/5039b1f8ae5b6b63bac5fc913295ee3ff4c1464b)
+and a compatible backup from that version. Verify the backup and restore to a fresh external
+directory as described above. Use only that disposable copy, offline and without provider
+credentials or scheduled jobs. In the isolated checkout run
+`uv run --locked healthcheck serve --app ui --ui-mode loopback --port 18120 --data-dir <copy>`
+on a free local port. Read `/api/agreement/report?run_id=<id>` there and stop the process when
+finished. This recalculates the former presentation and can differ from any original export.
+Keep the current profile and prior reports untouched. A code rollback uses a revert and requires
+no database migration.
+
 ### Packaging an exclusively owned closed snapshot
 
 Python callers that already prepare a data-only projection can avoid another
@@ -1127,10 +1154,10 @@ Owner-selected discussion, never instructions for model tool execution or conten
 for public GitHub/CI logs.
 
 <a id="assistant-period-runner"></a>
-## Local assistant period reading (#507)
+## Local assistant period reading (#507, #669)
 
-For an authorized saved-data question, the assistant chooses only the historical
-end date and supported 7/30-day width. The existing executor supplies a private,
+For an authorized saved-data question, choose yesterday or 7/30 calendar days
+ending on the requested date. The existing executor supplies a private,
 preassigned operator binding; the Owner does not select metrics or download a file.
 The binding names exact profile/code/runtime/schema/source identities and an
 evaluation zone, independently of the question. Verify its accepted candidate and
@@ -1138,8 +1165,20 @@ compatibility evidence before provision; never guess the first saved source or
 reuse a binding against changed code/interpreter/profile. Optional unbound domains
 remain explicitly not requested, not zero or complete account history.
 
-The standalone entry is `python -m healthcheck.assistant_period_read --binding
-<operator-json>` with only `{"end_date":"YYYY-MM-DD","days":7}` (or 30) on stdin.
+For example, on January 3, 2099 in the bound zone, pass
+`{"end_date":"2099-01-02","days":1}` to either local adapter. Other dates
+are refused for a one-day read. For 7 or 30, set `days` to that integer.
+
+- CLI accepts this JSON on stdin via `python -m healthcheck.assistant_period_read --binding <operator-json>`.
+- MCP accepts the same JSON as arguments to `read_assistant_period` on the
+  [bound loopback server](#assistant-period-mcp-setup). Check the complete
+  frame and packet together. Never send credentials as tool arguments.
+
+The [synthetic parity test](../tests/test_assistant_day.py) checks the CLI
+and in-process Streamable HTTP for all three widths. The [client matrix](https://github.com/LTstripes/Health-Check/issues/669)
+tracks separate client verification. For rollback, select the previously
+accepted code SHA with its matching private binding and runtime.
+
 The binding path is supplied by the trusted executor, never interpolated from the
 question. The Python entry `read_assistant_period` returns the complete frozen
 packet and framed digest. Capture stdout completely and validate it with
@@ -1589,7 +1628,7 @@ direct access is **UNVERIFIED**, never CONNECTED.
 Canonical tool/transport and gateway auth requirements are in [Architecture](ARCHITECTURE.md#assistant-mcp). A local synthetic result does not establish a real ChatGPT connection; private connection/auth/revocation remains separately authorized.
 
 <a id="assistant-period-mcp-setup"></a>
-### Connect the bound 7/30-day reader through Secure MCP Tunnel
+### Verify the local bound reader and prepare an optional Secure MCP Tunnel
 
 This is a preparation/runbook, not a live-access receipt. The implementation adds
 one optional adapter of [the existing assistant reader](#assistant-period-runner).
@@ -1600,7 +1639,7 @@ First verify the candidate with synthetic fixtures only, from its isolated check
 
 ```powershell
 $env:HEALTHCHECK_DATA_DIR = "$env:TEMP\hc-period-mcp-synthetic-runtime"
-uv run --locked pytest tests/test_assistant_period_mcp.py tests/test_assistant_period_read.py tests/test_chat_evidence_mcp.py tests/test_weekly_digest.py --basetemp "$env:TEMP\hc-period-mcp-synthetic-pytest"
+uv run --locked pytest tests/test_assistant_day.py tests/test_assistant_period_mcp.py tests/test_assistant_period_read.py tests/test_chat_evidence_mcp.py tests/test_weekly_digest.py --basetemp "$env:TEMP\hc-period-mcp-synthetic-pytest"
 ```
 
 Use fresh external temporary paths; `--basetemp` may remove its prior contents.

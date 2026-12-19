@@ -13,7 +13,7 @@ from fastapi import APIRouter, File, Form, Request, UploadFile
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -23,12 +23,14 @@ from healthcheck.collection_policy import (
     resolve_collection_policy,
 )
 from healthcheck.db.engine import session_scope
+from healthcheck.db.models import Provider
 from healthcheck.ingestion.photo.errors import PhotoImportError
 from healthcheck.ingestion.photo.service import PhotoImportService, PhotoUpload
 from healthcheck.ingestion.photo.vision import UnconfiguredImageMeasurementExtractor
 from healthcheck.logging import log_event
 from healthcheck.saved_sleep import read_saved_sleep
 from healthcheck.saved_values import GARMIN_RHR, GOOGLE_RHR, SavedValueQuery, read_saved_rhr
+from healthcheck.source_freshness_read import _checkpoint
 from healthcheck.web.common import request_engine
 from healthcheck.web.read_snapshot import ensure_read_snapshot
 
@@ -77,9 +79,21 @@ def saved_sleep(
             ) for provider, source_id in (
                 ("garmin", garmin_source_id), ("google", google_source_id),
             )]
+            # Provider checkpoints describe the normal sleep stream, never a specific device
+            # or wake date. A failed attempt leaves the previous successful refresh intact.
+            refreshed = {}
+            for provider, code, stream in (
+                ("garmin", "garmin_connect", "sleep"),
+                ("google", "google_health", "google:refresh:sleep:list:any"),
+            ):
+                provider_id = session.scalar(select(Provider.id).where(Provider.code == code))
+                success = _checkpoint(session, provider_id, stream)[1] if provider_id else None
+                refreshed[provider] = (
+                    success.isoformat() if success and success <= evaluated_at_utc else None)
         return JSONResponse(content={
             "mode": "default_latest", "evaluated_at_utc": evaluated_at_utc.isoformat(),
             "evaluation_local_date": evaluation_local_date.isoformat(), "items": items,
+            "sleep_stream_last_success_utc": refreshed,
         }, headers={"Cache-Control": "no-store"})
     except (SQLAlchemyError, sqlite3.Error):
         return JSONResponse(status_code=503, content={"code": "saved_sleep_read_unavailable"})

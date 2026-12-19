@@ -742,9 +742,6 @@ server and remove only the confirmed dedicated demo directory above.
 - `/sleep?wake_date=2026-10-04&view=google` and
   `/sleep?wake_date=2026-09-23&view=google` — the independent Google family
   label with present and partial nights.
-- `/sleep?wake_date=2026-10-10&view=compare` — comparison boundary: pairs are
-  persisted but no agreement run is published, so the page shows the explicit
-  unavailable state instead of inventing numbers.
 - `/garmin` — 3 cycling / 2 tennis / 1 walking sessions from the demo source.
 - `/context` — six dated, clearly synthetic notes with `synthetic-demo` tags.
 

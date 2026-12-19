@@ -30,18 +30,7 @@ from healthcheck.analytics.period_brief import (
     baseline_summary_from_result,
     build_period_brief_packet,
     normalize_period,
-    render_period_brief_text,
     thin_period_brief_for_display,
-)
-from healthcheck.analytics.sleep_agreement import PersistedSleepAgreementService
-from healthcheck.analytics.sleep_agreement_report import (
-    ACCOUNT_UNCERTAINTY_NOTICE,
-    SleepAgreementReportService,
-)
-from healthcheck.analytics.sleep_metrics import read_persisted_sleep_metric_projection
-from healthcheck.analytics.sleep_pairing import (
-    ACCOUNT_WEARABLES_SLEEP_OBSERVATIONS,
-    SleepPairingQuery,
 )
 from healthcheck.analytics.weight import DailyWeightPoint, WeightSummary, WeightTrendResult
 from healthcheck.config import Settings
@@ -64,7 +53,6 @@ from healthcheck.source_freshness import SCOPES, Facts, aggregate, evaluate_scop
 from healthcheck.source_freshness_consumer import project_consumer_freshness
 from healthcheck.web.period_brief_query import PeriodBriefService
 from healthcheck.web.ui_app import create_ui_app
-from test_sleep_account_cohort import COHORT, START, _garmin, _google
 from test_sleep_pairing import pairing_database as pairing_database
 
 
@@ -130,81 +118,6 @@ def _weight_summary(*, points: list[dict] | None = None, rate_available: bool = 
             "observed_date": points[-1]["observed_date"] if points else None,
         },
         "canonical": {"available": True},
-    }
-
-
-def _sleep_report(*, uncertain: bool = False, available: bool = True):
-    """Fake SleepAgreementReportService group shape (accepted contract, no legacy keys)."""
-
-    cohort = ACCOUNT_WEARABLES_SLEEP_OBSERVATIONS if uncertain else "device_pair"
-    groups = []
-    if available:
-        n = 14 if not uncertain else 3
-        gate = {
-            "exploratory": "exploratory" if n >= 14 else "insufficient_n",
-            "provisional": ("exploratory_only_cohort" if uncertain else "insufficient_n"),
-            "canonical_proposal_eligible": False,
-            "canonical_switch_applied": False,
-            "reason_codes": (
-                ["account_observations_never_canonical"]
-                if uncertain
-                else ["provisional_n_below_42"]
-            ),
-        }
-        group = {
-            "run_id": "run-1",
-            "cohort": cohort,
-            "metric_code": "sleep_duration_seconds",
-            "variant": None,
-            "source_attribution": {
-                "cohort_label": (
-                    "Uncertain Garmin account / Google source or family observations"
-                    if uncertain
-                    else "Fitbit device pair"
-                ),
-                "source_classes": (["garmin_account"] if uncertain else ["fitbit_device"]),
-            },
-            "n": n,
-            "paired_nights": n,
-            "progress": {
-                "status": "exploratory" if not uncertain else "accumulating",
-                "exploratory_available": not uncertain,
-                "n": n,
-                "required_n": 14,
-                "remaining_n": 0 if not uncertain else 11,
-                "gate": gate,
-            },
-            "accepted_statistics": (
-                {"bias": 1.0, "mae": 2.0, "n": 14, "gate": gate} if not uncertain else None
-            ),
-        }
-        if uncertain:
-            group["uncertainty_notice"] = ACCOUNT_UNCERTAINTY_NOTICE
-        groups.append(group)
-    return {
-        "contract_version": "r05-05-sleep-agreement-report-v1",
-        "available": available and bool(groups),
-        "mode": "exploratory"
-        if groups and not uncertain
-        else ("unavailable" if not available else "accumulating"),
-        "reason": None if available else "no_published_agreement",
-        "threshold": {
-            "exploratory_n": 14,
-            "available_groups": 1 if groups and not uncertain else 0,
-        },
-        "groups": groups,
-        "source_data_quality": [
-            {
-                "provider_code": "garmin",
-                "state": "usable",
-                "last_successful_sync": "2099-01-15T00:00:00+00:00",
-                "last_attempt": "2099-01-15T00:00:00+00:00",
-                "last_sync_status": "succeeded",
-                "last_actual_measurement_or_evidence_date": "2099-01-14",
-                "coverage_state_counts": {"present": 10},
-            }
-        ],
-        "claims": {"accuracy": "not_assessed", "canonical_switch": "not_applied"},
     }
 
 
@@ -398,7 +311,6 @@ def test_real_daily_weight_points_survive_producer_serialization():
     packet = build_period_brief_packet(
         period=normalize_period(date(2099, 1, 1), date(2099, 1, 2)),
         weight_summary=summary,
-        sleep_report=_sleep_report(available=False),
     )
     weight = packet["sections"]["weight"]
     first = next(
@@ -433,7 +345,6 @@ def test_real_daily_weight_points_survive_producer_serialization():
         build_period_brief_packet(
             period=normalize_period(date(2099, 1, 1), date(2099, 1, 2)),
             weight_summary=drifted,
-            sleep_report=_sleep_report(available=False),
         )
 
 
@@ -620,13 +531,11 @@ def test_real_r03_result_availability_and_windows_remain_distinct():
     packet_unknown = build_period_brief_packet(
         period=normalize_period(date(2099, 1, 1), date(2099, 1, 5)),
         weight_summary=_weight_summary(),
-        sleep_report=_sleep_report(),
         sleep_baselines=[unknown],
     )
     packet_empty = build_period_brief_packet(
         period=normalize_period(date(2099, 1, 1), date(2099, 1, 5)),
         weight_summary=_weight_summary(),
-        sleep_report=_sleep_report(),
         sleep_baselines=[confirmed_empty],
     )
     assert packet_unknown["result_hash"] != packet_empty["result_hash"]
@@ -637,7 +546,6 @@ def test_packet_hash_stable_for_identical_frozen_inputs():
     kwargs = dict(
         period=period,
         weight_summary=_weight_summary(),
-        sleep_report=_sleep_report(),
         activities=[
             {
                 "record_id": "a1",
@@ -713,7 +621,6 @@ def test_period_brief_adds_one_action_per_required_freshness_item(
     packet = build_period_brief_packet(
         period=normalize_period(date(2099, 1, 1), date(2099, 1, 7)),
         weight_summary=_weight_summary(),
-        sleep_report=_sleep_report(),
         freshness_projection=projection,
     )
 
@@ -754,7 +661,6 @@ def test_optional_freshness_and_voluntary_weight_do_not_create_owner_actions():
     packet = build_period_brief_packet(
         period=normalize_period(date(2099, 1, 1), date(2099, 1, 7)),
         weight_summary=_weight_summary(),
-        sleep_report=_sleep_report(),
         freshness_projection=projection,
     )
 
@@ -773,7 +679,6 @@ def test_period_brief_hash_binds_the_consumer_projection():
     kwargs = {
         "period": period,
         "weight_summary": _weight_summary(),
-        "sleep_report": _sleep_report(),
     }
     projection = _consumer_freshness_projection()
     first = build_period_brief_packet(**kwargs, freshness_projection=projection)
@@ -782,6 +687,123 @@ def test_period_brief_hash_binds_the_consumer_projection():
 
     assert first["result_hash"] == repeated["result_hash"]
     assert first["result_hash"] != without_projection["result_hash"]
+
+
+@pytest.mark.parametrize("garmin", [True, False])
+@pytest.mark.parametrize("google", [True, False])
+def test_period_sleep_keeps_source_dates_values_and_missing_nights_separate(
+    pairing_database, garmin, google,
+):
+    from sqlalchemy import event
+
+    from test_sleep_account_cohort import START, _garmin, _google
+
+    session, paths = pairing_database
+    expected = {}
+    if garmin:
+        _garmin(session, paths, START, seconds=28800)
+        expected["garmin_connect"] = (START.isoformat(), 28800)
+    if google:
+        _google(session, paths, START + timedelta(days=2), main="true", nap="false", minutes="410")
+        _google(session, paths, START + timedelta(days=3), main="false", nap="true", minutes="30")
+        expected["google_health"] = ((START + timedelta(days=2)).isoformat(), 24600)
+    session.commit()
+    sql = []
+    event.listen(session.bind, "before_cursor_execute",
+                 lambda _c, _cur, statement, *_a: sql.append(statement.lower()))
+    service = PeriodBriefService(session, Settings(data_dir=paths.root))
+    packet = service.build(start_date=START, end_date=START + timedelta(days=6))
+    assert not any("agreement_" in query for query in sql)
+    assert packet["contract_version"] == "period-brief-v3"
+    assert packet["algorithm"] == "period_brief_assemble_v3"
+    sleep = packet["sections"]["sleep"]
+    assert "agreement" not in json.dumps(sleep) and "groups" not in sleep
+    assert (sleep["state"] == "present") == bool(expected)
+    assert (sleep["coverage"]["primary"]["state"] == "present") == garmin
+    rows = {item["provider_code"]: item for item in sleep["coverage"]["source_data_quality"]}
+    assert rows.keys() == expected.keys()
+    for provider, (observed, seconds) in expected.items():
+        item = rows[provider]
+        assert item["last_actual_measurement_or_evidence_date"] == observed
+        assert item["last_successful_sync"] is None
+        source = item["sleep"]
+        assert source["last_eligible_date"] == observed and source["source_id"]
+        assert source["eligible_nights"] == 1
+        assert source["mean_duration_seconds"] == seconds
+        assert not source["coverage"]["complete"]
+    if google:
+        assert {"reason_code": "google_nap_only", "count": 1} in (
+            rows["google_health"]["sleep"]["exclusions"]
+        )
+
+
+@pytest.mark.parametrize("scenario", [
+    "selection_required", "search_incomplete", "window_limit_exceeded", "no_eligible_values",
+])
+def test_sleep_unknown_selection_or_incomplete_read_is_not_empty(
+    pairing_database, scenario, monkeypatch,
+):
+    from test_sleep_account_cohort import START, _garmin, _google
+
+    session, paths = pairing_database
+    end = START + timedelta(days=366 if scenario == "window_limit_exceeded" else 6)
+    source = _garmin(session, paths, START - timedelta(days=10)).source
+    repositories_for(session).coverage.record(
+        provider_id=source.provider_id, acquisition_source_id=source.acquisition_source_id,
+        stream_code="sleep", metric_code="sleep",
+        interval_start=datetime.combine(START, datetime.min.time(), tzinfo=UTC),
+        interval_end=datetime.combine(end + timedelta(days=1), datetime.min.time(), tzinfo=UTC),
+        resolution="day", status="confirmed_empty", observed_count=0,
+        calculation_rule_version=GARMIN_COVERAGE_RULE_VERSION,
+    )
+    only_naps = scenario == "no_eligible_values"
+    source_ids = {
+        _google(session, paths, START, source=f"synthetic-{minutes}", minutes=minutes,
+                main="false" if only_naps else "true",
+                nap="true" if only_naps else "false").source.id
+        for minutes in ("60", "120")
+    }
+    session.commit()
+    if scenario == "search_incomplete":
+        monkeypatch.setattr("healthcheck.analytics.period_summary_read.MAX_PERIOD_SOURCES", 1)
+    result = PeriodBriefService(session, Settings(data_dir=paths.root)).build_with_render(
+        start_date=START, end_date=end, garmin_source_id=source.id,
+    )
+    sleep = result["packet"]["sections"]["sleep"]
+    assert sleep["coverage"]["primary"]["state"] == "confirmed_empty"
+    google = next(row["sleep"] for row in sleep["coverage"]["source_data_quality"]
+                  if row["provider_code"] == "google_health")
+    assert google["state"] == scenario
+    assert google.get("eligible_nights") is None and google.get("mean_duration_seconds") is None
+    if not only_naps:
+        assert sleep["state"] == "unknown"
+        assert f"no eligible duration [{scenario}]" not in result["rendered_text"]
+    if scenario in {"selection_required", "no_eligible_values"}:
+        options = google["source_selection"]["options"]
+        assert {option["source_identity"]["source_id"] for option in options} == source_ids
+        assert all(item["eligible_count"] == (0 if only_naps else 1) for item in options)
+        if only_naps:
+            assert all(item["exclusions"] == [
+                {"reason_code": "google_nap_only", "count": 1}
+            ] for item in options)
+
+
+def test_period_sleep_hash_covers_source_dates_and_never_switches_provider():
+    period = normalize_period(date(2099, 1, 1), date(2099, 2, 28))
+
+    def assemble(day):
+        return build_period_brief_packet(
+            period=period, weight_summary=_weight_summary(), sleep_sources=[{
+                "provider_code": "google_health",
+                "sleep": {"eligible_nights": 42, "last_eligible_date": day},
+            }],
+        )
+
+    first = assemble("2099-02-26")
+    assert first["result_hash"] == assemble("2099-02-26")["result_hash"]
+    assert first["result_hash"] != assemble("2099-02-28")["result_hash"]
+    assert first["sections"]["sleep"]["coverage"]["primary"]["metrics"] == []
+    assert not first["sections"]["sleep"]["summary_facts"]
 
 
 def test_missing_unknown_unavailable_zero_remain_distinct():
@@ -814,16 +836,13 @@ def test_missing_unknown_unavailable_zero_remain_distinct():
     empty_activity = build_period_brief_packet(
         period=period,
         weight_summary=weight,
-        sleep_report=_sleep_report(available=False),
         activities=[],
     )
     assert empty_activity["sections"]["activity"]["state"] == "unknown"
-    # Agreement availability never determines primary Sleep presence (#291).
     assert empty_activity["sections"]["sleep"]["state"] == "unknown"
     no_source_sleep = build_period_brief_packet(
         period=period,
         weight_summary=weight,
-        sleep_report=_sleep_report(available=False),
         sleep_acquisition_state="unavailable",
     )
     assert no_source_sleep["sections"]["sleep"]["state"] == "unavailable"
@@ -831,7 +850,6 @@ def test_missing_unknown_unavailable_zero_remain_distinct():
     inventoried_empty = build_period_brief_packet(
         period=period,
         weight_summary=weight,
-        sleep_report=_sleep_report(available=False),
         activities=[],
         activity_inventory_status="inventoried",
     )
@@ -852,7 +870,6 @@ def test_missing_unknown_unavailable_zero_remain_distinct():
     packet = build_period_brief_packet(
         period=period,
         weight_summary=zero_weight,
-        sleep_report=_sleep_report(available=False),
     )
     last = next(
         f
@@ -883,7 +900,6 @@ def test_missing_unknown_unavailable_zero_remain_distinct():
     failed = build_period_brief_packet(
         period=period,
         weight_summary=unavailable_weight,
-        sleep_report=_sleep_report(available=False),
     )
     assert failed["sections"]["weight"]["state"] == "unavailable"
 
@@ -940,7 +956,6 @@ def test_weight_evidence_is_not_masked_by_incomplete_window_coverage():
     packet = build_period_brief_packet(
         period=period30,
         weight_summary=weight,
-        sleep_report=_sleep_report(available=False),
     )
     section = packet["sections"]["weight"]
     assert section["state"] == "present"
@@ -970,7 +985,6 @@ def test_weight_evidence_is_not_masked_by_incomplete_window_coverage():
     empty_packet = build_period_brief_packet(
         period=period7,
         weight_summary=empty_weight,
-        sleep_report=_sleep_report(available=False),
     )
     empty_section = empty_packet["sections"]["weight"]
     assert empty_section["state"] == "unknown"
@@ -978,8 +992,8 @@ def test_weight_evidence_is_not_masked_by_incomplete_window_coverage():
     assert empty_section["coverage"]["evidence_in_window"] is False
 
 
-def test_sleep_primary_evidence_controls_state_and_agreement_stays_secondary():
-    """#291: Overview Sleep summarizes persisted primary nights, not Agreement."""
+def test_sleep_primary_evidence_controls_primary_state():
+    """#291: Overview Sleep summarizes persisted primary nights."""
 
     duration = _sleep_primary_summary("sleep_duration_seconds")
     for period in (
@@ -989,13 +1003,12 @@ def test_sleep_primary_evidence_controls_state_and_agreement_stays_secondary():
         packet = build_period_brief_packet(
             period=period,
             weight_summary=_weight_summary(),
-            sleep_report=_sleep_report(available=False),
             sleep_baselines=[duration],
         )
         sleep = packet["sections"]["sleep"]
         assert sleep["state"] == "present"
         assert sleep["coverage"]["primary"]["state"] == "present"
-        assert sleep["coverage"]["agreement"]["state"] == "unavailable"
+        assert "agreement" not in sleep["coverage"]
         primary_fact = next(
             fact
             for fact in sleep["summary_facts"]
@@ -1011,14 +1024,7 @@ def test_sleep_primary_evidence_controls_state_and_agreement_stays_secondary():
         )
         assert nights_fact["value"] == 3
 
-    # Agreement groups exist but no primary evidence: Sleep must not claim presence.
-    agreement_only = build_period_brief_packet(
-        period=normalize_period(date(2099, 1, 1), date(2099, 1, 7)),
-        weight_summary=_weight_summary(),
-        sleep_report=_sleep_report(),
-    )
-    assert agreement_only["sections"]["sleep"]["state"] == "unknown"
-    assert agreement_only["sections"]["sleep"]["coverage"]["agreement"]["state"] == "present"
+
 
     # Explicit no-source and confirmed-empty dispositions remain distinct.
     for acquisition_state, expected in (
@@ -1029,7 +1035,6 @@ def test_sleep_primary_evidence_controls_state_and_agreement_stays_secondary():
         packet = build_period_brief_packet(
             period=normalize_period(date(2099, 1, 1), date(2099, 1, 7)),
             weight_summary=_weight_summary(),
-            sleep_report=_sleep_report(available=False),
             sleep_acquisition_state=acquisition_state,
         )
         assert packet["sections"]["sleep"]["state"] == expected
@@ -1044,7 +1049,6 @@ def test_sleep_primary_evidence_controls_state_and_agreement_stays_secondary():
     absent_packet = build_period_brief_packet(
         period=normalize_period(date(2099, 1, 1), date(2099, 1, 7)),
         weight_summary=_weight_summary(),
-        sleep_report=_sleep_report(available=False),
         sleep_baselines=[metric_absent],
     )
     assert absent_packet["sections"]["sleep"]["state"] == "unavailable"
@@ -1053,7 +1057,6 @@ def test_sleep_primary_evidence_controls_state_and_agreement_stays_secondary():
     zero_packet = build_period_brief_packet(
         period=normalize_period(date(2099, 1, 1), date(2099, 1, 7)),
         weight_summary=_weight_summary(),
-        sleep_report=_sleep_report(available=False),
         sleep_baselines=[
             _sleep_primary_summary(
                 "sleep_duration_seconds",
@@ -1089,7 +1092,6 @@ def test_sleep_primary_evidence_controls_state_and_agreement_stays_secondary():
     sparse_packet = build_period_brief_packet(
         period=normalize_period(date(2099, 1, 1), date(2099, 1, 7)),
         weight_summary=_weight_summary(),
-        sleep_report=_sleep_report(available=False),
         sleep_baselines=[sparse],
     )
     sparse_section = sparse_packet["sections"]["sleep"]
@@ -1148,7 +1150,6 @@ def test_display_thinning_does_not_change_analytical_numbers():
     packet = build_period_brief_packet(
         period=period,
         weight_summary=_weight_summary(points=points),
-        sleep_report=_sleep_report(),
         activities=[
             {
                 "record_id": f"a{i}",
@@ -1202,21 +1203,6 @@ def test_display_thinning_does_not_change_analytical_numbers():
     assert len(packet["sections"]["activity"]["sessions"]) == 15
 
 
-def test_uncertain_account_cohort_is_explicitly_labeled():
-    period = normalize_period(date(2099, 1, 1), date(2099, 1, 14))
-    packet = build_period_brief_packet(
-        period=period,
-        weight_summary=_weight_summary(),
-        sleep_report=_sleep_report(uncertain=True),
-    )
-    sleep = packet["sections"]["sleep"]
-    assert ACCOUNT_WEARABLES_SLEEP_OBSERVATIONS in sleep["exploratory_uncertain_cohorts"]
-    assert sleep["groups"][0]["exploratory_label_required"] is True
-    text = render_period_brief_text(packet)
-    assert "exploratory/uncertain cohort" in text
-    assert packet["result_hash"]
-
-
 def test_sparse_weighing_is_not_owner_action():
     period = normalize_period(date(2099, 1, 1), date(2099, 1, 30))
     weight = _weight_summary()
@@ -1224,7 +1210,6 @@ def test_sparse_weighing_is_not_owner_action():
     packet = build_period_brief_packet(
         period=period,
         weight_summary=weight,
-        sleep_report=_sleep_report(),
         import_queue={"pending_candidate_count": 0, "batch_count": 0},
     )
     assert packet["sections"]["weight"]["coverage"]["last_measurement_vs_sync_note"]
@@ -1236,7 +1221,6 @@ def test_pending_imports_create_owner_action():
     packet = build_period_brief_packet(
         period=period,
         weight_summary=_weight_summary(),
-        sleep_report=_sleep_report(),
         import_queue={"pending_candidate_count": 2, "batch_count": 1},
     )
     assert any(item["code"] == "confirm_pending_imports" for item in packet["owner_actions"])
@@ -1540,12 +1524,10 @@ def test_activity_availability_distinguishes_inventory_outcomes():
 
     period = normalize_period(date(2099, 1, 1), date(2099, 1, 7))
     weight = _weight_summary()
-    sleep = _sleep_report(available=False)
 
     no_source = build_period_brief_packet(
         period=period,
         weight_summary=weight,
-        sleep_report=sleep,
         activities=[],
         activity_inventory_status="unavailable",
     )
@@ -1556,7 +1538,6 @@ def test_activity_availability_distinguishes_inventory_outcomes():
     not_fetched = build_period_brief_packet(
         period=period,
         weight_summary=weight,
-        sleep_report=sleep,
         activities=[],
         activity_inventory_status="unknown",
     )
@@ -1566,7 +1547,6 @@ def test_activity_availability_distinguishes_inventory_outcomes():
     not_requested = build_period_brief_packet(
         period=period,
         weight_summary=weight,
-        sleep_report=sleep,
         activities=[],
         activity_inventory_status="not_requested",
     )
@@ -1577,7 +1557,6 @@ def test_activity_availability_distinguishes_inventory_outcomes():
     omitted = build_period_brief_packet(
         period=period,
         weight_summary=weight,
-        sleep_report=sleep,
         activities=[],
     )
     assert omitted["sections"]["activity"]["state"] != "confirmed_empty"
@@ -1586,7 +1565,6 @@ def test_activity_availability_distinguishes_inventory_outcomes():
     true_empty = build_period_brief_packet(
         period=period,
         weight_summary=weight,
-        sleep_report=sleep,
         activities=[],
         activity_inventory_status="inventoried",
     )
@@ -1597,7 +1575,6 @@ def test_activity_availability_distinguishes_inventory_outcomes():
     present = build_period_brief_packet(
         period=period,
         weight_summary=weight,
-        sleep_report=sleep,
         activities=[
             {
                 "record_id": "a1",
@@ -1608,94 +1585,6 @@ def test_activity_availability_distinguishes_inventory_outcomes():
         activity_inventory_status="inventoried",
     )
     assert present["sections"]["activity"]["state"] == "present"
-
-
-def test_sleep_section_consumes_accepted_report_contract_fields():
-    """Fake fixture must use accepted keys; period brief must not need legacy aliases."""
-
-    period = normalize_period(date(2099, 1, 1), date(2099, 1, 14))
-    report = _sleep_report()
-    group = report["groups"][0]
-    assert "cohort_label" not in group
-    assert "statistics" not in group
-    assert "paired_n" not in group["progress"]
-    assert "canonical_gate_available" not in group["progress"]
-    assert group["source_attribution"]["cohort_label"]
-    assert group["accepted_statistics"]["n"] == 14
-    assert group["paired_nights"] == 14
-    assert "gate" in group["progress"]
-
-    packet = build_period_brief_packet(
-        period=period,
-        weight_summary=_weight_summary(),
-        sleep_report=report,
-    )
-    sleep = packet["sections"]["sleep"]
-    compact = sleep["groups"][0]
-    assert compact["cohort_label"] == "Fitbit device pair"
-    assert compact["n"] == 14
-    assert compact["paired_nights"] == 14
-    assert compact["statistics_available"] is True
-    assert compact["accepted_statistics_n"] == 14
-    assert compact["bias"] == 1.0
-    assert compact["mae"] == 2.0
-    assert compact["progress"]["exploratory_available"] is True
-    assert compact["progress"]["gate"]["canonical_proposal_eligible"] is False
-    assert compact["progress"]["gate"]["canonical_switch_applied"] is False
-
-
-def test_period_brief_preserves_accepted_account_observations_report(pairing_database):
-    """Same-path: real SleepAgreementReportService account cohort -> period brief."""
-
-    session, paths = pairing_database
-    count = 14
-    for index in range(count):
-        wake = START + timedelta(days=index)
-        _garmin(session, paths, wake)
-        _google(session, paths, wake)
-    query = SleepPairingQuery(
-        cohort=COHORT,
-        start_date=START,
-        end_date=START + timedelta(days=count - 1),
-    )
-    projection = read_persisted_sleep_metric_projection(session, query)
-    assert len(projection.pairs) == count
-    persisted = PersistedSleepAgreementService(session).persist(
-        projection, scope_key="synthetic:period-brief-account"
-    )
-    session.commit()
-    report = SleepAgreementReportService(session).report(cohort=COHORT, run_id=persisted.id)
-    (duration,) = [
-        item for item in report["groups"] if item["metric_code"] == "sleep_duration_asleep_seconds"
-    ]
-    assert duration["accepted_statistics"]["n"] >= 14
-    assert duration["source_attribution"]["cohort_label"]
-    assert duration["uncertainty_notice"]
-    assert duration["progress"]["gate"]["canonical_proposal_eligible"] is False
-
-    period = normalize_period(START, START + timedelta(days=count - 1))
-    packet = build_period_brief_packet(
-        period=period,
-        weight_summary=_weight_summary(),
-        sleep_report=report,
-    )
-    sleep = packet["sections"]["sleep"]
-    assert ACCOUNT_WEARABLES_SLEEP_OBSERVATIONS in sleep["exploratory_uncertain_cohorts"]
-    compact = next(
-        g for g in sleep["groups"] if g["metric_code"] == "sleep_duration_asleep_seconds"
-    )
-    assert compact["n"] >= 14
-    assert compact["paired_nights"] == duration["paired_nights"]
-    assert compact["accepted_statistics_n"] >= 14
-    assert compact["statistics_available"] is True
-    assert "Uncertain Garmin account" in compact["cohort_label"]
-    assert compact["exploratory_label_required"] is True
-    assert compact["uncertainty_notice"]
-    assert "not Garmin-vs-Fitbit/device agreement" in compact["uncertainty_notice"]
-    assert compact["progress"]["gate"]["canonical_proposal_eligible"] is False
-    assert compact["progress"]["gate"]["provisional"] == "exploratory_only_cohort"
-    assert compact["progress"]["gate"]["canonical_switch_applied"] is False
-    assert any(note["code"] == "uncertain_account_cohort" for note in packet["notable_changes"])
 
 
 def _activity_payload(*, activity_id: str, day: str, activity_type: str = "cycling") -> dict:

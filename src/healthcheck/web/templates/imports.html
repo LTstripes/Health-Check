@@ -24,7 +24,8 @@
   <h2 id="daily-refresh-heading">Ежедневное обновление</h2>
   <div id="daily-refresh-summary" role="status">Для проверки запуска нужен JavaScript.</div>
 </section>
-<section class="data-status-section" aria-labelledby="sources-heading" id="data-status">
+<section class="data-status-section" aria-labelledby="sources-heading" id="data-status"
+  data-owner-zone="{{ request.app.state.settings.owner_timezone | default('') }}">
   <div class="section-heading">
     <h2 id="sources-heading">Источники и свежесть данных</h2>
     <button type="button" id="data-refresh" hidden>Проверить состояние</button>

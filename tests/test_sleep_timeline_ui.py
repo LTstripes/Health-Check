@@ -505,8 +505,11 @@ def test_sleep_timeline_windows_and_legacy_views_stay_available(tmp_path):
         assert "Google · выбранная ночь" in client.get(
             "/sleep?view=google&wake_date=2099-01-07"
         ).text
-        assert "Сравнение сна" in client.get("/sleep?view=compare&wake_date=2099-01-07").text
-        assert client.get("/agreement").status_code == 200
+        legacy = client.get("/sleep?view=compare&wake_date=2099-01-07")
+        assert legacy.status_code == 200 and legacy.context["sleep_view"] == "timeline"
+        assert legacy.context["wake_date"].isoformat() == "2099-01-07"
+        assert 'href="/sleep?view=compare' not in legacy.text
+        assert client.get("/agreement").status_code == 404
         assert client.get("/sleep?view=invalid&wake_date=2099-01-07").status_code == 200
 
 

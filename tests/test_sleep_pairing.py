@@ -1,4 +1,4 @@
-"""Synthetic persisted R05 pairing/source-eligibility regressions."""
+"""Persisted sleep fixture helpers and Google source identity regressions."""
 
 from __future__ import annotations
 
@@ -11,18 +11,12 @@ from pathlib import Path
 import pytest
 from sqlalchemy import func, select
 
-from healthcheck.analytics.sleep_pairing import (
-    DEVICE_PAIR,
-    SleepPairingQuery,
-    read_persisted_sleep_pairing,
-)
-from healthcheck.db.models import GoogleSleepRecord, GoogleSource, GoogleSourceRecord
+from healthcheck.analytics.sleep_source_view import read_source_sleep_night
+from healthcheck.db.models import GoogleSource, GoogleSourceRecord
 from healthcheck.garmin.normalization import normalize_garmin_payload
 from healthcheck.garmin.persistence import GarminPersistenceRepository
 from healthcheck.garmin.storage import ContentAddressedGarminPayloadStore
 from healthcheck.google.contracts import (
-    FAMILY_ALL_SOURCES,
-    FAMILY_GOOGLE_WEARABLES,
     GoogleQueryContext,
     GoogleQueryMode,
     GoogleSourceIdentity,
@@ -149,218 +143,6 @@ def _persist_google(
     ).persist_result(result, payload=payload, received_at=datetime(2099, 1, 2, tzinfo=UTC))
 
 
-def test_device_pair_uses_record_evidence_without_source_attributed_flag(pairing_database):
-    session, paths = pairing_database
-    _persist_garmin(session, paths)
-    outcome = _persist_google(
-        session,
-        paths,
-        identity=_google_identity(),
-        payload=_google_payload(name="fitbit-night-1"),
-    )
-    session.commit()
-
-    before = session.scalar(select(func.count()).select_from(GoogleSourceRecord))
-    result = read_persisted_sleep_pairing(session)
-    after = session.scalar(select(func.count()).select_from(GoogleSourceRecord))
-
-    assert before == after == 1
-    assert len(result.device_pairs) == 1
-    pair = result.device_pairs[0]
-    assert pair.cohort == DEVICE_PAIR
-    assert pair.google_manually_edited is False
-    assert pair.google_source_eligibility.basis["record_source_evidence"] is not None
-    assert session.get(GoogleSourceRecord, outcome.records[0].id).projection_status == "current"
-
-
-def test_device_pair_requires_explicit_fitbit_target_source(pairing_database):
-    session, paths = pairing_database
-    _persist_garmin(session, paths)
-    _persist_google(
-        session,
-        paths,
-        identity=_google_identity(source_instance_id="users/me/dataSources/raw:generic"),
-        payload=_google_payload(name="fitbit-record-with-generic-source"),
-    )
-    session.commit()
-
-    result = read_persisted_sleep_pairing(session)
-
-    assert result.device_pairs == ()
-    assert any(item.reason == "google_target_source_missing" for item in result.exclusions)
-
-
-def test_family_and_all_sources_never_become_device_pairs(pairing_database):
-    session, paths = pairing_database
-    _persist_garmin(session, paths)
-    _persist_google(
-        session,
-        paths,
-        identity=_google_identity(family=FAMILY_GOOGLE_WEARABLES),
-        payload=_google_payload(name="family-night", data_source=False),
-        family=FAMILY_GOOGLE_WEARABLES,
-    )
-    _persist_google(
-        session,
-        paths,
-        identity=_google_identity(family=FAMILY_ALL_SOURCES),
-        payload=_google_payload(name="all-night", data_source=False),
-        family=FAMILY_ALL_SOURCES,
-    )
-    session.commit()
-
-    result = read_persisted_sleep_pairing(session)
-
-    assert len(result.device_pairs) == 0
-    assert len(result.family_pairs) == 1
-    assert any(item.reason == "google_all_sources_excluded" for item in result.exclusions)
-
-
-def test_ambiguous_google_mains_are_excluded_without_latest_selection(pairing_database):
-    session, paths = pairing_database
-    _persist_garmin(session, paths)
-    _persist_google(
-        session,
-        paths,
-        identity=_google_identity(),
-        payload=_google_payload(name="fitbit-night-a"),
-    )
-    _persist_google(
-        session,
-        paths,
-        identity=_google_identity(),
-        payload=_google_payload(name="fitbit-night-b"),
-    )
-    session.commit()
-
-    result = read_persisted_sleep_pairing(session)
-
-    assert result.pairs == ()
-    assert any(item.reason == "ambiguous_google_main" for item in result.exclusions)
-
-
-def test_competing_eligible_fitbit_sources_fail_closed(pairing_database):
-    session, paths = pairing_database
-    _persist_garmin(session, paths)
-    _persist_google(
-        session,
-        paths,
-        identity=_google_identity(source_instance_id=f"{FITBIT_SOURCE}:watch-a"),
-        payload=_google_payload(name="fitbit-source-a"),
-    )
-    _persist_google(
-        session,
-        paths,
-        identity=_google_identity(source_instance_id=f"{FITBIT_SOURCE}:watch-b"),
-        payload=_google_payload(name="fitbit-source-b"),
-    )
-    session.commit()
-
-    result = read_persisted_sleep_pairing(session)
-
-    assert result.device_pairs == ()
-    assert any(item.reason == "ambiguous_fitbit_source" for item in result.exclusions)
-
-
-def test_explicit_google_main_outranks_missing_main_fallback(pairing_database):
-    session, paths = pairing_database
-    _persist_garmin(session, paths)
-    explicit = _persist_google(
-        session,
-        paths,
-        identity=_google_identity(),
-        payload=_google_payload(name="fitbit-explicit-main", main=True, nap=False),
-    )
-    _persist_google(
-        session,
-        paths,
-        identity=_google_identity(),
-        payload=_google_payload(name="fitbit-missing-main", main=None, nap=False),
-    )
-    session.commit()
-
-    result = read_persisted_sleep_pairing(session)
-
-    assert len(result.device_pairs) == 1
-    assert result.device_pairs[0].google_record_id == explicit.records[0].id
-
-
-def test_nap_and_unknown_main_states_remain_explicit(pairing_database):
-    session, paths = pairing_database
-    _persist_garmin(session, paths)
-    _persist_google(
-        session,
-        paths,
-        identity=_google_identity(),
-        payload=_google_payload(name="fitbit-nap", main=False, nap=True),
-    )
-    _persist_google(
-        session,
-        paths,
-        identity=_google_identity(),
-        payload=_google_payload(name="fitbit-unknown-main", main=None, nap=None),
-    )
-    session.commit()
-
-    result = read_persisted_sleep_pairing(session)
-
-    reasons = {item.reason for item in result.exclusions}
-    assert "google_nap_only" in reasons
-    assert "google_nap_state_unknown" in reasons
-
-
-def test_missing_wake_date_is_excluded(pairing_database):
-    session, paths = pairing_database
-    _persist_garmin(session, paths)
-    outcome = _persist_google(
-        session,
-        paths,
-        identity=_google_identity(),
-        payload=_google_payload(name="fitbit-missing-wake-date"),
-    )
-    session.get(GoogleSleepRecord, outcome.records[0].id).wake_date = None
-    session.commit()
-
-    result = read_persisted_sleep_pairing(session)
-
-    assert result.device_pairs == ()
-    assert any(item.reason == "wake_date_missing" for item in result.exclusions)
-
-
-def test_manually_edited_true_and_missing_states_remain_explicit(pairing_database):
-    session, paths = pairing_database
-    _persist_garmin(session, paths)
-    _persist_google(
-        session,
-        paths,
-        identity=_google_identity(),
-        payload=_google_payload(name="fitbit-manual-edit", manually_edited=True),
-    )
-    session.commit()
-
-    result = read_persisted_sleep_pairing(session)
-
-    assert len(result.device_pairs) == 1
-    assert result.device_pairs[0].google_manually_edited is True
-
-
-def test_missing_manual_edit_state_is_not_coerced_to_false(pairing_database):
-    session, paths = pairing_database
-    _persist_garmin(session, paths)
-    _persist_google(
-        session,
-        paths,
-        identity=_google_identity(),
-        payload=_google_payload(name="fitbit-missing-manual-edit", manually_edited=None),
-    )
-    session.commit()
-
-    result = read_persisted_sleep_pairing(session)
-
-    assert len(result.device_pairs) == 1
-    assert result.device_pairs[0].google_manually_edited is None
-
-
 def test_list_and_reconcile_share_explicit_source_identity(pairing_database):
     session, paths = pairing_database
     _persist_garmin(session, paths)
@@ -382,11 +164,8 @@ def test_list_and_reconcile_share_explicit_source_identity(pairing_database):
     )
     session.commit()
 
-    result = read_persisted_sleep_pairing(session)
-
     assert session.scalar(select(func.count()).select_from(GoogleSource)) == 1
     assert session.scalar(select(func.count()).select_from(GoogleSourceRecord)) == 1
-    assert len(result.device_pairs) == 1
 
 
 def test_source_query_is_host_timezone_invariant(pairing_database, monkeypatch):
@@ -403,15 +182,14 @@ def test_source_query_is_host_timezone_invariant(pairing_database, monkeypatch):
     )
     session.commit()
 
-    query = SleepPairingQuery(start_date=date(2099, 1, 2), end_date=date(2099, 1, 2))
     original_tz = os.environ.get("TZ")
     try:
         monkeypatch.setenv("TZ", "UTC")
         time.tzset()
-        first = read_persisted_sleep_pairing(session, query)
+        first = read_source_sleep_night(session, provider="google", wake_date=date(2099, 1, 2))
         monkeypatch.setenv("TZ", "America/Los_Angeles")
         time.tzset()
-        second = read_persisted_sleep_pairing(session, query)
+        second = read_source_sleep_night(session, provider="google", wake_date=date(2099, 1, 2))
     finally:
         if original_tz is None:
             monkeypatch.delenv("TZ", raising=False)
@@ -419,5 +197,5 @@ def test_source_query_is_host_timezone_invariant(pairing_database, monkeypatch):
             monkeypatch.setenv("TZ", original_tz)
         time.tzset()
 
-    assert first.as_dict() == second.as_dict()
-    assert len(first.device_pairs) == 1
+    assert first == second
+    assert len(first["sources"]) == 1
