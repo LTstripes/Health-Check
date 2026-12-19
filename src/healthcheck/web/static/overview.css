@@ -1,5 +1,5 @@
 /* Overview in the Observatory system: one primary readings band, quiet tiles below. */
-.overview-a-plus { font-size: .875rem; }
+.overview-a-plus { font-size: .875rem; container-type: inline-size; }
 .overview-a-plus .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .overview-a-plus .brief-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; border-bottom: 1px solid var(--line); padding-bottom: 12px; }
 .overview-a-plus .brief-period { margin: 0 auto 0 0; font-size: .875rem; }
@@ -49,7 +49,7 @@
 .overview-weight-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--series-1); flex: none; }
 .overview-weight-diamond { width: 7px; height: 7px; border: 1.5px solid var(--series-2); transform: rotate(45deg); flex: none; }
 [data-overview-chart="weight"] figcaption { display: grid; gap: 5px; font-size: .875rem; }
-.overview-figure figcaption { font-size: .6875rem; color: var(--muted); min-height: 32px; }
+.overview-figure figcaption { font-size: .875rem; color: var(--muted); min-height: 32px; }
 .overview-detail-link { display: inline-block; padding: 10px 0; min-height: 44px; font-size: .8125rem; font-weight: 600; text-decoration: none; }
 .overview-detail-link:hover { text-decoration: underline; }
 .overview-secondary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; padding: 16px 0 22px; }
@@ -126,7 +126,12 @@
 .overview-band article:first-of-type .overview-info[open] > div { left: 0; right: auto; }
 .brief-period { display: flex; align-items: center; gap: 4px; cursor: auto; }
 .brief-period .overview-info[open] > div { left: 0; right: auto; }
-@media (max-width: 1279px) { .overview-secondary.overview-band { grid-template-columns: repeat(2, minmax(0, 1fr)); } .overview-band article:nth-of-type(3) { border-left: 0; } .overview-band article:nth-of-type(n+3) { border-top: 1px solid var(--line); } }
+@container (max-width: 59rem) { .overview-secondary.overview-band { grid-template-columns: repeat(2, minmax(0, 1fr)); } .overview-band article:nth-of-type(3) { border-left: 0; } .overview-band article:nth-of-type(n+3) { border-top: 1px solid var(--line); } }
+
+@container (max-width: 23rem) {
+  .overview-secondary.overview-band { grid-template-columns: minmax(0, 1fr); }
+  .overview-band article + article { border-left: 0; border-top: 1px solid var(--line); }
+}
 
 .overview-delta { display: table; white-space: nowrap; font-size: .75rem; font-variant-numeric: tabular-nums; border: 1px solid var(--line); border-radius: 999px; padding: 1px 5px; color: var(--ink); }
 .overview-delta[data-comparison-state="unavailable"] { border: 0; color: var(--muted); }
