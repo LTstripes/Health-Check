@@ -1,3 +1,17 @@
+/* One instant per request. Keep the owner's calendar independent of the browser zone. */
+window.healthcheckDataClock = function () {
+  const now = new Date();
+  const timeZone = document.getElementById("data-status")?.dataset.ownerZone;
+  if (!timeZone) throw Error("owner_zone_unavailable");
+  const parts = new Intl.DateTimeFormat("en", {
+    timeZone, year: "numeric", month: "2-digit", day: "2-digit"
+  }).formatToParts(now);
+  const {year, month, day} = Object.fromEntries(parts.map(part => [part.type, part.value]));
+  return new URLSearchParams({
+    evaluated_at_utc: now.toISOString(), evaluation_local_date: year + "-" + month + "-" + day
+  });
+};
+
 /* Independent #376 Data consumer. No eligibility or age policy in the UI. */
 (function () {
   "use strict";
@@ -163,10 +177,10 @@
     host.replaceChildren(); clock.textContent = "";
     feedback.textContent = "Читаем сохранённые измерения…";
     delete feedback.dataset.failureCode;
-    let failure = "network_error";
+    let failure = "owner_zone_unavailable";
     try {
-      const now = new Date(), localDate = now.getFullYear() + "-" + String(now.getMonth() + 1).padStart(2, "0") + "-" + String(now.getDate()).padStart(2, "0");
-      const params = new URLSearchParams({evaluated_at_utc: now.toISOString(), evaluation_local_date: localDate});
+      const params = window.healthcheckDataClock();
+      failure = "network_error";
       for (const [provider, id] of Object.entries(selected)) if (id) params.set(provider === "garmin_connect" ? "garmin_source_id" : "google_source_id", id);
       const response = await fetch("/api/imports/saved-rhr?" + params, {signal: active.signal, cache: "no-store", headers: {Accept: "application/json"}});
       if (mine !== generation) return;
@@ -363,6 +377,7 @@
     return payload;
   }
   const failures = {
+    owner_zone_unavailable: "Не удалось определить часовой пояс владельца. Проверь настройки и перезагрузи страницу.",
     timeout: "Проверка не завершилась за 15 секунд. Повтори её; если это повторяется, передай этот код для диагностики локального чтения.",
     network_error: "Браузер не получил ответ локального приложения. Проверь, что оно запущено, и повтори проверку.",
     database_unavailable: "Не удалось прочитать локальное хранилище. Проверь готовность профиля и базы данных через существующий локальный процесс.",
@@ -420,12 +435,11 @@
     feedback.replaceChildren(chip("loading"));
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 15000);
-    let failure = "network_error";
+    let failure = "owner_zone_unavailable";
     let httpStatus;
     try {
-      const now = new Date();
-      const localDate = now.getFullYear() + "-" + String(now.getMonth() + 1).padStart(2, "0") + "-" + String(now.getDate()).padStart(2, "0");
-      const params = new URLSearchParams({evaluated_at_utc: now.toISOString(), evaluation_local_date: localDate});
+      const params = window.healthcheckDataClock();
+      failure = "network_error";
       const response = await fetch("/api/source-freshness?" + params, {
         signal: controller.signal, cache: "no-store", headers: {Accept: "application/json"}
       });

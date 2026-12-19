@@ -1,6 +1,7 @@
 """Local operator-bound saved-period reader (#507), without runtime startup.
 
-The assistant supplies only {"end_date": "YYYY-MM-DD", "days": 7 or 30}.
+The assistant supplies only {"end_date": "YYYY-MM-DD", "days": 1, 7 or 30}.
+One day means yesterday in the bound operator zone.
 The executor supplies an independently provisioned OperatorBinding, or launches
 ``python -m healthcheck.assistant_period_read --binding <operator-json>`` with
 that request on stdin. Binding paths/identities are never request arguments.
@@ -28,6 +29,7 @@ from alembic.script import ScriptDirectory
 
 from healthcheck import combined_evidence as combined
 from healthcheck.chat_evidence import MAX_OUTPUT_BYTES, PROFILE_KINDS, EvidenceError, _json
+from healthcheck.sleep_evidence import _validate_calendar_window
 
 VERSION = "health-assistant-period-read-v1"
 OUTPUT_VERSION = "health-assistant-period-output-v1"
@@ -36,6 +38,7 @@ MAX_REQUEST_BYTES = 256
 MAX_BINDING_BYTES = 16 * 1024
 OBSERVATION_LIMIT = 3
 CONTEXT_LIMIT = 50
+ASSISTANT_DAYS = (1, 7, 30)
 _SHA256 = re.compile(r"[0-9a-f]{64}\Z")
 
 
@@ -200,15 +203,12 @@ def parse_request(value: object) -> tuple[date, int]:
         or type(value["end_date"]) is not str
         or re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value["end_date"]) is None
         or type(value["days"]) is not int
-        or value["days"] not in (7, 30)
+        or value["days"] not in ASSISTANT_DAYS
     ):
         raise EvidenceError("unsupported_period_request")
     try:
         end = date.fromisoformat(value["end_date"])
-        # Reuse the accepted period bounds, including underflow/date.max.
-        from healthcheck.sleep_evidence import SleepEvidenceRequest
-
-        SleepEvidenceRequest(end, value["days"], garmin_source_id="validation-only").validate()
+        _validate_calendar_window(end, value["days"], assistant_day=value["days"] == 1)
     except (ValueError, OverflowError) as exc:
         raise EvidenceError("unsupported_period_request") from exc
     return end, value["days"]
@@ -348,7 +348,7 @@ def _take(value: dict, names: str) -> dict:
     return {key: value[key] for key in names.split() if key in value}
 
 
-def _observations(sections: dict) -> list[dict]:
+def _observations(sections: dict, *, assistant_day: bool) -> list[dict]:
     """Copy existing facts; never compute a mean, sum, eligibility or causal join."""
     result = []
     for domain, section in sections.items():
@@ -381,6 +381,14 @@ def _observations(sections: dict) -> list[dict]:
                     "coverage pagination timezone finality",
                 ),
             }
+            if assistant_day:
+                # Stream chronology is separate from the observation date and clone age.
+                item["summary"].update(_take(body, "refresh freshness origin_state snapshot_as_of"))
+                if domain == "rhr":
+                    item["summary"]["exclusions"] = [
+                        _take(row, "source_local_date reason candidate_count")
+                        for row in body["exclusions"]
+                    ]
             if domain == "sleep":
                 window = body["source_range"]
                 item["summary"]["source_range"] = (
@@ -467,10 +475,17 @@ def read_assistant_period(
         or evaluated_at_utc.utcoffset() is None
     ):
         raise EvidenceError("aware_evaluation_clock_required")
-    binding.preflight()
     local = evaluated_at_utc.astimezone(ZoneInfo(binding.evaluation_zone)).date()
+    # Civil dates also work across 23/25-hour days. Never retry or move a stale request.
+    if days == 1 and (local - end).days != 1:
+        raise EvidenceError("unsupported_period_request")
+    binding.preflight()
     selected = binding.sources.request(end, days)
-    packet = combined.read_combined_evidence(
+    reader = combined.read_combined_evidence
+    if days == 1:
+        selected._validate(assistant_day=True)
+        reader = combined._read_combined_evidence
+    packet = reader(
         profile=binding.profile,
         profile_kind=binding.profile_kind,
         request=selected,
@@ -507,7 +522,7 @@ def read_assistant_period(
             "max_digest_bytes": MAX_DIGEST_BYTES,
             "domain_limits": {key: body.get("limits") for key, body in frozen["sections"].items()},
         },
-        "observations": _observations(frozen["sections"]),
+        "observations": _observations(frozen["sections"], assistant_day=days == 1),
         "limitations": [
             "saved_presence_is_not_acquisition_completeness",
             "missing_is_not_zero",
@@ -601,7 +616,10 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     except Exception as exc:
         explanations = {
-            "unsupported_period_request": "Use an ISO end_date and integer days 7 or 30 only.",
+            "unsupported_period_request": (
+                "Use an ISO end_date and integer days 7 or 30, or 1 for yesterday "
+                "in the operator time zone."
+            ),
             "unsupported_runner_arguments": "The executor must supply only its --binding option.",
             "selected_source_unavailable": "An operator-bound saved source is unavailable.",
             "selected_source_wrong_provider": "An operator-bound source has the wrong provider.",

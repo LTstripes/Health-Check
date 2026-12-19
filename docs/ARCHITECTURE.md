@@ -548,6 +548,49 @@ peaks/morning values/wear coverage.
 | `r376-saved-rhr-read-v1` | Latest RHR | Date/age/exclusions | No relabelled date. |
 | `r393-saved-rhr-period-v1` | Period RHR | Eligible-day rational mean | Missing excluded. |
 
+### Garmin Personal API steps comparison (#667, R1)
+
+Only an explicit `python -m healthcheck.garmin.personal_steps [--profile PATH] compare`
+starts a comparison. The default profile follows `HEALTHCHECK_DATA_DIR`. Without an action the
+module prints help. With more than one eligible saved source, specify `compare --source-id ID`.
+The local JSON report contains private dates and counts. Keep it out of published logs.
+No scheduled task, import, migrations, checkpoints or freshness updates run here.
+
+The separate `set-key` action prompts without echo and saves a Windows current-user DPAPI/SID
+envelope at `garmin/auth/personal_key.json` with the protected purpose `garmin-personal-api-key-v1`.
+Replacement requires `set-key --replace`. Temporary files contain only encrypted envelopes.
+The existing Garmin session stays independent. Use the [documented exchange](https://developer.garmin.com/gc-developer-program/personal/personal-api/)
+directly. The [pinned reference client](https://github.com/garmin/connect-personal-api-python/tree/958ef5883ba3b74f1b27a5c00dafc4e96351e723)
+is a protocol reference only. The adapter checks the returned JWT shape and expiration and
+rejects reflected key text before any GET. It keeps the bearer token in memory for one invocation.
+
+Only HTTPS to `personal.connectapi.garmin.com` with certificate verification is permitted.
+Reject a different `GARMIN_PERSONAL_API_BASE_URL`. No proxy discovery, redirects or retries.
+At most three requests with a 15-second socket timeout and cooperative per-request deadline.
+Only HTTP 200 qualifies. An error stops further requests and exposes a fixed stage/category.
+
+| Request | Limit | Returned fields |
+| --- | --- | --- |
+| POST `/personalapitoken-service/personal-api/personal-api-key/token` | 16 KiB | ApiKey header, text bearer response |
+| GET `/usersummary-service/stats/steps/daily/{startDate}/{endDate}` | 1 MiB | Array of `calendarDate`, `totalSteps` |
+| GET `/usersummary-service/v2/dailysummaries?startDate=…&endDate=…` | 1 MiB | `data[].calendarDate`, `movement.steps.value`, optional `source` and `userProfilePk` |
+
+Freeze the seven completed Moscow days once before network access. Both [saved readers](#steps)
+share a read-only SQLite snapshot and one exact source. Each Personal method contributes a
+separate current observation per returned date with its own local UTC receipt time. Never
+infer a date from array order, HTTP Date, request date or device timezone. Compare observed
+and completed cells separately. A fresh response cannot reconstruct past observations.
+No synthetic `daily_summary.json` or acquisition proof is created.
+
+Only nonnegative JSON integers count. Keep absent fields, nulls, invalid types, uncovered dates
+and conflicting duplicates distinct. Duplicate JSON keys invalidate a response. Reject foreign
+sources such as Fitbit and inconsistent profiles before collapsing equal values.
+Saved `userProfileId` and Personal `userProfilePk` lack a verified mapping. Conflicting hints
+block comparison. An observed original outside the completed read has `unverified_origin` and
+no numerical comparison. Even equal eligible counts remain `preliminary_match`. Exit 0 indicates both
+Personal responses supplied usable fields for the window, independently of numerical agreement.
+Exit 1 indicates a failed or partial retrieval or local error.
+
 <a id="google"></a>
 ## 3.9 Google records and acquisition contracts
 
@@ -1232,7 +1275,17 @@ Hash binds all indices. All other domains remain identical to detailed, not trun
 <a id="assistant-mcp"></a>
 ### Assistant, MCP and report delivery
 
-Local assistant request is only end_date/days 7|30. Trusted operator binding fixes physical
+Local assistant requests accept only `end_date` and integer `days` (1, 7 or 30). For 1, the end
+date must equal the previous civil date in the operator's evaluation zone at the single read
+clock. Reject other dates before profile access. Both bounds equal that date, even across
+daylight saving changes. The internal single-day path shares the same snapshot and reducers.
+Sleep uses each source's wake date, Activity uses its persisted local date and current Context
+uses local interval overlap. Original endpoints can cross midnight. Missing dates stay empty.
+Keep both providers' observed Steps separate with unknown finality. The daily digest includes
+available RHR stream refresh chronology separately from observation age and snapshot provenance.
+Public Sleep, Activity, combined and Google Steps export windows remain 7/30.
+
+Trusted operator binding fixes physical
 profile/classification/code/dependency/interpreter/schema/evaluation zone/ exact sources. Preflight
 rechecks compatibility, not authentication. It fixes compact observed semantics, including bound Google
 Steps, without auto-choice or retry. Complete packet freezes before sampled digest (at most 3
@@ -1242,7 +1295,7 @@ stdout is refusal, not evidence.
 
 | Version | Where used | Preserves | Limitations |
 | --- | --- | --- | --- |
-| `health-assistant-period-read-v1` | Bound local reader | Fixed-profile 7/30 snapshot | No transport/startup/provider call. |
+| `health-assistant-period-read-v1` | Bound local reader | Fixed-profile yesterday or 7/30 snapshot | No transport/startup/provider call. |
 | `health-assistant-period-output-v1` | Framed output | Complete packet/digest integrity | Complete serialization is not complete collection. |
 | `health-assistant-period-mcp-v1` | Bound MCP result | Complete packet plus validated frame | Entire wire cap includes duplicated text/structure. |
 | `health-weekly-digest-v2` | Weekly adapter | Compact packet including Weight/text/hash | Explicit Sunday seven-date read; no scheduler in adapter. |
@@ -1251,7 +1304,7 @@ stdout is refusal, not evidence.
 | --- | --- | --- | --- | --- |
 | Default | get_period_evidence(start,end,domains) | Weight/current Context only | 1–90 dates | Trusted startup profile/kind/zone/rows/cadence; Owner gateway required. |
 | Optional weekly config | get_weekly_digest_evidence(week_end) | Configured compact combined/Weight | Seven dates ending explicit Sunday | Python config exact sources/view; same authenticated gateway. |
-| assistant_period / --assistant-binding | read_assistant_period(end_date,days) | Bound source domains/full packet/frame | 7/30 | Exclusive of legacy/weekly tools; binding cannot be overridden by request/startup profile flags. |
+| assistant_period / --assistant-binding | read_assistant_period(end_date,days) | Bound source domains/full packet/frame | Yesterday or 7/30 | Exclusive of legacy/weekly tools. Requests and startup profile flags cannot override the binding. |
 
 MCP loopback `/mcp` is stateless Streamable HTTP JSON initialize/ping/notifications/ tools/list/call,
 protocol 2025-06-18. First initialize may omit header; subsequent POST requires MCP-Protocol-Version.

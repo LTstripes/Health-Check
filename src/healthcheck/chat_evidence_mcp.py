@@ -48,7 +48,8 @@ MAX_REQUEST_BYTES = 8192
 READ_SCOPE = "health.evidence:read"
 ASSISTANT_VERSION = "health-assistant-period-mcp-v1"
 ASSISTANT_INSTRUCTIONS = (
-    "Read only the requested 7 or 30 saved calendar dates. Profile and exact sources "
+    "Read only 7 or 30 saved calendar dates, or days=1 with end_date equal to yesterday "
+    "in the operator time zone. Profile and exact sources "
     "are trusted operator configuration, never request arguments. No refresh or writes. "
     "Require the complete frame and packet; incomplete output is not successful evidence. "
     "Preserve separate providers, missing versus zero, partial coverage and pagination. "
@@ -85,7 +86,7 @@ class WeeklyArguments(BaseModel):
 class AssistantArguments(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     end_date: str = Field(pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
-    days: int = Field(json_schema_extra={"enum": [7, 30]})
+    days: int = Field(json_schema_extra={"enum": list(assistant.ASSISTANT_DAYS)})
 
 
 @dataclass(frozen=True)

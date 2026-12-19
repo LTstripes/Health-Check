@@ -20,12 +20,14 @@ function visibleText(element) {
   if (element.tag === 'details') return element.children[0].textContent;
   return element.text + element.children.map(visibleText).join(' ');
 }
-async function run(value, status = 200) {
+async function run(value, status = 200, ownerZone = 'Pacific/Kiritimati') {
   const elements = Object.fromEntries(['data-results', 'data-refresh', 'data-feedback', 'data-clock']
     .map(id => [id, new Element('div')]));
+  elements['data-status'] = {dataset: {ownerZone}};
+  class Clock extends Date { constructor() { super('2099-01-01T12:00:00Z'); } }
   const calls = [];
   const context = { document: { querySelectorAll: () => [], getElementById: id => elements[id],
-    createElement: tag => new Element(tag) }, window: {}, Date, Intl, URLSearchParams, AbortController,
+    createElement: tag => new Element(tag) }, window: {}, Date: Clock, Intl, URLSearchParams, AbortController,
     setTimeout, clearTimeout, fetch: async (url, options) => {
       calls.push({url, options}); return {ok: status === 200, status, json: async () => value};
     } };
@@ -34,7 +36,13 @@ async function run(value, status = 200) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, '../src/healthcheck/web/static', file), 'utf8'), context);
   }
   await new Promise(resolve => setImmediate(resolve));
+  if (!ownerZone || ownerZone === 'Invalid/Zone') {
+    assert.equal(calls.length, 0);
+    assert.equal(elements['data-feedback'].dataset.failureCode, 'owner_zone_unavailable');
+    return elements;
+  }
   assert.equal(calls.length, 1);
+  assert.match(calls[0].url, /evaluation_local_date=2099-01-02/);
   assert.match(calls[0].url, /^\/api\/source-freshness\?/);
   assert.equal(calls[0].options.cache, 'no-store');
   assert.equal(elements['data-results'].attributes['aria-busy'], 'false');
@@ -42,6 +50,8 @@ async function run(value, status = 200) {
   return elements;
 }
 (async () => {
+  await run(packet, 200, '');
+  await run(packet, 200, 'Invalid/Zone');
   const partial = structuredClone(packet);
   partial.components.forEach(item => {
     item.state = 'unknown'; item.reason_code = 'never_observed'; item.actionable = item.role === 'required';
