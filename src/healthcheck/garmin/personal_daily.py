@@ -64,7 +64,11 @@ def _saved(profile, source_id, start, end, at):
         for series in sleep["series"]:
             for point in series["points"]:
                 rows["sleep"][point["wake_date"]] = _cell(
-                    point["state"], point["value"], partial=point["partial"]
+                    point["state"],
+                    point["value"],
+                    partial=point["partial"],
+                    reason=point["reason"],
+                    exclusions=Counter(item["reason"] for item in point["exclusions"]),
                 )
         for day in battery["daily_maxima"]:
             rows["body_battery"][day["source_local_date"]] = _maximum(
@@ -80,9 +84,11 @@ def _saved(profile, source_id, start, end, at):
 
         for point in vitals("hrv")["points"]:
             state = point["state"]
-            if not point["eligible"] and state == "value":
-                state = "excluded"
-            rows["hrv"][point["source_local_date"]] = _cell(state, point["value"])
+            if state in ("value", "partial"):
+                state = "value" if point["eligible"] else "excluded"
+            rows["hrv"][point["source_local_date"]] = _cell(
+                state, point["value"], partial=point["state"] == "partial"
+            )
         rhr = vitals("rhr")
         if not rhr["search"]["complete"]:
             raise api.PersonalError("saved", "search_incomplete")
@@ -97,7 +103,7 @@ def _saved(profile, source_id, start, end, at):
                     rows[method].setdefault(day, _cell("excluded")).setdefault(
                         "exclusions", Counter()
                     )[item["reason"]] += 1
-    return rows
+    return rows, sleep["wake_date_missing_count"]
 
 
 def _field(row, key):
@@ -127,6 +133,21 @@ def _stamp(value, *, local=False):
     return None
 
 
+def _civil_bounds(day):
+    # No civil offset (-12 through +14) can give this calendar date outside these UTC limits.
+    midnight = datetime.combine(day, datetime.min.time(), UTC)
+    return midnight - timedelta(hours=14), midnight + timedelta(days=1, hours=12)
+
+
+def _compatible_clocks(local, gmt):
+    offset = local.replace(tzinfo=UTC) - gmt
+    return (
+        timedelta(hours=-12) <= offset <= timedelta(hours=14)
+        and not offset % timedelta(minutes=1)
+        and (local.tzinfo is None or local.utcoffset() == offset)
+    )
+
+
 def _sleep(row, day):
     cell = _field(row, "sleepTimeSeconds")
     cell["bounds"] = "unverified"
@@ -145,16 +166,11 @@ def _sleep(row, day):
             and not local
         ):
             return _cell("invalid_time")
-        if gmt and end == "End" and abs((gmt.date() - day).days) > 1:
+        if local and gmt and not _compatible_clocks(local, gmt):
             return _cell("time_conflict")
-        if local and gmt:
-            offset = local.replace(tzinfo=None) - gmt.replace(tzinfo=None)
-            if (
-                abs(offset) >= timedelta(days=1)
-                or offset % timedelta(minutes=1)
-                or local.tzinfo
-                and local.utcoffset() != offset
-            ):
+        if gmt and end == "End":
+            earliest, latest = _civil_bounds(day)
+            if not earliest <= gmt < latest:
                 return _cell("time_conflict")
         if local and end == "End":
             if local.date() != day:
@@ -170,7 +186,38 @@ def _sleep(row, day):
     return cell
 
 
-def _battery(row, day, at):
+def _battery_window(row, day):
+    midnight = datetime.combine(day, datetime.min.time(), UTC)
+    earliest, latest = _civil_bounds(day)
+    bounds = []
+    for key, fallback in (("startTimestamp", earliest), ("endTimestamp", latest)):
+        gmt = _stamp(row.get(key + "GMT"))
+        if key + "GMT" in row and gmt is None:
+            return None
+        if key + "Local" in row:
+            local = _stamp(row[key + "Local"], local=True)
+            if local is None:
+                return None
+            wall = local.replace(tzinfo=UTC)
+            following = midnight + timedelta(days=1)
+            if not (
+                midnight <= wall < following
+                if key == "startTimestamp"
+                else midnight < wall <= following
+            ):
+                return None
+            if gmt is None:
+                if local.tzinfo is None:
+                    return None
+                gmt = local.astimezone(UTC)
+            if not _compatible_clocks(local, gmt):
+                return None
+        bounds.append(gmt or fallback)
+    start, end = bounds
+    return (start, end) if earliest <= start < end <= latest else None
+
+
+def _battery(row, day, at, coordinates=None):
     key = "bodyBatteryValuesArray"
     if key not in row or row[key] is None:
         return _cell("null" if key in row else "missing")
@@ -204,17 +251,31 @@ def _battery(row, day, at):
         return _cell("invalid_descriptors")
     clock, level = columns["timestamp"], columns["bodyBatteryLevel"]
     last_index = max(indices)
-    seen, values, rejected = set(), {}, Counter()
+    # A bad row cannot hide a later instant already attributed to another day.
+    readings = {}
+    error = None
     for sample in samples:
         if not isinstance(sample, list) or len(sample) <= last_index:
-            return _cell("incomplete_sample")
+            error = "incomplete_sample"
+            continue
         stamp = _stamp(sample[clock])
-        if stamp is None or abs((stamp.date() - day).days) > 1:
-            return _cell("invalid_time")
-        if stamp in seen:
-            return _cell("ambiguous_sample_coordinates")
-        seen.add(stamp)
-        value = sample[level]
+        if stamp is None:
+            error = "invalid_time"
+            continue
+        if coordinates is not None:
+            coordinates[stamp].add(day)
+        if stamp in readings:
+            error = "ambiguous_sample_coordinates"
+        readings[stamp] = sample[level]
+    if error:
+        return _cell(error)
+    window = _battery_window(row, day)
+    if window is None:
+        return _cell("invalid_window")
+    values, rejected = {}, Counter()
+    for stamp, value in readings.items():
+        if not window[0] <= stamp < window[1]:
+            return _cell("outside_window")
         if stamp > at:
             rejected["future"] += 1
         elif value is None:
@@ -279,16 +340,6 @@ def _identity(row, profiles):
     return None
 
 
-def _metric(method, day, row, received):
-    if received < completion_boundary(day):
-        return _cell("before_boundary")
-    if method == "sleep":
-        return _sleep(row, day)
-    if method == "body_battery":
-        return _battery(row, day, received)
-    return _field(row, "weeklyAvg" if method == "hrv" else "restingHeartRate")
-
-
 def _rows(method, days, raw, received, profiles):
     try:
         body = json.loads(raw, object_pairs_hook=_unique_object, parse_constant=_reject_constant)
@@ -308,6 +359,7 @@ def _rows(method, days, raw, received, profiles):
         raise api.PersonalError(method, "invalid_response")
 
     grouped, sleep_ids = defaultdict(list), defaultdict(set)
+    battery, coordinates = {}, defaultdict(set)
     errors = {}
     unassigned = 0
     for row in items:
@@ -321,6 +373,15 @@ def _rows(method, days, raw, received, profiles):
         elif method == "body_battery":
             calendar = row.get("date")
         day = _calendar_date({"calendarDate": calendar})
+        # A duplicate outside the requested interval can still disqualify a reported day.
+        if method == "sleep" and type(row.get("id")) is int:
+            sleep_ids[row["id"]].add(day)
+        if (
+            method == "body_battery"
+            and day is not None
+            and days[0] - timedelta(days=1) <= day <= days[-1] + timedelta(days=1)
+        ):
+            battery[day] = _battery(row, day, received, coordinates)
         if day not in days:
             if method == "rhr":
                 raise api.PersonalError(method, "missing_date" if day is None else "date_mismatch")
@@ -328,9 +389,13 @@ def _rows(method, days, raw, received, profiles):
             continue
         if error:
             errors[day] = error
-        if method == "sleep" and type(row.get("id")) is int:
-            sleep_ids[row["id"]].add(day)
         grouped[day].append(row)
+
+    for owners in coordinates.values():
+        if len(owners) > 1:
+            for day in owners:
+                if battery[day]["state"] == "value":
+                    battery[day] = _cell("ambiguous_sample_coordinates")
 
     cells = {}
     for day in days:
@@ -350,7 +415,14 @@ def _rows(method, days, raw, received, profiles):
             ):
                 cells[day] = _cell("ambiguous")
                 continue
-            cell = _metric(method, day, row, received)
+            if received < completion_boundary(day):
+                cell = _cell("before_boundary")
+            elif method == "body_battery":
+                cell = battery[day]
+            elif method == "sleep":
+                cell = _sleep(row, day)
+            else:
+                cell = _field(row, "weeklyAvg" if method == "hrv" else "restingHeartRate")
             if method == "body_battery":
                 cell["profile"] = "not_in_schema"
             else:
@@ -365,6 +437,8 @@ def _rows(method, days, raw, received, profiles):
 
 
 def _difference(saved, personal, field):
+    if saved["state"] != "value" or personal["state"] != "value":
+        return "unavailable"
     if saved.get(field) is None or personal.get(field) is None:
         return "unavailable"
     return "preliminary_match" if saved[field] == personal[field] else "different"
@@ -375,7 +449,7 @@ def compare(profile: Path, source_id: str | None = None) -> dict:
     today = at.astimezone(ZoneInfo(DISPLAY_ZONE)).date()
     days = tuple(today - timedelta(days=n) for n in range(7, 0, -1))
     try:
-        saved = _saved(profile, source_id, days[0], days[-1], at)
+        saved, sleep_without_date = _saved(profile, source_id, days[0], days[-1], at)
     except api.PersonalError:
         raise
     except EvidenceError as exc:
@@ -408,6 +482,7 @@ def compare(profile: Path, source_id: str | None = None) -> dict:
         "completion_zone": DISPLAY_ZONE,
         "account_binding": "unverified",
         "saved_account": "not_exposed_by_readers",
+        "saved_sleep_missing_wake_date_count": sleep_without_date,
         "acquisition_coverage": "unknown",
         "units": UNITS,
         "requests": requests,
@@ -452,8 +527,11 @@ def compare(profile: Path, source_id: str | None = None) -> dict:
             value = old["value"]
             if (
                 method == "hrv"
+                and old["state"] == "value"
                 and value is not None
-                and (value != int(value) or not 0 <= value < 2**31)
+                and (
+                    type(value) not in (int, float) or not 0 <= value < 2**31 or value != int(value)
+                )
             ):
                 old["incompatible_weekly_avg"] = True
                 continue

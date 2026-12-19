@@ -617,13 +617,19 @@ and ambiguous states. Count identical duplicate rows. Reject conflicting rows, f
 sources, invalid profile keys and reused sleep IDs. The Personal scalar fields require
 nonnegative int32 values. Incompatible saved weekly averages remain visible without comparison.
 Check sleep duration against available GMT bounds and local wake date against the returned
-day. Missing bounds stay unverified. No device zone, sleep stages or intervals are inferred.
+day. A reused ID on an undated or out-of-window row also blocks sleep comparison.
+Report saved exclusions by reason. Count missing wake dates only for records with a
+source-local date in the saved window. Missing bounds stay unverified. No device zone,
+sleep stages or intervals are inferred.
 For #541 only report availability of `lastNightAvg`, `baseline.balancedLow/balancedUpper`,
 `napTimeSeconds` and `dailyNapDTOS[].napTimeSec` on those responses.
 
 Body Battery needs unique named `timestamp` and `bodyBatteryLevel` columns with explicit,
 in-range integer indices. Epoch milliseconds and offset-aware ISO instants are provisional
-interpretations. Reject ambiguous coordinates. Compare the observed maximum, usable sample
+interpretations. Validate GMT and Local reporting limits as [start, end). Inconsistent
+bounds, out-of-window samples or reused instants across days block comparison. Without
+explicit limits, reject instants that cannot fall on the stated date at any civil offset
+from UTC−12 to UTC+14. Compare the observed maximum, usable sample
 count and UTC times of all maxima separately. One usable point is flagged. Coverage remains
 unknown even when maxima agree.
 

@@ -4,7 +4,9 @@ import json
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from sqlalchemy import select
 
+from healthcheck.db.models import GarminSleepRecord, GarminSourceRecord
 from healthcheck.garmin import personal_api as api
 from healthcheck.garmin import personal_daily as probe
 from healthcheck.garmin.normalization import normalize_garmin_payload
@@ -395,6 +397,136 @@ def test_shared_maximum_does_not_imply_equal_sampling(profile, wire):
     assert pair["maximum_times_utc_comparison"] == pair["sample_count_comparison"] == "different"
 
 
+def test_body_battery_previous_day_peak_does_not_match_saved_day(profile, wire):
+    data = _responses()
+    data[2][-1].update(
+        startTimestampGMT="2099-01-02T00:00:00Z",
+        endTimestampGMT="2099-01-03T00:00:00Z",
+        bodyBatteryValuesArray=[["2099-01-01T00:00:00Z", 80], ["2099-01-02T00:01:00Z", 20]],
+    )
+    _queue(wire, data)
+    report = probe.compare(profile)
+    pair = report["days"][str(DAY)]["body_battery"]
+    assert pair["saved"]["value"] == 80
+    assert pair["comparison"] == "unavailable"
+    assert pair["personal"]["value"] is None
+    assert report["requests"][2]["status"] == "partial"
+
+
+@pytest.mark.parametrize("duplicate_date", ["2099-01-03", None, "unparseable"])
+def test_reused_sleep_id_outside_window_still_blocks_match(profile, wire, duplicate_date):
+    data = _responses()
+    data[0].append(dict(data[0][-1], calendarDate=duplicate_date))
+    _queue(wire, data)
+    report = probe.compare(profile)
+    pair = report["days"][str(DAY)]["sleep"]
+    assert report["requests"][0]["unassigned"] == 1
+    assert pair["comparison"] == "unavailable"
+    assert pair["personal"]["state"] == "ambiguous"
+
+
+@pytest.mark.parametrize("undated", [False, True])
+def test_saved_sleep_without_usable_wake_observation(profile, saved_database, wire, undated):
+    session, _ = saved_database
+    night = session.scalar(select(GarminSleepRecord))
+    record = session.get(GarminSourceRecord, night.record_id)
+    if undated:
+        night.wake_date = None
+    else:
+        record.record_status = "invalid"
+    record_id = record.id
+    session.commit()
+    _queue(wire, _responses())
+    report = probe.compare(profile)
+    pair = report["days"][str(DAY)]["sleep"]
+    assert pair["comparison"] == "unavailable"
+    assert report["saved_sleep_missing_wake_date_count"] == int(undated)
+    if not undated:
+        assert pair["saved"]["reason"] == "garmin_record_invalid"
+        assert pair["saved"]["exclusions"] == {"garmin_record_invalid": 1}
+    assert record_id not in json.dumps(report, default=str)
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"startTimestampGMT": "2099-01-02T00:00:01Z"},
+        {"endTimestampGMT": "2099-01-02T00:01:00Z"},
+        {"endTimestampGMT": "bad"},
+        {"startTimestampGMT": "2099-01-02T01:00:00Z", "endTimestampGMT": "2099-01-02T00:00:00Z"},
+        {"startTimestampLocal": "2099-01-01T23:00:00Z"},
+        {"endTimestampLocal": "2099-01-03T00:01:00+03:00"},
+        {
+            "startTimestampGMT": "2099-01-02T00:00:00Z",
+            "startTimestampLocal": "2099-01-02T00:00:00+03:00",
+        },
+        {"bodyBatteryValuesArray": [["2099-01-01T09:59:59Z", 80]]},
+        {"bodyBatteryValuesArray": [["2099-01-03T12:00:00Z", 80]]},
+    ],
+)
+def test_body_battery_rejects_inconsistent_or_impossible_windows(fields):
+    assert probe._battery(dict(_battery(str(DAY)), **fields), DAY, AT)["value"] is None
+
+
+def test_body_battery_respects_offsets_without_assuming_a_device_zone():
+    row = _battery(str(DAY))
+    row.update(
+        startTimestampLocal="2099-01-02T00:00:00+14:00",
+        endTimestampLocal="2099-01-03T00:00:00+13:00",
+        startTimestampGMT="2099-01-01T10:00:00Z",
+        bodyBatteryValuesArray=[["2099-01-01T10:00:00Z", 80], ["2099-01-02T10:59:59Z", 25]],
+    )
+    assert probe._battery(row, DAY, AT)["value"] == 80
+    row = dict(_battery(str(DAY)), bodyBatteryValuesArray=[["2099-01-03T11:59:59Z", 80]])
+    assert probe._battery(row, DAY, AT)["value"] == 80
+
+
+def test_repeated_coordinates_across_days_block_both_even_for_non_peaks(profile, wire):
+    data = _responses()
+    data[2][-2]["bodyBatteryValuesArray"].append(["2099-01-01T23:00:00-01:00", 1])
+    _queue(wire, data)
+    rows = probe.compare(profile)["days"]
+    for day in DATES[-2:]:
+        pair = rows[day]["body_battery"]
+        assert pair["personal"]["state"] == "ambiguous_sample_coordinates"
+        assert pair["comparison"] == "unavailable"
+
+
+def test_bad_row_cannot_hide_reused_coordinate_later_in_an_adjacent_report(profile, wire):
+    data = _responses()
+    extra = _battery("2099-01-03")
+    extra["bodyBatteryValuesArray"] = [[], ["2099-01-02T00:00:00Z", 80]]
+    data[2].append(extra)
+    _queue(wire, data)
+    pair = probe.compare(profile)["days"][str(DAY)]["body_battery"]
+    assert pair["personal"]["state"] == "ambiguous_sample_coordinates"
+    assert pair["comparison"] == "unavailable"
+
+
+@pytest.mark.parametrize("state", ["ambiguous", "invalid", "excluded", "null", "missing"])
+def test_nonempty_fields_in_ineligible_cells_are_never_compared(state):
+    good = probe._cell("value", 31, sample_count=1)
+    bad = probe._cell(state, 31, sample_count=2)
+    for field in ("value", "sample_count"):
+        assert probe._difference(good, bad, field) == "unavailable"
+        assert probe._difference(bad, good, field) == "unavailable"
+
+
+def test_eligible_partial_hrv_and_rhr_keep_their_partial_flag(profile, saved_database, wire):
+    session, _ = saved_database
+    record = session.scalar(
+        select(GarminSourceRecord).where(GarminSourceRecord.stream_code == "daily_health")
+    )
+    record.record_status = "partial"
+    session.commit()
+    _queue(wire, _responses())
+    last = probe.compare(profile)["days"][str(DAY)]
+    for metric in ("hrv", "rhr"):
+        assert last[metric]["saved"]["partial"]
+        assert last[metric]["saved"]["state"] == "value"
+        assert last[metric]["comparison"] == "preliminary_match"
+
+
 def test_reject_wrong_shapes_duplicate_keys_and_never_echo_unknown_fields(
     profile, wire, capsys, caplog
 ):
@@ -425,3 +557,5 @@ def test_sleep_checks_duration_and_does_not_infer_local_clock():
     assert probe._sleep(dict(dto, sleepEndTimestampGMT="wrong"), DAY)["state"] == "invalid_time"
     assert probe._sleep(dict(dto, id=-1), DAY)["state"] == "invalid_id"
     assert probe._sleep({"sleepTimeSeconds": 0}, DAY)["wake_date"] == "unverified"
+    impossible = {"sleepTimeSeconds": 10, "sleepEndTimestampGMT": "2099-01-01T00:00:00Z"}
+    assert probe._sleep(impossible, DAY)["state"] == "time_conflict"
