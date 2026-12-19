@@ -554,6 +554,47 @@ peaks/morning values/wear coverage.
 | `r376-saved-rhr-read-v1` | Latest RHR | Date/age/exclusions | No relabelled date. |
 | `r393-saved-rhr-period-v1` | Period RHR | Eligible-day rational mean | Missing excluded. |
 
+### Garmin Personal API steps comparison (#667, R1)
+
+Only an explicit `python -m healthcheck.garmin.personal_steps [--profile PATH] compare`
+starts a comparison. The default profile follows `HEALTHCHECK_DATA_DIR`. Without an action the
+module prints help. With more than one eligible saved source, specify `compare --source-id ID`.
+The local JSON report contains private dates and counts. Keep it out of published logs.
+No scheduled task, import, migrations, checkpoints or freshness updates run here.
+
+The separate `set-key` action prompts without echo and saves a Windows current-user DPAPI/SID
+envelope at `garmin/auth/personal_key.json` with the protected purpose `garmin-personal-api-key-v1`.
+Replacement requires `set-key --replace`. Temporary files contain only encrypted envelopes.
+The existing Garmin session stays independent. Use the [documented exchange](https://developer.garmin.com/gc-developer-program/personal/personal-api/)
+directly. The [pinned reference client](https://github.com/garmin/connect-personal-api-python/tree/958ef5883ba3b74f1b27a5c00dafc4e96351e723)
+is a protocol reference only. The adapter keeps the bearer token in memory for one invocation.
+
+Only HTTPS to `personal.connectapi.garmin.com` with certificate verification is permitted.
+Reject a different `GARMIN_PERSONAL_API_BASE_URL`. No proxy discovery, redirects or retries.
+At most three requests with a 15-second socket timeout and cooperative per-request deadline.
+Only HTTP 200 qualifies. An error stops further requests and exposes a fixed stage/category.
+
+| Request | Limit | Returned fields |
+| --- | --- | --- |
+| POST `/personalapitoken-service/personal-api/personal-api-key/token` | 16 KiB | ApiKey header, text bearer response |
+| GET `/usersummary-service/stats/steps/daily/{startDate}/{endDate}` | 1 MiB | Array of `calendarDate`, `totalSteps` |
+| GET `/usersummary-service/v2/dailysummaries?startDate=…&endDate=…` | 1 MiB | `data[].calendarDate`, `movement.steps.value`, optional `source` and `userProfilePk` |
+
+Freeze the seven completed Moscow days once before network access. Both [saved readers](#steps)
+share a read-only SQLite snapshot and one exact source. Each Personal method contributes a
+separate current observation per returned date with its own local UTC receipt time. Never
+infer a date from array order, HTTP Date, request date or device timezone. Compare observed
+and completed cells separately. A fresh response cannot reconstruct past observations.
+No synthetic `daily_summary.json` or acquisition proof is created.
+
+Only nonnegative JSON integers count. Keep absent fields, nulls, invalid types, uncovered dates
+and conflicting duplicates distinct. Duplicate JSON keys invalidate a response. Reject foreign
+sources such as Fitbit and inconsistent profiles before collapsing equal values.
+Saved `userProfileId` and Personal `userProfilePk` lack a verified mapping. Conflicting hints
+block comparison and even equal counts remain `preliminary_match`. Exit 0 indicates both
+Personal responses supplied usable fields for the window, independently of numerical agreement.
+Exit 1 indicates a failed or partial retrieval or local error.
+
 <a id="google"></a>
 ## 3.9 Google records and acquisition contracts
 
