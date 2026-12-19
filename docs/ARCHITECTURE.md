@@ -845,6 +845,16 @@ and no future dates. Refresh/copy age does not invalidate history. Preview accep
 IDs (maximum 30), exact source, 1–30 dates and 1 MiB verified originals in an existing read-only
 snapshot; it reports hypothetical timing/currentness/blockers without replay or persistence.
 
+On `/sleep` the Garmin night card can show the recommendation beside eligible actual sleep.
+The timeline opts in with `sleep_need_for=<record_id>` and the exact source on the existing
+`/api/sleep/night` request. The default response and range stay unchanged. The Garmin source page
+uses the same read in its snapshot. Only one unambiguous current session can supply
+`sleep_need_minutes`, from its own verified JSON original (canonical path, ≤1 MiB, size and SHA-256).
+Both `dailySleepDTO.calendarDate` and `dailySleepDTO.sleepNeed.calendarDate` must equal the wake date,
+and the saved duration must agree. Only positive integer `sleepNeed.actual` minutes count, even when
+`displayedForTheDay` is false. Missing or conflicting evidence omits just the recommendation.
+Neither baseline nor next-night values fill gaps. No sleep debt is computed.
+
 ### Independent sleep sources and R05 archive
 
 Sleep, Overview, Statistics and assistant exports retain separate Garmin and Google observations.
