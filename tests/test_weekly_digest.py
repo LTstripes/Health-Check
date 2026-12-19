@@ -319,6 +319,9 @@ def test_mcp_opt_in_exact_arguments_and_errors(profile, monkeypatch):
             assert "error" in call({"week_end": str(END), extra: "invalid"})
         assert call({"week_end": "2099-02-31"})["result"]["isError"]
         assert call({"week_end": "2099-01-02"})["result"]["isError"]
+        monkeypatch.setattr(mcp, "MAX_OUTPUT_BYTES", 128)
+        result = call({"week_end": str(END)})["result"]
+        assert result == mcp._tool_error("output_exceeds_byte_limit")
 
 
 @pytest.mark.parametrize("role", ["nap", "unknown", "collision", "invalid_duration"])
