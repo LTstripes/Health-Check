@@ -280,6 +280,8 @@ def test_training_overview_chronology_zero_missing_and_units(tmp_path):
         page = client.get(f"/garmin?garmin_source_id={source_id}")
         assert page.status_code == 200
         assert "Нагрузка и восстановление" in page.text
+        heading = page.text.split('<div class="activity-training-grid">')[0]
+        assert "Последние снимки Garmin." in heading.rsplit("</details>", 1)[-1]
         assert "2099-01-02" in page.text
         assert "Дата запроса не подставляется" in page.text
         assert "· единица не указана" in page.text
