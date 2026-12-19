@@ -28,7 +28,11 @@ from healthcheck.garmin.analytic_contract import (
     project_activity_metric_quality,
 )
 from healthcheck.garmin.completed_steps_read import DISPLAY_ZONE
-from healthcheck.garmin.normalization import GarminMetricDTO, apply_activity_metric_quality
+from healthcheck.garmin.normalization import (
+    GarminMetricDTO,
+    apply_activity_metric_quality,
+    parse_garmin_time,
+)
 from healthcheck.garmin.observed_steps import _reject_constant, _unique_object
 from healthcheck.garmin.personal_api import PersonalError
 from healthcheck.garmin.personal_steps import _Parser
@@ -44,6 +48,8 @@ MAX_SAVED_BYTES = 5 * 1024 * 1024
 METRICS = {
     "duration": "duration_seconds",
     "distance": "distance_meters",
+    "averageSpeed": "speed_mps",
+    "avgPower": "power_watts",
     "averageHR": "heart_rate_bpm",
     "maxHR": "max_heart_rate_bpm",
     "aerobicTrainingEffect": "training_effect",
@@ -86,25 +92,46 @@ def _check_owner(row, owners, stage):
         owners.add(owner)
 
 
-def _number(row, key):
+def _number(value, *, allow_zero=True):
+    try:
+        if type(value) in (int, float) and math.isfinite(value):
+            if value > 0 or (allow_zero and value == 0):
+                return "value", value
+    except OverflowError:
+        pass
+    return "invalid", None
+
+
+def _list_field(row, key):
     if key not in row:
         return "missing", None
     value = row[key]
     if value is None:
         return "null", None
-    try:
-        if type(value) in (int, float) and math.isfinite(value) and value >= 0:
+    if key in {"deviceId", "timeZoneId"}:
+        return ("value", value) if _valid_id(value) else ("invalid", None)
+    if key == "trainingEffectLabel":
+        if isinstance(value, str) and value.strip():
             return "value", value
-    except OverflowError:
-        pass
-    return "invalid", None
+        return "invalid", None
+    if key == "startTimeGMT":
+        # An instant, never a bare calendar date or an inferred zone for startTimeLocal.
+        if isinstance(value, str) and re.fullmatch(
+            r"[0-9]{4}-[0-9]{2}-[0-9]{2}[ T][0-9]{2}:[0-9]{2}:[0-9]{2}"
+            r"(?:\.[0-9]{1,6})?(?:Z|\+00:00)?", value,
+        ):
+            instant = parse_garmin_time(value, source_field=key).measured_at_utc
+            if instant is not None:
+                return "value", instant
+        return "invalid", None
+    return _number(value, allow_zero=key != "vO2MaxValue")
 
 
 def _personal_metrics(row):
     metrics = []
     for key, code in METRICS.items():
         definition = get_analytic_metric_definition(code)
-        state, value = _number(row, key)
+        state, value = _list_field(row, key)
         metrics.append(
             GarminMetricDTO(definition.capability_code, code, key, state, value, definition.unit)
         )
@@ -137,11 +164,17 @@ def _fields(row, start, metrics):
             metric.field_path, definition.source_field_paths
         ):
             fields[key] = ("invalid", None)
+        elif metric.state.value == "value":
+            fields[key] = _number(metric.value)
         else:
             fields[key] = (metric.state.value, metric.value)
-    # A zone's presence is evidence of availability only. Discard the duration.
-    for key in ZONES:
-        fields[key] = (_number(row, key)[0], None)
+    # Read the actual session list. In particular the stored cadence projection
+    # can originate from running steps/min, which cannot establish cycling rpm.
+    for key in (
+        "startTimeGMT", "bmrCalories", "vO2MaxValue", *ZONES,
+        "averageBikingCadenceInRevPerMinute", "trainingEffectLabel", "deviceId", "timeZoneId",
+    ):
+        fields[key] = _list_field(row, key)
     return fields
 
 
@@ -189,8 +222,13 @@ def _saved_fields(record, row, metrics):
     ):
         raise PersonalError("saved", "invalid_record")
     fields = _fields(row, local, project_activity_metric_quality(metrics))
-    if fields["calories"] != _number(row, "calories"):
+    if fields["calories"] != _list_field(row, "calories"):
         raise PersonalError("saved", "calories_mismatch")
+    # Reviewed aliases may supply the analytical projection even though the
+    # Training view needs the native field. Show that discrepancy independently.
+    for key in ("activityTrainingLoad", "aerobicTrainingEffect"):
+        if key not in row and fields[key][0] == "value":
+            fields[f"native.{key}"] = ("missing", None)
     return fields
 
 
@@ -314,10 +352,8 @@ def _personal(token, start, end, owners, report):
 def _compare_fields(saved, personal):
     result = {}
     for name, (old_state, old_value) in saved.items():
-        state, value = personal[name]
+        state, value = personal[name.removeprefix("native.")]
         field = result[name] = {"saved": old_state, "personal": state}
-        if name in ZONES:
-            continue
         if old_state == "value" and old_value == 0:
             field["saved"] = "zero"
         if state == "value" and value == 0:
@@ -366,9 +402,7 @@ def compare(profile: Path, source_id: str | None = None) -> dict:
     ambiguous.update(key for key in personal if str(key) in undated)
     paired = (saved.keys() & personal.keys()) - ambiguous
     fields = [_compare_fields(saved[key], personal[key]) for key in sorted(paired)]
-    outcomes = Counter(
-        field["comparison"] for row in fields for field in row.values() if "comparison" in field
-    )
+    outcomes = Counter(field["comparison"] for row in fields for field in row.values())
     saved_only = len(saved.keys() - personal.keys())
     personal_only = None if undated else len(personal.keys() - saved.keys() - ambiguous)
     if ambiguous:

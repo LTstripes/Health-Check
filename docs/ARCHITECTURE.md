@@ -548,9 +548,13 @@ checks one source’s current activities and linked originals read-only for the 
 Moscow dates. Use local starts and activity IDs within that source. After the existing key exchange,
 read only the [Personal activity list](https://developer.garmin.com/gc-developer-program/personal/swagger-docs/)
 (up to five pages of 20, no FIT). Count exact repeats once. Overlap or a full fifth page blocks
-absence claims. Undated rows prevent a Personal-only count. Compare type, local start, duration,
-distance, average and maximum HR, both effects, session load and raw `calories` exactly. Report
-availability separately, including presence only for `hrTimeInZone_1…5`. No active calorie estimates,
+absence claims. Undated rows prevent a Personal-only count. Compare type, local and GMT start,
+duration, distance, average speed and power, average and maximum HR, both effects, effect label,
+session load, `calories`, `bmrCalories`, session `vO2MaxValue`, seconds in each `hrTimeInZone_1…5`,
+and native `averageBikingCadenceInRevPerMinute` (never running cadence). Compare `deviceId` and
+`timeZoneId` without inferring either. A saved load or effect supplied by an analytical alias
+also reports missing `native.*` evidence. Preserve zero, missing, null and invalid states. Two
+unavailable readings are not a field match. No active calorie estimates,
 IDs or measurement values in output. Matches remain preliminary. Errors, identity conflicts,
 ambiguous versions and incomplete pagination return 1. A complete comparison returns 0 even
 with differences.
