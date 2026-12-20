@@ -17,7 +17,7 @@ code still reads them.
 - [3.7 Weight, body composition and image intake](#weight)
 - [3.8 Garmin records, capability and native metrics](#garmin)
 - [3.9 Google records and acquisition contracts](#google)
-- [3.10 Sleep eligibility, quality and agreement](#sleep)
+- [3.10 Sleep eligibility, quality and historical reports](#sleep)
 - [3.11 Steps: observed, completed and all-time](#steps)
 - [3.12 Deterministic analytics and saved-data analyses](#analytics)
 - [3.13 Context and laboratory documents](#context-and-labs)
@@ -63,7 +63,7 @@ acquisition and dashboard. No required Redis/Celery/Kafka/Postgres/container or 
 infrastructure.
 
 ```text
-provider / image / document / optional openScale webhook
+provider / image / document
   -> immutable artifacts and acquisition observations
   -> provider-specific typed current records
   -> canonical references and deterministic analytics
@@ -75,10 +75,9 @@ generic default; actual roles belong in [machine layout](OWNER_OPERATIONS.md#mac
 can create/migrate its selected profile and is not a read-only diagnostic. Code updates do not refresh
 restored copies. Copied real data remains real, excluded from fixtures/CI.
 
-UI/read/import defaults to `127.0.0.1` with Host/Origin protections. A separate ingest-only app exposes
-`GET /healthz` and authenticated `POST /api/ingest/openscale`, without product/read/admin routes.
-Independent port/credential/transport policy applies. HTTPS/encrypted overlay is preferred; plaintext
-trusted-LAN ingest requires explicit opt-in/confidentiality warning. Public exposure is unsupported.
+UI/read/import defaults to `127.0.0.1` with Host/Origin protections. `GET /healthz` reports UI
+liveness. Public exposure is unsupported. Neither UI mode accepts openScale requests.
+The separate ingest listener, its credentials and its bind options are retired.
 
 <a id="home-server"></a>
 ### Optional single-owner home server
@@ -109,7 +108,8 @@ an installed home-server setup.
 
 Read, ingest, Context/import write and admin are distinct capabilities. OS/user controls protect local
 files. MIT core retains donor attribution/license obligations. openScale/openScale-sync are external GPL
-programs connected through data contracts; AGPL VitaSync and unlicensed `garmin_ai` are reference-only.
+programs referenced by historical records. AGPL VitaSync and unlicensed
+`garmin_ai` are reference-only.
 
 | Version | Where used | Preserves | Limitations |
 | --- | --- | --- | --- |
@@ -210,6 +210,38 @@ collisions. Means weight eligible days equally; missing days are excluded, valid
 Incomplete reads withhold means. Sleep/Stress retain 400-day/2000-point bounds; Garmin Steps 1–366 days;
 Google Steps exact 7/30. Unsupported spans stay unavailable without clipping. Selected-day Stress
 baseline is separate.
+
+### Overview additions from saved Garmin summaries (#702)
+
+The completed-day Overview alone can fill dates missing a dedicated current
+record for the selected Garmin source. Any such record reserves its date,
+including a null, invalid or ambiguous measurement. This does not change the
+scalar query, source projections, Brief packets, statistics or exports.
+
+The paired Garmin Steps reader also extracts four optional numeric fields from
+the originals it already verifies. The window must complete within its existing
+1–366 day and resource limits. Only a proven latest acquisition after the Moscow
+day boundary with a single distinct original can supply a value. The step count
+itself is irrelevant. Dated `averageStressLevel` (0–100) contributes to Overview
+stress with one equal-weight value per day in both comparison periods. Its dates
+are marked in the disclosure. Existing eligible stress stays visible when no
+supplement can be proved. A failed base series cannot be replaced by summaries.
+
+The expandable list shows only added observations, with dates and units:
+`maxStressLevel` (0–100), `averageSpo2` (daily, positive through 100 percent),
+and `dailySleepDTO.averageRespirationValue` (positive breaths per minute during
+sleep). The latter requires a unique eligible sleep duration for the same wake
+date and a matching verified sleep original. Check the selected record, source,
+observation, digest, date and duration as for Sleep Need. Read only nights
+without a respiration record in the current window, at most 400 originals,
+1 MiB each and 32 MiB total. Omit the optional sleep list on budget overflow.
+An ordinary respiration snapshot is never relabelled as a nightly average.
+
+Body Battery at wake (`bodyBatteryAtWakeTime`, 0–100 points) is an independent
+daily observation. Keep all verified mornings within the selected completed
+period, including dates with intraday samples. Display the latest available
+morning and its actual date, with a dated list in the same card. Morning values
+never supply a missing daily maximum or affect the graph, mean or comparison.
 
 ### Coverage, freshness and physical snapshots
 
@@ -339,6 +371,17 @@ ordering and ambiguity rules for the visible value. When the main cards have no 
 checks all five Garmin cells, then Google daily vitals and then Garmin training, stopping as
 soon as one establishes that the Overview has data. These reads share the page's snapshot.
 
+Overview HRV (#541) can enrich the single usable current Garmin weekly cell, only after the
+same source, date, ambiguity and row limits above. For the selected `daily_health/hrv_status`
+record and `payload.hrvSummary.weeklyAvg` metric, read at most its one linked JSON original
+(same source and stream, canonical profile path, ≤1 MiB, exact size and SHA-256, unique keys).
+Require `hrvSummary.calendarDate` to match the record and all supplied calendar dates, and
+`weeklyAvg` to match the stored value. These HRV numbers must be nonnegative JSON int32
+values, including zero. Show `lastNightAvg` in ms with the actual summary date. Independently,
+show `baseline.balancedLow`–`balancedUpper` in ms only as an ordered pair (low ≤ high)
+for the **weekly mean**, never as a nightly classification. Unproven details stay absent
+without changing the weekly cell, searching other dates, replaying or expanding exports.
+
 Latest search is not exhaustive older history. Newer exclusions, real date/age/ historical status stay
 visible; explicit dates never fall back. Automatic requests keep exact requested ID null, disclose
 resolved `source_identity`/`source_selection`. Conflict/incomplete/no-eligible Sleep gives
@@ -419,21 +462,15 @@ Coverage retains unique dates, cadence bins, oldest/latest/freshness/longest gap
 breakdown/states. Trend/slope gates are independent. No interpolated measurement date or manufactured
 confidence interval.
 
-### Optional openScale webhook
+### Historical openScale records
 
-Compatibility target: openScale-sync `32e38651cf78bbf230e33d17abb00b147130f305`. Events
-`insert | update | delete | clear | test`; item `id`, `userId`, `username`, `date`, convenience fields,
-optional `values[]`; batch `measurements[]`. Values retain `key`, `name`, `unit`, `isDerived`, optional
-numeric `value`/`text`. Authoritative `values[]` prevents missing convenience zeros becoming
-measurements. Unknown fields stay raw.
-
-Authorization is forwarded verbatim: narrow rotatable Bearer credential, distinct stable sender
-`source_instance_id` UUID. Insert/update key `(source_instance_id, userId, id)`; delete fallback
-`(source_instance_id, userId, measured_at)`; semantic fallback includes source/
-user/time/metrics/algorithm/configuration, not hash alone. Rotation cannot fork identity. Malformed
-envelope/auth returns non-2xx/no acknowledged batch. Mixed valid batches store raw once, process item
-savepoints, durably retain valid and quarantined failures before 2xx. Lost-ACK retry converges.
-Delete/clear retain tombstones/recompute canonical without deleting raw history.
+[#671](https://github.com/LTstripes/Health-Check/issues/671) retires the openScale-sync receiver.
+New S400 measurements use the Xiaomi Home screenshot confirmation flow. Stored `webhook` evidence
+retains the original source instance, events, raw payloads, revisions, quarantine states and
+tombstones. Reads and profile backup/restore preserve measurement identity, provenance and
+composition compatibility groups. No migration, replay or conversion to photo evidence is required.
+The [former contract](https://github.com/LTstripes/Health-Check/blob/8565f5a87386f378a87f5d5a633c7dd797a3bf23/docs/ARCHITECTURE.md#optional-openscale-webhook)
+documents the original sender and event semantics.
 
 | Version | Where used | Preserves | Limitations |
 | --- | --- | --- | --- |
@@ -441,7 +478,7 @@ Delete/clear retain tombstones/recompute canonical without deleting raw history.
 | `r01-photo-v1` | Extraction schema | Groups/candidates | Not confirmation. |
 | `r01-xiaomi-s400-v1` | Vision prompt | Xiaomi instructions | No invented confidence/time. |
 | `owner-weight-screenshot-import-v1` | Owner adapter | Sidecar/replay/confirmation | Review outside narrow gate. |
-| `r01-openscale-contract-v1` | Webhook | Sender/item field semantics | External transport. |
+| `r01-openscale-contract-v1` | Historical records | Sender/item field semantics | Receiver retired. |
 
 <a id="garmin"></a>
 ## 3.8 Garmin records, capability and native metrics
@@ -479,6 +516,24 @@ null/invalid/zero.
 | Garmin Intensity Minutes (#541) | `daily_moderate_intensity_min` ← `$.moderateIntensityMinutes`, `daily_vigorous_intensity_min` ← `$.vigorousIntensityMinutes`, `intensity_minutes_goal` ← `$.intensityMinutesGoal`; daily_health only, unit `min`. Independent finite nonnegative numbers including zero; absent/null/invalid unavailable. The goal is Garmin's weekly goal reported on that date, not a daily target. No filling or derived stored metrics. |
 | HRV | Strict agreeing `hrvSummary.calendarDate`; `hrv_weekly_average_ms` is weekly/trailing snapshot, not daily HRV. |
 
+For one saved session on `/garmin/session` (#319), the page reads the selected Garmin Connect
+provider's current activity and its linked activity-list JSON in one database snapshot.
+It checks the original's size (up to 5 MiB), SHA-256, activity ID, local start, sport and
+agreement with the saved total. Identical repeats count once. A conflicting version or
+unverified original withholds the breakdown. A correction follows the current record only.
+For the list fields checked against Garmin Connect and Personal, display active kcal as
+`calories - bmrCalories` and resting kcal as `bmrCalories` only for finite numbers with
+`0 ≤ bmrCalories ≤ calories`. Subtract before rounding, without adjusting pauses or daily totals.
+Independently display each nonnegative finite `hrTimeInZone_1` through `hrTimeInZone_5`
+in minutes and seconds, retaining fractional seconds until display. Preserve zero, missing and
+invalid values separately. Infer no residual time or thresholds.
+For the same verified list item, display «VO₂ max за занятие» (#541) as Garmin's estimate
+in ml/kg/min only when `vO2MaxValue` is a finite positive JSON number. Omit the card for
+zero, missing or invalid values. Missing energy or pulse zones do not hide the estimate.
+Never substitute a daily, profile or other session value. Use no additional read.
+These page-only values stay outside the typed session, its hash, comparisons and exports.
+No replay or network read.
+
 Daily-health shape eligibility omits absent energy/Intensity Minutes placeholders when
 `hrvSummary` is present, and absent HRV placeholders otherwise. Explicit leaves in mixed or
 legacy alias payloads retain their value/null/invalid state and provenance; shared daily
@@ -491,7 +546,7 @@ No daily energy alias, subtraction, proration or fallback is permitted. Owner de
 accept Garmin's `*Kilocalories` naming as kcal and present these daily values as
 «оценка Garmin», «по данным Garmin». This is a product decision, not independently proven units.
 `wellness*`, `burned*`, `restingCaloriesFromActivity`, consumed/remaining/goal fields and Google
-energy are excluded. Session energy remains pending and retains native `unit=None`.
+energy are excluded. Session energy retains native `unit=None` in storage and comparisons.
 Overview averages each metric only across its own days with values, over the page's completed
 window. Statistics uses the same 7/30-day selection as Steps (independent of all-history Steps).
 Readers use one selected Garmin source, current daily-summary projections and provider calendar
@@ -519,6 +574,22 @@ field evidence. Training uses the immutable spine. Status `mostRecent` is not hi
 label records, requested dates stay acquisition metadata, undated structures stay undated. Readiness
 timestamps remain separate. Routine refresh includes bounded Training with same client/auth; activity
 effect/load retains list path.
+
+For #667/#319, `python -m healthcheck.garmin.personal_activities [--profile PATH] compare [--source-id ID]`
+checks one source’s current activities and linked originals read-only for the last seven completed
+Moscow dates. Use local starts and activity IDs within that source. After the existing key exchange,
+read only the [Personal activity list](https://developer.garmin.com/gc-developer-program/personal/swagger-docs/)
+(up to five pages of 20, no FIT). Count exact repeats once. Overlap or a full fifth page blocks
+absence claims. Undated rows prevent a Personal-only count. Compare type, local and GMT start,
+duration, distance, average speed and power, average and maximum HR, both effects, effect label,
+session load, `calories`, `bmrCalories`, session `vO2MaxValue`, seconds in each `hrTimeInZone_1…5`,
+and native `averageBikingCadenceInRevPerMinute` (never running cadence). Compare `deviceId` and
+`timeZoneId` without inferring either. A saved load or effect supplied by an analytical alias
+also reports missing `native.*` evidence. Preserve zero, missing, null and invalid states. Two
+unavailable readings are not a field match. No active calorie estimates,
+IDs or measurement values in output. Matches remain preliminary. Errors, identity conflicts,
+ambiguous versions and incomplete pagination return 1. A complete comparison returns 0 even
+with differences.
 
 Body Battery accepts current typed `intraday/body_battery` samples at
 `payload.bodyBatteryValuesArray[index]`, metric path `payload.bodyBatteryValuesArray`, usable finite
@@ -554,6 +625,297 @@ peaks/morning values/wear coverage.
 | `r376-saved-rhr-read-v1` | Latest RHR | Date/age/exclusions | No relabelled date. |
 | `r393-saved-rhr-period-v1` | Period RHR | Eligible-day rational mean | Missing excluded. |
 
+### Garmin Personal API steps comparison (#667, R1)
+
+Only an explicit `python -m healthcheck.garmin.personal_steps [--profile PATH] compare`
+starts a comparison. The default profile follows `HEALTHCHECK_DATA_DIR`. Without an action the
+module prints help. With more than one eligible saved source, specify `compare --source-id ID`.
+The local JSON report contains private dates and counts. Keep it out of published logs.
+No scheduled task, import, migrations, checkpoints or freshness updates run here.
+
+The separate `set-key` action prompts without echo and saves a Windows current-user DPAPI/SID
+envelope at `garmin/auth/personal_key.json` with the protected purpose `garmin-personal-api-key-v1`.
+Replacement requires `set-key --replace`. Temporary files contain only encrypted envelopes.
+The existing Garmin session stays independent. Use the [documented exchange](https://developer.garmin.com/gc-developer-program/personal/personal-api/)
+directly. The [pinned reference client](https://github.com/garmin/connect-personal-api-python/tree/958ef5883ba3b74f1b27a5c00dafc4e96351e723)
+is a protocol reference only. The adapter checks the returned JWT shape and expiration and
+rejects reflected key text before any GET. It keeps the bearer token in memory for one invocation.
+
+Only HTTPS to `personal.connectapi.garmin.com` with certificate verification is permitted.
+Reject a different `GARMIN_PERSONAL_API_BASE_URL`. No proxy discovery, redirects or retries.
+At most three requests with a 15-second socket timeout and cooperative per-request deadline.
+Only HTTP 200 qualifies. An error stops further requests and exposes a fixed stage/category.
+
+| Request | Limit | Returned fields |
+| --- | --- | --- |
+| POST `/personalapitoken-service/personal-api/personal-api-key/token` | 16 KiB | ApiKey header, text bearer response |
+| GET `/usersummary-service/stats/steps/daily/{startDate}/{endDate}` | 1 MiB | Array of `calendarDate`, `totalSteps` |
+| GET `/usersummary-service/v2/dailysummaries?startDate=…&endDate=…` | 1 MiB | `data[].calendarDate`, `movement.steps.value`, optional `source` and `userProfilePk` |
+
+Freeze the seven completed Moscow days once before network access. Both [saved readers](#steps)
+share a read-only SQLite snapshot and one exact source. Each Personal method contributes a
+separate current observation per returned date with its own local UTC receipt time. Never
+infer a date from array order, HTTP Date, request date or device timezone. Compare observed
+and completed cells separately. A fresh response cannot reconstruct past observations.
+No synthetic `daily_summary.json` or acquisition proof is created.
+
+Only nonnegative JSON integers count. Keep absent fields, nulls, invalid types, uncovered dates
+and conflicting duplicates distinct. Duplicate JSON keys invalidate a response. Reject foreign
+sources such as Fitbit and inconsistent profiles before collapsing equal values.
+Saved `userProfileId` and Personal `userProfilePk` lack a verified mapping. Conflicting hints
+block comparison. An observed original outside the completed read has `unverified_origin` and
+no numerical comparison. Even equal eligible counts remain `preliminary_match`. Exit 0 indicates both
+Personal responses supplied usable fields for the window, independently of numerical agreement.
+Exit 1 indicates a failed or partial retrieval or local error.
+
+### Garmin Personal Steps in Test (#667, stage 3a)
+
+Use a restored Test profile directly under the Windows [UAT root](OWNER_OPERATIONS.md#machine-layout).
+The commands require its absolute path. They never select a profile from the environment.
+The profile must have its own database and the [Personal key](#garmin-personal-api-steps-comparison-667-r1)
+for import. Set `$TestProfile` to that directory, `$SourceId` to the chosen local
+`GarminSource.id` and `$Day` to a completed Moscow date in `YYYY-MM-DD` format.
+Run with the candidate Python environment. Keep JSON output and the state file private.
+
+```powershell
+$pilot = 'healthcheck.garmin.personal_steps_pilot'
+python -m $pilot --profile $TestProfile enable --source-id $SourceId
+python -m $pilot --profile $TestProfile import
+python -m $pilot --profile $TestProfile read --date $Day
+python -m $pilot --profile $TestProfile disable
+python -m $pilot --profile $TestProfile read --date $Day
+```
+
+The first offline `enable` checks the selected source in the seven preceding Moscow days.
+At least one [completed](#steps) day must have a proven value. Every available completed
+original in that window must indicate the same positive integer `userProfileId` and no
+foreign origin. The original dates stay fixed for subsequent binding checks. To resume,
+repeat `enable` with the same source, even after the import window has moved beyond all
+saved legacy days. Another source or a conflicting account fails closed.
+
+Only an enabled `import` exchanges the profile key and calls the Personal
+`v2/dailysummaries` endpoint once. Freeze the last seven completed Moscow dates before
+network access. Each row requires explicit Garmin origin, a positive integer
+`userProfilePk` equal to the saved ID, the returned calendar date and a nonnegative
+integer `movement.steps.value`. This ID comparison is a local Test assumption.
+Ignore `userDailySummaryId`. Equal duplicates collapse. A missing or extra date,
+conflict, invalid field, network failure or older receipt leaves the entire previous
+window and last successful receipt unchanged.
+
+All commands share the nonblocking profile operation lock. One atomic replacement of
+`personal_steps_pilot.json` stores the binding, mode, origin, UTC receipt and day histories.
+Each source and date has one current total. An equal repeat updates its confirmation
+time. A change, including a decrease, zero or return to a previous value, adds a version.
+No token or other summary data is persisted. The main database stays read-only.
+The pilot does not change observed Steps, ordinary imports, scheduling or the UI.
+
+Offline `read` reports the selected channel, state, value and receipt. Personal reads
+include the version count and overall `last_success_at`. A missing day is unavailable.
+Offline `disable` retains history and switches reads to the selected legacy completed
+source. Further `import` calls return `disabled` without a request. Exit 0 includes a
+disabled skip or a saved gap. Exit 1 indicates an operational error, including invalid
+state, an unconfigured pilot or lock contention. Exit 2 indicates a usage error.
+
+### Garmin Personal HRV, heart rate and Body Battery in Test (#667, stage 3b)
+
+Use the same restored Windows Test profile and first establish the
+[Steps binding](#garmin-personal-steps-in-test-667-stage-3a). Its display mode can be off.
+The new CLI rechecks the fixed original dates, source and positive profile ID offline.
+All commands share the nonblocking profile lock. Only an enabled import uses the key.
+
+```powershell
+$vitals = 'healthcheck.garmin.personal_vitals_pilot'
+python -m $vitals --profile $TestProfile enable
+python -m $vitals --profile $TestProfile import
+python -m $vitals --profile $TestProfile read --date $Day
+python -m $vitals --profile $TestProfile disable
+```
+
+Freeze seven completed Moscow days before one exchange. Use the
+[daily comparison endpoints](#garmin-personal-api-daily-comparison-667-stage-2a)
+with the same transport limits and no retries. Check the returned dates explicitly.
+One HRV GET requires the parent's matching `userProfilePk` and both `weeklyAvg` and
+`lastNightAvg` (ms). Seven daily heart-rate GETs each require a matching
+`userProfilePK`, `restingHeartRate` and `heartRateValues` (bpm). Preserve nulls.
+Detailed series use named descriptors and explicit GMT bounds, inclusive start and
+exclusive end. Keep one ordered pair of epoch milliseconds and value per instant.
+
+Body Battery requests the range with `chunks=480`. It has no own profile key.
+Require a successful bound stream under the same token, or verify the profile on
+all seven Garmin rows via one v2 daily summaries GET. A conflicting account in
+either stream blocks Body Battery. Accept only identical adjacent min/max pairs,
+reject repeated coordinates after collapsing the pairs and preserve levels 0–100.
+For private UAT compare `bodyBatteryValuesArray` by time and level with the saved
+stress detail separately. Leave that source intact. Full-day coverage remains unknown.
+
+One atomic replacement of private `personal_vitals_pilot.json` records the binding,
+mode and each stream's origin, UTC confirmation and versions per day. Repeats update
+confirmation. Corrections add a version, including an explicit day with no values.
+A missing date, missing required field, inconsistent coordinates, failed request or
+stale receipt preserves that stream's entire previous window. Other valid streams
+can advance. Import reports each outcome and last success. Exit 1 includes partial
+success and errors, 0 includes a disabled skip, and 2 indicates invalid arguments.
+
+Offline read exposes the latest version, counts, times and detailed points.
+`no_data` retains explicit nulls or empty arrays. `unavailable` has no saved day.
+Disable keeps all versions, prevents exchange and directs reads back to the saved
+application. Enable resumes the same binding. No Steps results, main database, UI,
+regular collection or scheduling changes occur here. Keep the output private.
+
+#### Separate SpO2 pilot in Test (#667)
+
+Use the same CLI with `--spo2` before each action. For example,
+`python -m $vitals --profile $TestProfile --spo2 enable` enables only SpO2.
+The same flag selects its `import`, `read --date $Day` and `disable` actions.
+The flag selects a separate file `personal_spo2_pilot.json` with its own mode,
+versions and last success. Existing commands continue to operate on the three
+original streams. Neither disable action deletes history or changes the other file.
+
+One exchange and seven GETs to
+`/wellness-service/wellness/daily/spo2acclimation/{calendarDate}` must confirm
+the requested dates and bound profile. Preserve `averageSpO2` and
+`lastSevenDaysAvgSpO2` independently, including explicit nulls. Read timestamp and
+`spo2Level` from the hourly descriptors, ignoring the environment column.
+Require a complete hourly grid from local midnight to the next midnight under
+the supplied GMT bounds. A null slot is a gap. A missing slot rejects the window.
+Percentages must be within 0–100. Single readings and sleep series stay outside
+this pilot. No scheduled jobs are added.
+
+### Garmin Personal API daily comparison (#667, stage 2a)
+
+Run `python -m healthcheck.garmin.personal_daily [--profile PATH] compare [--source-id ID]`
+explicitly. It shares the Personal key, exchange and transport limits above. The saved side
+uses one read-only SQLite snapshot and one Garmin source. Multiple sources require an exact
+ID before any exchange. The command never imports data or changes the profile. Keep its
+JSON report private. Seven completed Moscow days are fixed before the first request.
+
+After one successful exchange, issue up to ten GETs against the
+[Personal API schema](https://developer.garmin.com/gc-developer-program/personal/swagger-docs/).
+Record receipt time locally after each successful GET. A transport error stops further
+requests. A failed exchange leaves all ten `not_requested`. A malformed response is
+reported separately and cannot supply values.
+
+| Request | Personal field | Saved reader |
+| --- | --- | --- |
+| `/sleep-service/sleep/dailySleepSummariesByDate?startDate=…&endDate=…` | Flat array, `calendarDate`, `sleepTimeSeconds` excluding naps | Source sleep duration by wake date |
+| `/hrv-service/hrv/daily/{fromDate}/{toDate}` | `hrvSummaries[].calendarDate`, `weeklyAvg` in ms | Weekly snapshot via combined vitals |
+| `/wellness-service/wellness/bodyBattery/reports/daily?startDate=…&endDate=…` | `date`, maximum eligible `bodyBatteryValuesArray` level, no `chunks` | Body Battery daily maximum |
+| `/wellness-service/wellness/dailyHeartRate?date=…` × 7 | `calendarDate` or `calendarDate.localDate` must match the requested day as `YYYY-MM-DD`, `restingHeartRate` in bpm | Saved RHR period via combined vitals |
+
+Only returned calendar dates identify days. Retain missing, null, invalid, zero, excluded
+and ambiguous states. Count identical duplicate rows. Reject conflicting rows, foreign
+sources, invalid profile keys and reused sleep IDs. The Personal scalar fields require
+nonnegative int32 values. Incompatible saved weekly averages remain visible without comparison.
+Check sleep duration against available GMT bounds and local wake date against the returned
+day. A reused ID on an undated or out-of-window row also blocks sleep comparison.
+Report saved exclusions by reason. Count missing wake dates only for records with a
+source-local date in the saved window. Missing bounds stay unverified. No device zone,
+sleep stages or intervals are inferred.
+For #541 only report availability of `lastNightAvg`, `baseline.balancedLow/balancedUpper`,
+`napTimeSeconds` and `dailyNapDTOS[].napTimeSec` on those responses.
+
+Body Battery needs unique named `timestamp` and `bodyBatteryLevel` columns with explicit,
+in-range integer indices. Epoch milliseconds and offset-aware ISO instants are provisional
+interpretations. Only Body Battery `startTimestampGMT` and `endTimestampGMT` also accept
+`YYYY-MM-DDTHH:MM:SS` with a decimal point and 1–6 fractional digits as UTC without an
+explicit offset. Local limits retain wall time, including next midnight as an exclusive
+end. Never infer a zone for sample timestamps. Validate both limits as [start, end). Inconsistent
+bounds, out-of-window samples or reused instants across days block comparison. Without
+explicit limits, reject instants that cannot fall on the stated date at any civil offset
+from UTC−12 to UTC+14. Compare the observed maximum, usable sample
+count and UTC times of all maxima separately. One usable point is flagged. Coverage remains
+unknown even when maxima agree. The observed maximum need not be the full-day peak.
+
+Sleep and heart rate expose `userProfilePK`, HRV exposes `userProfilePk` on the envelope,
+and Body Battery has no declared profile field. Conflicting account hints anywhere in
+the replies block every comparison. Saved readers provide no cross-API account mapping.
+Even matching values stay preliminary. Exit 0 means the Personal window supplied usable
+values without a detected account conflict. Exit 1 indicates a failed, incomplete or
+conflicting read. No account or device equivalence has been established.
+
+### Garmin Personal nightly summary comparison (#667)
+
+Run `python -m healthcheck.garmin.personal_sleep [--profile PATH] compare [--source-id ID]`
+manually. One read-only snapshot selects a single Garmin source and seven completed
+Moscow dates by wake date. Select the source explicitly when there are several.
+Use the same unambiguous main sleep and verified original as the Garmin sleep card.
+An invalid linked original stops the read before key exchange. After the usual
+[Personal key exchange](#garmin-personal-api-steps-comparison-667-r1), request only
+`/sleep-service/sleep/dailySleepSummariesByDate` for that fixed range. The command
+does not refresh, write or reprocess any records.
+
+Count identical repeats once. Reject inconsistent account hints, foreign sources,
+unexpected dates, conflicting rows on a date and night IDs reused across dates.
+Only a shared positive night ID, matching calendar date and valid primary summary
+on both sides permit field comparisons. Apply the daily sleep time checks above.
+Compare GMT instants and local wall times separately, duration, stage totals, nap
+seconds, overall numeric score, mean/minimum/maximum respiration and disruption
+severity. Compare positive `sleepNeed.actual` and `nextSleepNeed.actual` minutes
+only for their respective nested calendar dates (wake date and following date).
+Never infer stage intervals, a score from a label or one recommendation from the other.
+
+The private JSON contains dates, counts and statuses only. Distinguish missing,
+null, invalid, zero and present fields. A field can show `preliminary_match`,
+`different`, `coverage_difference` or `unavailable`. Exit 0 (`compared`) means
+every date was paired and no saved wake date was missing in the bounded scan.
+Check the individual fields for discrepancies and optional gaps. Exit 1 indicates
+an incomplete comparison, identity conflict or failed read. Account binding stays
+unverified even when all fields agree.
+
+### Garmin Personal Fitness Age (#541, #667)
+
+With a Personal key configured, `owner-refresh` makes one best-effort update of the
+display cache after the regular streams, optional Steps and freshness evaluation.
+This includes scheduled runs with Steps catch-up, regardless of the number of dates.
+Use today's Moscow date even if the default collection window ends on a different
+local day. Skip the update without network access if the key is absent or an explicit
+`--date` differs from today in Moscow. No historical imports or automatic comparisons.
+
+The optional `garmin_fitness_age.status` in reports v1–v3 is `updated`, `unchanged`
+or `failed`. Omit the field on skip. The result never changes other streams, freshness,
+overall status or exit code. Failures preserve the previous snapshot.
+
+For a standalone update, run the installed Python executable with the profile directory
+explicitly selected. In PowerShell replace both paths with those of the installation.
+
+```powershell
+& 'C:\Health-Check\.venv\Scripts\python.exe' -m healthcheck.garmin.personal_fitness_age --profile 'C:\Health-Check-Data' refresh
+```
+
+Without an action the module prints help. Both `refresh` and the owner step exchange the
+protected key and send one GET to `/fitnessage-service/fitnessage/v2/{calendarDate}?fullHistoryScan=false`
+using the Personal transport above. Freeze today's Moscow date before the exchange. Accept
+either the observed object or the [documented array](https://developer.garmin.com/gc-developer-program/personal/swagger-docs/).
+Validate every row before choosing the latest. Reject duplicate JSON keys, missing estimates,
+non-null `invalidReason`, absent or empty components, any component without explicit
+`stale: false`, and nonempty or malformed `staleInputs`. Only the numeric `fitnessAge` in
+years is eligible (positive, below 2³¹ for bounded display). Never substitute a target age.
+Keep the original local `lastUpdated` timestamp with seconds and optional 1–6 fractional
+digits. No assumed timezone or date conversion. Accept only the 28 calendar dates ending
+on the request day. Equal repeats converge. Conflicting estimates at one wall time or
+any invalid row block the response, even when an older usable estimate exists.
+
+This optional display cache is separate from the evidence store in 3.3 and acquisition in
+3.5. One replaceable profile file `garmin/personal_fitness_age.json` (≤1 KiB) contains
+`garmin-personal-fitness-age-v1`, the as-of date, source timestamp, unrounded years and
+the SHA-256 of the **protected key file**. No original response, token, daily series,
+account mapping to Garmin Connect, primary source changes or exports.
+The fingerprint binds a key installation only. Check it around the exchange and again
+under the external runtime lock before atomic replacement. The owner step reuses the
+held profile lock. Standalone refresh acquires it for publication. For the same key only a newer
+source timestamp may replace a snapshot. Missing or replaced keys hide the previous
+value. A successful fetch with the new key starts independently.
+
+Standalone exit 0 reports `updated` or `unchanged`. Network failures, older or conflicting replies and
+invalid cache contents exit 1 with a fixed error and preserve the file. An invalid snapshot
+is hidden and requires separate local repair. Ordinary profile backup and restore include
+both files without a format change. Finish the update before starting a backup.
+
+`/brief` reads only the local cache and protected-file fingerprint. Show the last saved
+[Garmin estimate of fitness](https://support.garmin.com/en-GB/?faq=CM1YJmMrrNAbEpM9PapJ07)
+with its source date and one decimal place, independently of the interval and activity
+source. It is never interpreted as biological age or used as interval evidence.
+
 <a id="google"></a>
 ## 3.9 Google records and acquisition contracts
 
@@ -571,6 +933,24 @@ Sleep page size 25 (not a 25-page cap), with maximum 40 pages/fetch in the sync 
 success/nonempty response is not completion or ordering proof. LIST/RECONCILE missing collection without
 usable token is terminal empty; usable token continues; null/object/string/number/boolean collection
 stays invalid. Rollup is not broadened.
+
+[Google wrist skin temperature](https://developers.google.com/health/data-types/skin-temperature)
+uses v4 LIST only. `google-refresh --stream daily_sleep_temperature_derivations --start YYYY-MM-DD
+--end YYYY-MM-DD` takes 1–14 inclusive civil dates, no family filter, existing metrics consent,
+and 25 points/page. The date filter ends exclusively on the following day. Routine owner-refresh
+also attempts it last after successful normal and wearables Google refreshes, with no stream
+override or the complete scheduled Steps catch-up set (HR optional). Its separate status does
+not advance any existing cursor, certify coverage or change required refresh results.
+
+`google-skin-temperature-v1` keeps original pages in the Google artifact store via RawArtifact,
+IngestBatch and IngestEvent, linked to the unattributed Google LIST query source and dedicated
+SyncRun. Point-level dataSource stays in each original. No other typed stream stands in for it.
+Overview checks page receipts and hashes (256 KiB/page, 512 pages, 8 MiB total) and selects
+the most recent recorded civil date in the selected period. Only complete successful acquisitions
+participate. Later runs can correct that date, empty responses do not erase records, and conflicting
+same-time records or missing inputs withhold the result. Display nightlyTemperatureCelsius minus
+baselineTemperatureCelsius from the same point in °C. Neither 30-day variability nor core body
+temperature enters the calculation.
 
 One-account Web Application OAuth uses fixed exactly registered callback
 `http://127.0.0.1:8765/oauth2/callback`, one-use persisted state, browser code flow, offline refresh
@@ -603,8 +983,12 @@ Same-epoch/unorderable divergent revisions invalidate current state; strictly la
 may replace it. Old replay never restores stale value. Provider-native Fitbit Sleep Score/Readiness is
 not established by these health records; derived scores must retain separate names.
 
-[Google Steps acquisition](GOOGLE_STEPS_ACQUISITION.md) owns exact one-day wearables
-rollup/request/consent/catch-up details. [Google exercise import](GOOGLE_EXERCISE_IMPORT.md) owns exact
+[Google Steps acquisition](GOOGLE_STEPS_ACQUISITION.md) owns the single-day wearables
+rollup, consent and catch-up rules. Manual history uses the same daily intervals in
+up to two requests of at most 90 days each. Each saved response retains its exact
+civil range. Offline verification reads the original batches and checks their
+individual days against the Statistics reader. History does not advance catch-up.
+[Google exercise import](GOOGLE_EXERCISE_IMPORT.md) owns exact
 resource/revision/pagination fields. Exercise is explicit `exercise/list/ google-wearables` over 1–14
 civil start dates, maximum four pages/twelve data attempts. Resource names identify sessions; updateTime
 orders corrections; active versus elapsed duration stays distinct. It does not pool with Garmin or
@@ -625,27 +1009,40 @@ automatically extend cycling statistics/default streams.
 | `r297-google-daily-vitals-read-v1` | Saved daily vitals | Source/date/state/units | Not within-sleep measurements; UI clips long custom requests to trailing 400 inclusive dates with visible scope, not full Brief/Garmin period. |
 | `google-steps-countsum-v1` | Typed Steps | Exact interval/int64 | [Steps semantics](#steps). |
 | `google-steps-acquisition-v1` | Explicit acquisition | Request/raw context | Detailed contract linked above. |
+| `google-steps-acquisition-history-v1` | Explicit history | Batch request, originals, per-day intervals | No retries or inferred coverage. |
 | `google-steps-acquisition-normalization-v1` | Acquisition replay | Immutable request context | No generic timezone proof. |
 | `google-steps-owner-catchup-v1` | Owner catch-up | Bound cursor | Not pre-activation history proof. |
 | `google-exercise-acquisition-v1` | Exercise fetch | Pages/window receipt | Explicit operation. |
 | `google-exercise-session-v1` | Exercise normalization | Named session/revision | No cross-provider merge. |
 
 <a id="sleep"></a>
-## 3.10 Sleep eligibility, quality and agreement
+## 3.10 Sleep eligibility, quality and historical reports
 
 Saved night/range readers resolve exact source/local wake date, currentness, main/nap role, variant and
 metric quality. They exclude explicit naps and ambiguous competing sessions without longest/latest
 winner. Google saved-source policy accepts explicit `metadata.mainSleep=true` with nap
 missing/null/false, retaining actual nap state. Invalid/conflicting main aliases exclude; false/null
 remain unconfirmed. Absent mainSleep keeps legacy main-only policy. Multiple mains stay ambiguous; a
-sole uncertain session is labelled, not promoted to overnight. Frozen account-pairing helpers retain
-their separate v1 role rules.
+sole uncertain session is labelled, not promoted to overnight. Historical account attribution keeps its v1 identity.
 
 `sleep_metadata_main_sleep` preserves its actual metadata path/state separately from legacy main.
 `sleep_duration_asleep_seconds`, `sleep_time_in_bed_seconds`, WASO and `sleep_score` retain individual
 units/eligibility; source `sleep_duration_seconds` never implies `sleep_stages`/`nap_duration_seconds`.
 Reader methods are `read_source_sleep_night`, `resolve_source_sleep_point`, `read_source_sleep_range`;
 `selected_source_id`/`wake_date` remain exact.
+
+For Google wearable-family Sleep, the UI may annotate a session with
+[`shortAwakenings`](https://developers.google.com/health/data-types/sleep) from its
+saved `reconcile` page (#701). The timeline requests `awakenings_for` with the exact
+source and record. The separate Google view enriches each matching card independently.
+Require the current record, observation, raw payload and verified content-addressed
+artifact to agree. Match one unique pair of UTC bounds and one matching
+`dataPointName`, independent of page order. Limit enrichment to 25 target sessions,
+25 points per page, 1 MiB per original and 512 short intervals per session.
+Only distinct, positive, in-session `AWAKE` intervals produce markers. Ignore
+surrounding sleep types such as LIGHT and REM. Missing, ambiguous or unusable
+evidence omits the annotation. These markers never enter stage, WASO, duration
+or other metric calculations.
 
 Garmin Sleep v4 accepts integral epoch-ms paired `dailySleepDTO.sleepStartTimestampGMT/Local` and
 `sleepEndTimestampGMT/Local`. GMT proves instant; Local is nominal wall-clock encoding. Exact
@@ -678,27 +1075,58 @@ and no future dates. Refresh/copy age does not invalidate history. Preview accep
 IDs (maximum 30), exact source, 1–30 dates and 1 MiB verified originals in an existing read-only
 snapshot; it reports hypothetical timing/currentness/blockers without replay or persistence.
 
-### Agreement and canonical gates
+On `/sleep` the Garmin night card can show the recommendation beside eligible actual sleep.
+The timeline opts in with `sleep_need_for=<record_id>` and the exact source on the existing
+`/api/sleep/night` request. The default response and range stay unchanged. The Garmin source page
+uses the same read in its snapshot. Only one unambiguous current session can supply
+`sleep_need_minutes`, from its own verified JSON original (canonical path, ≤1 MiB, size and SHA-256).
+Both `dailySleepDTO.calendarDate` and `dailySleepDTO.sleepNeed.calendarDate` must equal the wake date,
+and the saved duration must agree. Only positive integer `sleepNeed.actual` minutes count, even when
+`displayedForTheDay` is false. Missing or conflicting evidence omits just the recommendation.
+Neither baseline nor next-night values fill gaps. No sleep debt is computed.
 
-Legacy pairing uses one main overnight per source/wake date. `device_pair` requires physical
-attribution; `family_pair` is exploratory. Manual Google edits cannot enter the strong gate. Proprietary
-scores are display-only, not equivalent measurements. Difference is Google minus Garmin. Account cohort
-`account_wearables_sleep_observations_v1` is explicitly selected; legacy `all` pairing still means
-device/family cohorts, while report all includes published account runs. Account source conflicts
-exclude before role selection; explicit Google main=true/nap=false has priority, otherwise only a unique
-remaining session may supply uncertain-role evidence. No invented attribution/nap state.
+The same selected-original read can supply `garmin_stage_summary` with or without
+a recommendation (#704). This card-only section is omitted if either original
+stage array or any persisted stage intervals exist, including partial ones.
+Read `dailySleepDTO` light, deep, REM and awake seconds independently as nonnegative
+int32 values within any confirmed session bound. Legacy summaries may check
+elapsed time against both original UTC endpoints. This does not establish new
+time metrics or a chronology. Keep zero distinct from missing or invalid data.
+Report discrepancies between light + deep + REM and original sleep seconds exactly,
+without adjusting either total. Awake and positive unmeasured seconds stay separate.
+No WASO, stage percentage, analysis, export, or database change follows from these totals.
 
-Exploratory statistics require at least 14 valid metric pairs, no extra span gate. Canonical proposal
-requires at least 42 strong-eligible device-pair nights, span delta at least 41 days (six calendar
-weeks), no known method break and passed stability; coverage/max gaps remain reported, without invented
-automatic coverage percentage. Account strong count is always zero/canonical false, including at 42+.
-Garmin remains default until separately reviewed versioned rule.
+### Independent sleep sources and R05 archive
 
-Statistics retain N, bias, MAE, RMSE, sample SD, Bland–Altman limits `bias ± 1.96 * SD`, Type-7 robust
-0.025/0.975 quantiles, correlation and Lin CCC. Tukey outlier sensitivity uses 1.5*IQR, not automatic
-deletion. Stability splits ordered pairs at `n//2`; each half needs two nights, robust intervals must
-overlap and both half biases lie in full robust limits. N/correlation alone cannot switch source. Frozen
-pairing/projection/run/report versions and input hashes persist.
+Sleep, Overview, Statistics and assistant exports retain separate Garmin and Google observations.
+A night uses the wake date in the source's own calendar. One source can supply usable duration
+independently of the other. Duration, stage intervals, naps, timing and score keep separate gates.
+The current timeline, independent source pages and assistant exports have no dependency on a run.
+
+Period Brief v3 and its text renderer use the Statistics sleep reader for each source over the
+requested period (at most 366 days, otherwise an explicit limit state). Each sleep coverage entry
+retains the exact selected source ID, eligible night count, mean duration in seconds, exclusions
+and latest eligible wake date. Selection options keep exclusions by source ID, including nap-only
+nights. Without usable values, an unresolved selection or incomplete search keeps the overall sleep
+state unknown even when Garmin has confirmed an empty period. Provider-wide sync remains separate.
+The Garmin baseline keeps its own 180-day cap. A Google-only period can contain sleep evidence
+without any Garmin baseline. The packet hash covers these per-source observations.
+The former Agreement groups, thresholds, claims and notes have been retired.
+
+R05 is historical only. The archive validates successful runs, including superseded ones, against
+their frozen input, manifest hashes, child rows and coverage. A corrupt run stays unavailable
+without hiding other entries. A stored difference is Google minus Garmin. Stored cohorts retain
+their original attribution, manual edits and uncertainty. No pairing, statistics, replay, new
+publication, live synchronization lookup or primary-source selection runs during archive reads.
+See [Owner Operations](OWNER_OPERATIONS.md#sleep-archive) for access and recovery.
+
+The former exploratory threshold was 14 eligible pairs. No active reader proposes or applies a
+source switch. Any future change still requires a separately reviewed versioned rule, at least
+42 eligible physical-device nights spanning at least 41 days, no known method break and passed
+stability with coverage and gaps disclosed. Manual Google edits, family aggregates and uncertain
+account observations never qualify. A count or correlation alone cannot change the existing
+Garmin default. Historical stability required two observations per half, overlapping robust
+intervals and both half biases inside the full robust limits.
 
 | Version | Where used | Preserves | Limitations |
 | --- | --- | --- | --- |
@@ -718,12 +1146,8 @@ pairing/projection/run/report versions and input hashes persist.
 | `r05-03-sleep-agreement-run-v1` | Persisted run | Frozen pairing/projection | Not live recomputation. |
 | `r05-03-sleep-agreement-rules-v1` | Run rules | Reproducible manifest | No implicit switch. |
 | `r05-03-sleep-statistics-contract-v1` | Statistics boundary | Run/statistics compatibility | Source-specific eligibility. |
-| `r05-04-sleep-agreement-v1` | Agreement contract | Statistics packet | Exploratory/strong gates distinct. |
-| `r05-04-sleep-agreement-rules-v1` | Statistics rules | Exact methods | No accuracy/causal claim. |
-| `r05-04-sleep-agreement-statistics-v1` | Algorithm | Bias/error/association | Not score equivalence. |
-| `r05-04-stability-overlap-v1` | Stability | Half-distribution overlap | Not N alone. |
-| `r05-05-sleep-agreement-report-v1` | Report | Frozen drill-down/gates | Not canonical mutation. |
-| `r05-06-sleep-agreement-build-v1` | CLI build | Build/run identity | Explicit acquisition-independent command. |
+| `sleep-agreement-archive-v1` | Archived runs | Windows, versions, counts, supersession | Validated successful snapshots only. |
+| `r05-05-sleep-agreement-report-v1` | Retained night detail | Stored observations, coverage, exclusions | No aggregate report. |
 
 <a id="steps"></a>
 <a id="garmin-steps"></a>
@@ -853,7 +1277,13 @@ availability is `available | missing | null | zero | invalid | not_computable | 
 counts/exclusions. Sleep duration does not imply score/stages/naps.
 
 Average/maximum/sample Stress and daily/trailing-seven-day/sample SpO2 are distinct:
-`stress_daily_average=avgStressLevel`, `stress_daily_maximum=maxStressLevel`, `stress_sample`;
+`stress_daily_average=avgStressLevel`, `stress_daily_maximum=maxStressLevel`, `stress_sample`.
+The scalar series accepts [Garmin stress samples](https://www.garmin.com/en-US/garmin-technology/health-science/stress-tracking/)
+in 0–100 inclusive. Values outside this range remain in frozen evidence but are not
+computable readings (`stress_sample_out_of_range`). This applies at read time to prior
+samples too. Daily aggregates retain their own rules.
+
+SpO2 mappings are
 `spo2_daily_average=averageSpO2`, `spo2_trailing_7d_average=lastSevenDaysAvgSpO2`, `spo2_sample`. No
 substitution. Scalar series bounds: 400 calendar days/2000 candidates before selection. Type-7
 interpolation uses `h=1+(n-1)*p`; personal midrank is `100*(less+0.5*equal)/n` (minimum 5 usable). Trend
@@ -879,6 +1309,17 @@ official values/counts. Counts/types include valid saved sessions; tennis exactl
 duration independently eligible; cycling exactly `cycling`, distance independently eligible. Proven
 complete empty coverage can yield count 0/types {}, not missing duration/distance zero. Observed records
 on confirmed-empty days retain contradictory coverage.
+
+The loopback-only Statistics view at `/statistics/patterns` reads a separate, optional
+Owner-generated report from `reports/patterns/YYYY-MM-DD.md` in the current profile.
+The date is the inclusive cutoff. One snapshot per date, latest by date unless a
+specific `through` date was requested. Never substitute another report on error.
+UTF-8 up to 128 KiB, first line `<!-- healthcheck-patterns-v1 YYYY-MM-DD -->`,
+final line `<!-- /healthcheck-patterns-v1 -->`. Supported presentation includes
+headings, bold text, bullets and simple pipe tables with a separator row.
+Render text escaped. No embedded content, remote reads, writes or recomputation.
+The report is an exploratory summary outside the measurement and evidence contracts.
+Profile backup includes the regular files. An older application can ignore them.
 
 ### Stress adapters
 
@@ -987,7 +1428,7 @@ an explanation of wellbeing.
 | `r03-03-v1` | Lag rules | Pair/sample gates | No best-lag causal claim. |
 | `source-period-summary-v1` | 7/30 summary | Source-specific reducers | Sleep selection is an optional metric override. |
 | `source-period-summary-v2` | Annual summary | trailing365/YTD/calendar_year, period_type/read_limits | Same reducers, at most 366 days; not arbitrary all-history. |
-| `period-brief-v2` | Period Brief | Shared calculation packets | Baseline capped to trailing 180 days with explicit reason. |
+| `period-brief-v3` | Period Brief | Independent sleep source dates and coverage | Baseline capped to trailing 180 days with explicit reason. |
 | `saved-sleep-analysis-inputs-v1` | Analysis input | Partitioned night evidence | Not full history. |
 | `saved-context-next-sleep-v1` | Pooled timed Context | First-night descriptive comparison | Reference exposure unknown. |
 | `saved-context-next-sleep-v2` | Selected revisions | Explicit chosen set/other context | Not inferred complete category. |
@@ -1056,7 +1497,8 @@ and remain keyboard accessible without JS.
 | `/` | 307 to `/brief`; any root query goes to `/weight` preserving exact query string. |
 | `/brief` | Overview; Weight/Activity requested dates versus disclosed completed Moscow window. |
 | `/weight` | Weight/composition table/chart with method separation. |
-| `/sleep`, `/agreement` | Source-separated 7/30 timeline/selected night; secondary exploratory comparison. |
+| `/sleep` | Source-separated 7/30 timeline and selected night. Legacy comparison links show the timeline. |
+| `/api/agreement/archive`, `/api/agreement/report/{run_id}/nights` | Read-only local historical runs and saved nights. The former aggregate endpoint returns 410. |
 | `/statistics` | 7/30, trailing365, YTD/calendar year; Garmin Steps-only `steps_period=all_time`; Google Steps 7/30. |
 | `/statistics/sessions`, `/garmin/session` | Exact source/window sessions and saved session detail. |
 | `/garmin#activity-journal`, `/garmin#training-recovery` | Five recent sessions/history/A-B and native Training/series/lag views. |
@@ -1069,7 +1511,7 @@ and remain keyboard accessible without JS.
 | `/api/import-events/{event_id}/reprocess` | Explicit retained-photo reprocessing POST. |
 | `/api/imports/saved-sleep`, `/api/imports/saved-rhr` | Bounded saved latest observations. |
 | `/api/analysis-export/sources`, `/api/analysis-export` | Source GET, explicit bounded download POST. |
-| `/healthz`, `/login`, `/logout` | Health and home-server authentication; listener separation in 3.2. |
+| `/healthz`, `/login`, `/logout` | UI liveness and home-server authentication (3.2). |
 
 Overview detail `period_at` pins an aware selected instant: original civil date anchors rolling
 controls, Moscow date completed days, while evaluation stays current. Source changes/Back/Reload
@@ -1232,7 +1674,17 @@ Hash binds all indices. All other domains remain identical to detailed, not trun
 <a id="assistant-mcp"></a>
 ### Assistant, MCP and report delivery
 
-Local assistant request is only end_date/days 7|30. Trusted operator binding fixes physical
+Local assistant requests accept only `end_date` and integer `days` (1, 7 or 30). For 1, the end
+date must equal the previous civil date in the operator's evaluation zone at the single read
+clock. Reject other dates before profile access. Both bounds equal that date, even across
+daylight saving changes. The internal single-day path shares the same snapshot and reducers.
+Sleep uses each source's wake date, Activity uses its persisted local date and current Context
+uses local interval overlap. Original endpoints can cross midnight. Missing dates stay empty.
+Keep both providers' observed Steps separate with unknown finality. The daily digest includes
+available RHR stream refresh chronology separately from observation age and snapshot provenance.
+Public Sleep, Activity, combined and Google Steps export windows remain 7/30.
+
+Trusted operator binding fixes physical
 profile/classification/code/dependency/interpreter/schema/evaluation zone/ exact sources. Preflight
 rechecks compatibility, not authentication. It fixes compact observed semantics, including bound Google
 Steps, without auto-choice or retry. Complete packet freezes before sampled digest (at most 3
@@ -1242,7 +1694,7 @@ stdout is refusal, not evidence.
 
 | Version | Where used | Preserves | Limitations |
 | --- | --- | --- | --- |
-| `health-assistant-period-read-v1` | Bound local reader | Fixed-profile 7/30 snapshot | No transport/startup/provider call. |
+| `health-assistant-period-read-v1` | Bound local reader | Fixed-profile yesterday or 7/30 snapshot | No transport/startup/provider call. |
 | `health-assistant-period-output-v1` | Framed output | Complete packet/digest integrity | Complete serialization is not complete collection. |
 | `health-assistant-period-mcp-v1` | Bound MCP result | Complete packet plus validated frame | Entire wire cap includes duplicated text/structure. |
 | `health-weekly-digest-v2` | Weekly adapter | Compact packet including Weight/text/hash | Explicit Sunday seven-date read; no scheduler in adapter. |
@@ -1251,13 +1703,19 @@ stdout is refusal, not evidence.
 | --- | --- | --- | --- | --- |
 | Default | get_period_evidence(start,end,domains) | Weight/current Context only | 1–90 dates | Trusted startup profile/kind/zone/rows/cadence; Owner gateway required. |
 | Optional weekly config | get_weekly_digest_evidence(week_end) | Configured compact combined/Weight | Seven dates ending explicit Sunday | Python config exact sources/view; same authenticated gateway. |
-| assistant_period / --assistant-binding | read_assistant_period(end_date,days) | Bound source domains/full packet/frame | 7/30 | Exclusive of legacy/weekly tools; binding cannot be overridden by request/startup profile flags. |
+| assistant_period / --assistant-binding | read_assistant_period(end_date,days) | Bound source domains/full packet/frame | Yesterday or 7/30 | Exclusive of legacy/weekly tools. Requests and startup profile flags cannot override the binding. |
 
 MCP loopback `/mcp` is stateless Streamable HTTP JSON initialize/ping/notifications/ tools/list/call,
 protocol 2025-06-18. First initialize may omit header; subsequent POST requires MCP-Protocol-Version.
-GET/DELETE 405, no batches/SSE/session store. Body cap 8 KiB; one read at a time, overlap 429
-evidence_busy. Entire serialized HTTP result including text/structuredContent/escaping is 2 MiB;
-oversize refuses, never splits/digest-only succeeds. Host localhost/127.0.0.1; Origin absent for server
+GET/DELETE 405, no batches/SSE/session store. Request body cap 8 KiB. One read at a time, overlap 429
+evidence_busy. The serialized UTF-8 HTTP response body is limited to 2 MiB by default, including
+legacy and weekly results and tool errors. Only a successful bound `read_assistant_period` call
+allows up to 7 MiB. Its packet stays within 2 MiB and its digest within 64 KiB. The complete payload
+appears once in `structuredContent` and once as JSON in `content[0].text`. Compact JSON already escapes
+control characters and preserves UTF-8, so quoting it for text adds at most one byte per byte of
+payload. Three times the packet and digest budgets leaves room for the frame, version, JSON-RPC
+wrapper and request id. The final check measures the actual body and rejects overflow in full.
+Host localhost/127.0.0.1. Origin absent for server
 clients or exact configured allowlist. No access/content logs/forwarded trust; no-store responses.
 
 Both Owner kinds require HEALTHCHECK_MCP_GATEWAY_TOKEN, at least 32 non-whitespace ASCII characters,

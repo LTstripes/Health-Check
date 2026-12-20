@@ -1,12 +1,10 @@
-"""Synthetic saved-store and HTTP entry points for the Sunday preview."""
+"""Synthetic saved-store, frozen renderer and MCP checks for the weekly digest."""
 
 import hashlib
-import os
 from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
-from pathlib import Path
 from types import MappingProxyType
 from zoneinfo import ZoneInfo
 
@@ -18,12 +16,9 @@ from healthcheck import combined_evidence, combined_movement
 from healthcheck import weekly_digest as weekly
 from healthcheck.chat_evidence import EvidenceError, _json
 from healthcheck.chat_evidence_mcp import MCPConfig, create_app
-from healthcheck.config import Settings
 from healthcheck.db.engine import session_scope
 from healthcheck.db.models import GarminRecordMetric, GoogleRecordMetric
 from healthcheck.google.storage import ContentAddressedGooglePayloadStore
-from healthcheck.web.ui_app import create_ui_app
-from healthcheck.web.weekly_preview import weekly_preview_presentation
 from test_chat_evidence_mcp import HEADERS, rpc
 from test_combined_evidence import (
     _seed_completed_steps,
@@ -55,7 +50,7 @@ def read(profile, **kwargs):
         evaluated_at_utc=kwargs.pop("clock", CLOCK), **kwargs)
 
 
-def presentation_checked(packet):
+def assert_frozen_render(packet):
     before = deepcopy(packet)
     encoded = weekly.encode_weekly_digest(packet)
     text = weekly.render_weekly_digest(packet)
@@ -67,13 +62,11 @@ def presentation_checked(packet):
             return tuple(freeze(item) for item in value)
         return value
 
-    result = weekly_preview_presentation(freeze(packet))
-    assert result == weekly_preview_presentation(packet)
+    assert weekly.render_weekly_digest(freeze(packet)) == text
     assert packet == before
     assert weekly.encode_weekly_digest(packet) == encoded
     assert weekly.render_weekly_digest(packet) == text == packet["text"]
     assert packet["digest_hash"] == before["digest_hash"]
-    return result
 
 
 def seed_google(profile, value="0"):
@@ -83,7 +76,7 @@ def seed_google(profile, value="0"):
         return saved.source.id
 
 
-def test_weight_reaches_weekly_packet_text_and_presentation_with_provenance(profile):
+def test_weight_reaches_weekly_packet_and_text_with_provenance(profile):
     _seed_movement(profile)
     packet = read(profile)
     weight = packet["evidence"]["sections"]["weight"]
@@ -103,7 +96,7 @@ def test_weight_reaches_weekly_packet_text_and_presentation_with_provenance(prof
     assert "дневная медиана" in packet["text"]
     assert "Даты без измерений не заполнены; темп изменения за неделю не рассчитывался." in (
         packet["text"])
-    assert any("80 кг" in text for text in presentation_checked(packet)["facts"])
+    assert_frozen_render(packet)
 
 
 def test_weight_missing_is_disclosed_without_zero_or_carry_forward(profile):
@@ -115,7 +108,7 @@ def test_weight_missing_is_disclosed_without_zero_or_carry_forward(profile):
     assert "это не нулевой вес" in packet["text"]
     assert "80 кг" not in packet["text"]
     assert "0 кг" not in packet["text"]
-    assert any("это не нулевой вес" in text for text in presentation_checked(packet)["gaps"])
+    assert_frozen_render(packet)
 
 
 def test_weight_limit_rejects_entire_weekly_read(profile, monkeypatch):
@@ -134,7 +127,7 @@ def test_legacy_weekly_packet_without_weight_remains_renderable(profile):
     legacy["evidence"]["sections"].pop("weight")
     legacy["text"] = weekly.render_weekly_digest(legacy)
     assert "Вес:" not in legacy["text"]
-    assert not any("Вес:" in text for text in weekly_preview_presentation(legacy)["gaps"])
+    assert_frozen_render(legacy)
 
 
 def test_one_snapshot_exact_sources_frozen_renderer_hash_readonly(profile, monkeypatch):
@@ -175,8 +168,7 @@ def test_one_snapshot_exact_sources_frozen_renderer_hash_readonly(profile, monke
     assert "итог предварительный" in packet["text"]
     assert "1 из 7 дат" in packet["text"]
     assert "0 шагов" in packet["text"] and "123 шагов" in packet["text"]
-    shown = presentation_checked(packet)
-    assert any("0 шагов" in fact for fact in shown["facts"])
+    assert_frozen_render(packet)
 
 
 def test_reuses_activity_reducers_invalid_field_does_not_remove_session(profile):
@@ -201,8 +193,8 @@ def test_empty_week_is_unknown_not_no_activity_or_zero_steps(profile):
     assert "нет" in packet["text"]
     assert "пригодной длительности" in packet["text"]
     assert packet["comparison"]["state"] == "not_performed"
-    shown = presentation_checked(packet)
-    assert not shown["facts"] and shown["gaps"]
+    assert "надёжного количества записей за период нет" in packet["text"]
+    assert_frozen_render(packet)
 
 
 def test_completed_steps_excludes_unfinished_sunday(profile):
@@ -215,8 +207,7 @@ def test_completed_steps_excludes_unfinished_sunday(profile):
     assert steps["excluded_uncompleted_day_count"] == 1
     assert all(str(cell["calendar_date"]) != str(END) for cell in steps["cells"])
     assert "1 из 6 дат" in packet["text"]
-    assert any("Незавершённые даты исключены" in fact
-               for fact in presentation_checked(packet)["facts"])
+    assert "Незавершённые даты исключены" in packet["text"]
 
 
 @pytest.mark.parametrize("offset", [timedelta(minutes=1), timedelta(days=2)])
@@ -225,8 +216,7 @@ def test_late_read_uses_actual_clock_never_sunday_time_travel(profile, offset):
     assert packet["period"]["late_read"] is True
     assert packet["period"]["as_of"] == (CLOCK + offset).astimezone(weekly.MOSCOW).isoformat()
     assert "не восстановление на 20:00" in packet["text"]
-    assert any("не восстановление на 20:00" in notice
-               for notice in presentation_checked(packet)["notices"])
+    assert_frozen_render(packet)
     assert packet["period"]["sunday_incomplete"] == (offset < timedelta(days=1))
 
 
@@ -329,40 +319,9 @@ def test_mcp_opt_in_exact_arguments_and_errors(profile, monkeypatch):
             assert "error" in call({"week_end": str(END), extra: "invalid"})
         assert call({"week_end": "2099-02-31"})["result"]["isError"]
         assert call({"week_end": "2099-01-02"})["result"]["isError"]
-
-
-def test_overview_opt_in_card_and_no_new_route(profile, monkeypatch):
-    from healthcheck.web import pages
-    class Clock(datetime):
-        @classmethod
-        def now(cls, tz=None):
-            return CLOCK.astimezone(tz)
-    monkeypatch.setattr(pages, "datetime", Clock)
-    settings = Settings(data_dir=profile[0].root)
-    app, _ = create_ui_app(settings)
-    url = "/brief?start_date=2098-12-29&end_date=2099-01-04&weekly_end=2099-01-04"
-    with TestClient(app, base_url="http://127.0.0.1:8120") as http:
-        assert 'data-weekly-preview' not in http.get(url).text
-    app, _ = create_ui_app(settings, weekly_digest=config(profile), profile_kind="synthetic")
-    with TestClient(app, base_url="http://127.0.0.1:8120") as http:
-        response = http.get(url)
-        assert response.status_code == 200
-        assert 'data-weekly-preview' not in response.text
-        assert "Итог недели · preview" not in response.text
-        assert response.context["weekly_digest"]["version"] == weekly.VERSION
-        invalid = http.get(url.replace("weekly_end=2099-01-04", "weekly_end=2099-01-02"))
-        assert "Проверьте дату воскресенья" in invalid.context["weekly_error"]
-        assert 'data-weekly-preview' not in invalid.text
-        # Optional local visual evidence, never a runtime launch or real profile.
-        if target := os.environ.get("HEALTHCHECK_WEEKLY_PREVIEW_DIR"):
-            output = Path(target)
-            output.mkdir(parents=True, exist_ok=True)
-            (output / "overview.html").write_text(response.text, encoding="utf-8")
-
-
-def test_optional_ui_requires_explicit_profile_assertion(profile):
-    with pytest.raises(ValueError, match="explicit_profile_classification_required"):
-        create_ui_app(Settings(data_dir=profile[0].root), weekly_digest=config(profile))
+        monkeypatch.setattr(mcp, "MAX_OUTPUT_BYTES", 128)
+        result = call({"week_end": str(END)})["result"]
+        assert result == mcp._tool_error("output_exceeds_byte_limit")
 
 
 @pytest.mark.parametrize("role", ["nap", "unknown", "collision", "invalid_duration"])
@@ -386,9 +345,7 @@ def test_sleep_accepted_roles_and_duration_gates(profile, role):
     packet = read(profile)
     assert "Сон Google: пригодной длительности основного сна нет" in packet["text"]
     assert packet["evidence"]["sections"]["sleep"]["providers"]["google"]["source_range"]
-    shown = presentation_checked(packet)
-    assert not any(fact.startswith("Сон Google:") for fact in shown["facts"])
-    assert any(gap.startswith("Сон Google:") for gap in shown["gaps"])
+    assert_frozen_render(packet)
 
 
 def test_full_activity_and_google_steps_seven_dates_no_cross_source_sum(profile):
@@ -463,13 +420,11 @@ def test_compact_preserves_every_renderer_input(profile, view):
                 ["source_range"]["series"] == detailed["sections"]["sleep"]
                 ["providers"][provider]["source_range"]["series"])
     assert weekly.render_weekly_digest({**compact, "evidence": detailed}) == compact["text"]
-    assert presentation_checked(compact) == weekly_preview_presentation(
-        {**compact, "evidence": detailed})
+    assert_frozen_render(compact)
 
 
-def test_dense_persisted_sleep_compact_adapter_overview_mcp(profile, monkeypatch):
+def test_dense_persisted_sleep_compact_adapter_mcp(profile, monkeypatch):
     from healthcheck import chat_evidence_mcp as mcp
-    from healthcheck.web import pages
 
     end = _seed_dense_sleep(profile)
     clock = CLOCK + timedelta(days=7)
@@ -501,27 +456,11 @@ def test_dense_persisted_sleep_compact_adapter_overview_mcp(profile, monkeypatch
     eligible = [p for p in points if p["state"] == "value" and p["value"] is not None
                 and not p["role_uncertain"]]
     assert len(eligible) == 7
-    assert any("7 из 7 ночей" in fact for fact in presentation_checked(packet)["facts"])
+    assert "Сон Google: пригодная длительность за 7 из 7 ночей" in packet["text"]
     assert {str(p["wake_date"]) for p in eligible} == {
         str(end - timedelta(days=i)) for i in range(7)}
 
-    monkeypatch.setattr(pages, "datetime", Clock)
     monkeypatch.setattr(mcp, "datetime", Clock)
-    app, _ = create_ui_app(Settings(data_dir=profile[0].root),
-                           weekly_digest=cfg, profile_kind="synthetic")
-    url = f"/brief?start_date={end - timedelta(days=6)}&end_date={end}&weekly_end={end}"
-    with TestClient(app, base_url="http://127.0.0.1:8120") as http:
-        response = http.get(url)
-        assert response.status_code == 200
-        assert 'data-weekly-preview' not in response.text
-        overview = response.context["weekly_digest"]
-        assert overview["evidence"]["sections"] == packet["evidence"]["sections"]
-        assert overview["period"] == packet["period"]
-        assert overview["text"] == packet["text"]
-        if target := os.environ.get("HEALTHCHECK_WEEKLY_PREVIEW_DIR"):
-            output = Path(target)
-            output.mkdir(parents=True, exist_ok=True)
-            (output / "dense-overview.html").write_text(response.text, encoding="utf-8")
     with TestClient(create_app(MCPConfig(profile[0].root, "synthetic",
                     ZoneInfo("Europe/Moscow"), weekly_digest=cfg)),
                     base_url="http://127.0.0.1", headers=HEADERS) as http:
@@ -534,36 +473,8 @@ def test_dense_persisted_sleep_compact_adapter_overview_mcp(profile, monkeypatch
         assert result["content"][0]["text"] == packet["text"]
 
 
-@pytest.mark.parametrize("reason, expected", [
-    ("output_exceeds_byte_limit", "превышает допустимый размер"),
-    ("selected_source_unavailable", "выбранный источник недоступен"),
-    ("evidence_read_failed", "попробуйте повторить чтение позже"),
-    ("weekly_end_must_be_sunday", "Проверьте дату воскресенья"),
-    ("future_week_not_available", "Проверьте дату воскресенья"),
-])
-def test_overview_weekly_failure_reason_is_truthful(profile, monkeypatch, reason, expected):
-    from healthcheck.web import pages
-
-    def failed(**kwargs):
-        raise EvidenceError(reason)
-
-    monkeypatch.setattr(pages, "get_weekly_digest_evidence", failed)
-    app, _ = create_ui_app(Settings(data_dir=profile[0].root),
-                           weekly_digest=config(profile), profile_kind="synthetic")
-    with TestClient(app, base_url="http://127.0.0.1:8120") as http:
-        response = http.get("/brief?weekly_end=2099-01-04")
-        assert response.status_code == 200
-        assert expected in response.context["weekly_error"]
-        assert 'data-weekly-preview' not in response.text
-        assert '<pre style="white-space:pre-wrap' not in response.text
-        if reason == "output_exceeds_byte_limit":
-            assert "Проверьте дату" not in response.text
-            if target := os.environ.get("HEALTHCHECK_WEEKLY_PREVIEW_DIR"):
-                (Path(target) / "budget-fallback.html").write_text(response.text, encoding="utf-8")
-
-
 @pytest.mark.parametrize("scenario", ["activity_incomplete", "activity_zero", "uncertain_role"])
-def test_presentation_reuses_guarded_facts_from_frozen_packet(profile, monkeypatch, scenario):
+def test_renderer_reuses_guarded_facts_from_frozen_packet(profile, monkeypatch, scenario):
     packet = read(profile)
     sections = packet["evidence"]["sections"]
     count = sections["activity"]["providers"]["garmin"]["metrics"]["activity_session_count"]
@@ -582,49 +493,30 @@ def test_presentation_reuses_guarded_facts_from_frozen_packet(profile, monkeypat
     packet["digest_hash"] = hashlib.sha256(_json(packet).encode()).hexdigest()
 
     def forbidden(*args, **kwargs):
-        pytest.fail("presentation must not read evidence")
+        pytest.fail("renderer must not read evidence")
 
     monkeypatch.setattr(weekly, "read_combined_evidence", forbidden)
-    shown = presentation_checked(packet)
+    assert_frozen_render(packet)
     if scenario == "activity_incomplete":
-        assert not any(fact.startswith("Занятия Garmin:") for fact in shown["facts"])
-        assert any(gap.startswith("Занятия Garmin:") for gap in shown["gaps"])
+        assert "Занятия Garmin: надёжного количества записей за период нет." in packet["text"]
     elif scenario == "activity_zero":
-        assert any("подтверждённых занятий нет" in fact for fact in shown["facts"])
+        assert "подтверждённых занятий нет" in packet["text"]
     else:
-        assert not any(fact.startswith("Сон ") for fact in shown["facts"])
-    from healthcheck.web import pages
-    assert pages.templates.env.globals["weekly_preview_presentation"] is weekly_preview_presentation
+        for provider in ("Garmin", "Google"):
+            assert f"Сон {provider}: пригодной длительности основного сна нет" in packet["text"]
 
 
 @pytest.mark.parametrize("offset", [0, 7])
-def test_weekly_empty_and_zero_route_production_presentation(profile, monkeypatch, offset):
-    from healthcheck.web import pages
-
+def test_weekly_empty_and_zero_steps_by_source(profile, offset):
     steps = _seed_movement(profile)
     google = seed_google(profile, "0")
     cfg = config(profile, steps_garmin_source_id=steps, steps_google_source_id=google)
     clock, end = CLOCK + timedelta(days=offset), END + timedelta(days=offset)
-
-    class Clock(datetime):
-        @classmethod
-        def now(cls, tz=None):
-            return clock.astimezone(tz)
-
-    monkeypatch.setattr(pages, "datetime", Clock)
-    app, _ = create_ui_app(Settings(data_dir=profile[0].root),
-                           weekly_digest=cfg, profile_kind="synthetic")
-    with TestClient(app, base_url="http://127.0.0.1:8120") as http:
-        response = http.get(f"/brief?start_date={end - timedelta(days=6)}"
-                            f"&end_date={end}&weekly_end={end}")
-    assert response.status_code == 200
-    shown = presentation_checked(response.context["weekly_digest"])
-    if offset:
-        assert not shown["facts"]
-    else:
-        assert any("0 шагов" in fact for fact in shown["facts"])
-    if target := os.environ.get("HEALTHCHECK_WEEKLY_PREVIEW_DIR"):
-        output = Path(target)
-        output.mkdir(parents=True, exist_ok=True)
-        (output / f"weekly-{'empty' if offset else 'zero'}.html").write_text(
-            response.text, encoding="utf-8")
+    packet = read(profile, config=cfg, week_end=end, clock=clock)
+    assert_frozen_render(packet)
+    for provider in ("Garmin", "Google"):
+        if offset:
+            assert f"Шаги {provider}: пригодных наблюдений нет" in packet["text"]
+        else:
+            assert f"Шаги {provider}: наблюдения за 1 из 7 дат" in packet["text"]
+    assert packet["text"].count("0 шагов.") == (0 if offset else 2)

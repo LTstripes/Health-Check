@@ -23,3 +23,23 @@
 .activity-metric-unit { font-size: .9rem; }
 .activity-metric-hint { margin: 4px 0 0; font-size: .875rem; }
 .activity-session-detail > p { overflow-wrap: anywhere; }
+.activity-session-detail > .activity-breakdown-note { margin-top: 16px; }
+.activity-metric-value, .activity-zones dd { overflow-wrap: anywhere; }
+.activity-zones h3 { margin: 18px 0 8px; font-size: 1rem; }
+.activity-zones dl {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 12px;
+  margin: 0;
+  padding: 12px 16px;
+  background: var(--sunken);
+  border-radius: 8px;
+}
+.activity-zones dt { font-size: .9rem; }
+.activity-zones dd { margin: 4px 0 0; font-size: 1.15rem; font-variant-numeric: tabular-nums; }
+.activity-zones dd .muted { font-size: .9rem; }
+@media (max-width: 800px) {
+  .activity-zones dl { grid-template-columns: 1fr; gap: 8px; }
+  .activity-zones dl > div { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+  .activity-zones dd { margin: 0; text-align: right; }
+}

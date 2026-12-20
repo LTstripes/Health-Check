@@ -82,8 +82,7 @@ is historical/scope-specific, not the default for a code-only switch.
 
 This is an optional deployment decision, not an automatic upgrade to Stable.
 Default `scripts/start.ps1` remains the loopback launcher. Use the CLI below for
-the protected mode; do not change its Host/Origin checks or expose the ingest app
-as a dashboard. The governing security contract is
+the protected mode and keep the Host/Origin checks. The governing security contract is
 [Architecture](ARCHITECTURE.md#home-server).
 
 Before real deployment, explicitly approve the selected existing profile/code,
@@ -288,19 +287,14 @@ Do not implement by switching branches in `main`. Never place real Owner health 
 <a id="machine-layout--workspace-lifecycle-and-cleanup"></a>
 ### Workspace lifecycle and cleanup
 
-Task workspaces are disposable after delivery. The historical #256 deployment used Windows Scheduled Task `Health-Check workspace cleanup`:
-
-- runs **daily at 12:00 local time** with `StartWhenAvailable` and `IgnoreNew`;
-- uses `-Apply -RetentionDays 7`;
-- writes the latest bounded sanitized report to `D:\HealthCheck\ops\workspace-cleanup-latest.json`;
-- considers only immediate task children under the four canonical `workspaces\<client>` roots;
-- used the then-accepted Git, age, process and private-material guards.
-
-This source description is not a live task read-back or authorization to register/enable it. The current source adds the [managed lifecycle contract](#workspace-lifecycle): only explicitly completed enrolled standalone clones may reach fetch and recoverable retirement. Retention is at least seven days since both completion and file/commit activity. Active, paused, legacy/unknown claims and all shared worktrees are preserved. Installing the matching helper/janitor pair and any scheduler change require separate acceptance; historical Apply is superseded and refused by current v2.
-
-The janitor must never treat `main`, `stable`, `uat`, `ops` or a path outside the four approved workspace roots as a cleanup root. Unknown, active, young, wrong-origin or otherwise ambiguous task directories are preserved.
-
-Do not manually drag active Git worktrees between roots. Let an active task finish in its assigned location, then let the janitor retire it or recreate it safely.
+For managed tasks follow the [lifecycle protocol](#workspace-lifecycle).
+Never move active Git worktrees between roots. Only eligible completed clones
+under the four approved client roots can enter [recoverable retirement](#workspace-retirement).
+For the `Health-Check-workspace-retirement` task see the
+[scheduler and rollback procedure](#workspace-retirement--acceptance-and-activation-plan).
+Check live state before any separately authorized installation or schedule change.
+The [old #256 schedule](https://github.com/LTstripes/Health-Check/blob/a3b1b0d5fa14424b796a7ac23ad6f043fd1ed12d/docs/OWNER_OPERATIONS.md#L290-L298)
+is historical. Current code refuses `-Apply`.
 
 <a id="machine-layout--legacy-locations-and-path-changes"></a>
 ### Legacy locations and path changes
@@ -480,6 +474,33 @@ Protected filesystem publication, retention and clean disaster recovery are docu
 [Off-site backup v1](#offsite-backup). Format v1 remains ZIP64-compatible and accepts a
 maximum expanded size of 16 GiB per member and 20 GiB total. Backup creation checks the
 staged SQLite-consistent file sizes against these bounds before writing the ZIP.
+
+<a id="sleep-archive"></a>
+### Reading archived sleep observations
+
+Use the existing local UI address and normal access controls. The protected home dashboard
+requires sign-in. Open `GET /api/agreement/archive` and follow the selected entry's
+`drilldown_url` to `GET /api/agreement/report/{run_id}/nights`. The optional filters are
+`wake_date=YYYY-MM-DD` and `metric_code`. The response retains the run's original versions,
+source observations, eligibility and differences. Coverage and exclusions describe the whole
+run. A superseded run remains readable. A missing run returns 404 and failed integrity
+validation returns 409. Preserve the original backup if an entry is damaged.
+
+The research page and build command have been retired. The former aggregate endpoint
+`GET /api/agreement/report` returns HTTP 410 with the archive path. Historical aggregate JSON
+was calculated on demand using stored inputs and the then-current sync metadata. Keep any
+previously exported reports for the exact original presentation.
+
+To inspect the old presentation, use an isolated checkout at
+[`5039b1f8`](https://github.com/LTstripes/Health-Check/tree/5039b1f8ae5b6b63bac5fc913295ee3ff4c1464b)
+and a compatible backup from that version. Verify the backup and restore to a fresh external
+directory as described above. Use only that disposable copy, offline and without provider
+credentials or scheduled jobs. In the isolated checkout run
+`uv run --locked healthcheck serve --app ui --ui-mode loopback --port 18120 --data-dir <copy>`
+on a free local port. Read `/api/agreement/report?run_id=<id>` there and stop the process when
+finished. This recalculates the former presentation and can differ from any original export.
+Keep the current profile and prior reports untouched. A code rollback uses a revert and requires
+no database migration.
 
 ### Packaging an exclusively owned closed snapshot
 
@@ -757,6 +778,17 @@ Under the established-runtime overlap lock the command runs:
 3. Normal Google refresh, using default production streams/list semantics unless optional CLI stream/query overrides select this layer.
 4. Fixed sleep-only Google refresh with `query_mode=reconcile` and `dataSourceFamily=google-wearables`, maintaining the R05 exploratory sleep layer.
 
+After the selected streams, optional Steps and freshness evaluation, a configured
+Garmin Personal key enables one [Fitness Age update](ARCHITECTURE.md#garmin-personal-fitness-age-541-667).
+An explicit `--date` other than today in Moscow skips it. In reports v1–v3,
+`garmin_fitness_age.status` is `updated`, `unchanged` or `failed` and is omitted on skip.
+A failed update preserves the previous snapshot and the main refresh result.
+
+The [Steps pilot](ARCHITECTURE.md#garmin-personal-steps-in-test-667-stage-3a),
+[HRV, heart rate and Body Battery pilot](ARCHITECTURE.md#garmin-personal-hrv-heart-rate-and-body-battery-in-test-667-stage-3b)
+and [separate SpO₂ pilot](ARCHITECTURE.md#separate-spo2-pilot-in-test-667)
+use a Test profile and separate commands. They do not switch these streams in Stable.
+
 The combined run prepares SQLite and checks all foreign keys once under the profile lock before
 contacting providers. Its collectors share the database engine and keep their own transactions.
 Each successful Steps date commits its observation and cursor together, so a later retry can
@@ -1000,7 +1032,7 @@ present. Without that option, the configured-provider behavior is unchanged. Mal
 unreadable or oversized sidecars fail with a fixed safe reason before photo persistence;
 Owner-profile conflicts fail closed before confirmation.
 
-Work should pass arguments as separate process arguments, make one invocation for one attachment and use only the returned status. It must not scan a folder, retry a review result, confirm through SQL, or require the openScale webhook. The screenshot attachment itself is not rewritten.
+Work should pass arguments as separate process arguments, make one invocation for one attachment and use only the returned status. It must not scan a folder, retry a review result, or confirm through SQL. The screenshot attachment itself is not rewritten.
 
 
 <a id="screenshot-result"></a>
@@ -1049,9 +1081,20 @@ Before enabling the Work handoff against Stable, the Owner/Integrator gate remai
 Until this live gate is completed, ChatGPT Work-to-Stable is `UNVERIFIED`; synthetic tests do not claim Owner UAT or Integrator acceptance.
 
 <a id="screenshot-result--historical-153-context"></a>
-### Historical #153 context
+### Retired openScale receiver
 
-#153 (openScale-sync webhook numeric `userId` compatibility) was closed by the Owner as not planned: screenshot ingestion is the accepted operational Weight path. The historical receiver note (non-empty string `userId`) is retained only as deferred context. This task does not change that contract or implement a webhook fix. The screenshot command is an independent Owner path and must not depend on webhook setup or availability.
+The Owner closed #153 as unplanned. [#671](https://github.com/LTstripes/Health-Check/issues/671)
+retires the separate listener. Xiaomi Home screenshot import with confirmation is the supported
+Weight input. Old `webhook` records, their source metadata and raw artifacts stay in the profile
+and its backups. Keep them when moving or restoring the profile.
+
+For a separately authorized deployment, retain the previous SHA and private configuration for
+rollback. Updating the checkout leaves existing processes running. Check scheduled launches,
+senders, health probes and the former port. If an active consumer appears, stop the rollout
+and reconcile its dependency before stopping the old service. After switching, verify the UI
+and confirm that no former listener remains. Roll back with the previous SHA and matching
+configuration. This retirement requires no data rewrite.
+
 The complete auto-confirm, metadata-origin, correction and provenance contract is in [Architecture](ARCHITECTURE.md#weight). UI rendering success cannot replace the screenshot result/integration gates.
 
 
@@ -1122,10 +1165,10 @@ Owner-selected discussion, never instructions for model tool execution or conten
 for public GitHub/CI logs.
 
 <a id="assistant-period-runner"></a>
-## Local assistant period reading (#507)
+## Local assistant period reading (#507, #669)
 
-For an authorized saved-data question, the assistant chooses only the historical
-end date and supported 7/30-day width. The existing executor supplies a private,
+For an authorized saved-data question, choose yesterday or 7/30 calendar days
+ending on the requested date. The existing executor supplies a private,
 preassigned operator binding; the Owner does not select metrics or download a file.
 The binding names exact profile/code/runtime/schema/source identities and an
 evaluation zone, independently of the question. Verify its accepted candidate and
@@ -1133,8 +1176,20 @@ compatibility evidence before provision; never guess the first saved source or
 reuse a binding against changed code/interpreter/profile. Optional unbound domains
 remain explicitly not requested, not zero or complete account history.
 
-The standalone entry is `python -m healthcheck.assistant_period_read --binding
-<operator-json>` with only `{"end_date":"YYYY-MM-DD","days":7}` (or 30) on stdin.
+For example, on January 3, 2099 in the bound zone, pass
+`{"end_date":"2099-01-02","days":1}` to either local adapter. Other dates
+are refused for a one-day read. For 7 or 30, set `days` to that integer.
+
+- CLI accepts this JSON on stdin via `python -m healthcheck.assistant_period_read --binding <operator-json>`.
+- MCP accepts the same JSON as arguments to `read_assistant_period` on the
+  [bound loopback server](#assistant-period-mcp-setup). Check the complete
+  frame and packet together. Never send credentials as tool arguments.
+
+The [synthetic parity test](../tests/test_assistant_day.py) checks the CLI
+and in-process Streamable HTTP for all three widths. The [client matrix](https://github.com/LTstripes/Health-Check/issues/669)
+tracks separate client verification. For rollback, select the previously
+accepted code SHA with its matching private binding and runtime.
+
 The binding path is supplied by the trusted executor, never interpolated from the
 question. The Python entry `read_assistant_period` returns the complete frozen
 packet and framed digest. Capture stdout completely and validate it with
@@ -1584,7 +1639,7 @@ direct access is **UNVERIFIED**, never CONNECTED.
 Canonical tool/transport and gateway auth requirements are in [Architecture](ARCHITECTURE.md#assistant-mcp). A local synthetic result does not establish a real ChatGPT connection; private connection/auth/revocation remains separately authorized.
 
 <a id="assistant-period-mcp-setup"></a>
-### Connect the bound 7/30-day reader through Secure MCP Tunnel
+### Verify the local bound reader and prepare an optional Secure MCP Tunnel
 
 This is a preparation/runbook, not a live-access receipt. The implementation adds
 one optional adapter of [the existing assistant reader](#assistant-period-runner).
@@ -1595,7 +1650,7 @@ First verify the candidate with synthetic fixtures only, from its isolated check
 
 ```powershell
 $env:HEALTHCHECK_DATA_DIR = "$env:TEMP\hc-period-mcp-synthetic-runtime"
-uv run --locked pytest tests/test_assistant_period_mcp.py tests/test_assistant_period_read.py tests/test_chat_evidence_mcp.py tests/test_weekly_digest.py --basetemp "$env:TEMP\hc-period-mcp-synthetic-pytest"
+uv run --locked pytest tests/test_assistant_day.py tests/test_assistant_period_mcp.py tests/test_assistant_period_read.py tests/test_chat_evidence_mcp.py tests/test_weekly_digest.py --basetemp "$env:TEMP\hc-period-mcp-synthetic-pytest"
 ```
 
 Use fresh external temporary paths; `--basetemp` may remove its prior contents.
@@ -1603,6 +1658,13 @@ These tests exercise the HTTP application in-process, including real synthetic
 saved readers, authorization denial, binding compatibility, complete output and
 revocation by simulated token replacement. They do not establish tunnel/OAuth or
 ChatGPT interoperability. Independent review and exact-candidate CI are separate.
+
+For a large 30-day synthetic response, run
+`tests/test_assistant_period_mcp.py::test_complete_http_matches_one_saved_read_and_preserves_boundaries[30]`.
+The [server limit](ARCHITECTURE.md#assistant-mcp) for this successful call is 7 MiB of UTF-8 HTTP
+body. A gateway or client can impose smaller transfer or display limits. Check that parsing
+`content[0].text` yields exactly `structuredContent` and validate the complete frame and packet.
+Treat a truncated response or display as unavailable evidence.
 
 After the connection phase is explicitly authorized:
 
@@ -1856,16 +1918,16 @@ From the UAT checkout:
 <a id="windows-uat--4-mandatory-windows-fresh-start-smoke-ac-01"></a>
 ### 4. Mandatory Windows fresh-start smoke (AC-01)
 
-From the UAT checkout, choose free loopback ports and pass the external UAT directory explicitly. For a check of both listeners, run:
+From the UAT checkout, choose a free loopback port and pass the external UAT directory explicitly.
 
 ```powershell
-.\scripts\start.ps1 -DataDir $env:HEALTHCHECK_DATA_DIR -Port 8126 -EnableIngest -IngestPort 8127
+.\scripts\start.ps1 -DataDir $env:HEALTHCHECK_DATA_DIR -Port 8126
 ```
 
 Expectations:
 
 - fresh empty runtime migrates cleanly;
-- the UI listens on `127.0.0.1:8126` and the explicitly enabled ingest listener on `127.0.0.1:8127`;
+- the UI listens on `127.0.0.1:8126` with no separate ingest listener;
 - no secrets printed.
 
 **Status rule:** a required Windows fresh-start gate needs actual Windows evidence for its assigned code/profile. Linux/CLI substitutes do not establish that gate; use the active issue, not the old R01 release status.
@@ -1900,15 +1962,11 @@ In another PowerShell window, run the read-only helper:
 .\scripts\uat-smoke.ps1 -UiUrl "http://127.0.0.1:8126"
 ```
 
-If the demo was started with `-EnableIngest -IngestPort 8127`, include both URLs:
+The helper checks UI liveness, dashboard/API reachability and HTTP 404 for a same-origin
+POST to the retired openScale path. It prints only endpoint paths, statuses and sanitized
+readiness results. It never prints response bodies or secrets and never reports AC-01 PASS.
 
-```powershell
-.\scripts\uat-smoke.ps1 -UiUrl "http://127.0.0.1:8126" -IngestUrl "http://127.0.0.1:8127"
-```
-
-The helper prints only endpoint paths, statuses, and sanitized shape/readiness assertions. It checks UI/ingest liveness, dashboard/API reachability, ingest route isolation, and that the UI does not mount the openScale write route. It never prints response bodies or secrets and never reports AC-01 PASS.
-
-Open the populated demo at `http://127.0.0.1:8126/`. If you chose other ports, use those same ports for the smoke check and the browser.
+Open the populated demo at `http://127.0.0.1:8126/`. If you chose a different port, use that port for the smoke check and the browser.
 
 When finished, stop `start.ps1` with `Ctrl+C`, then remove only the dedicated synthetic profile after confirming its path:
 
@@ -1922,12 +1980,12 @@ Remove-Item -LiteralPath $demoDir -Recurse -Force
 Do not run that cleanup against a production or owner-private data directory.
 
 <a id="windows-uat--5-loopback-ui-and-ingest-route-checks"></a>
-### 5. Loopback UI and ingest route checks
+### 5. Loopback UI and retired route checks
 
-- UI `/healthz` reports loopback-ui.
-- Ingest `/healthz` reports ingest.
-- Ingest does not expose dashboard/import/static/settings routes.
-- UI does not expose openScale ingest write surface.
+- UI `/healthz` reports `loopback-ui`.
+- `POST /api/ingest/openscale` with a matching Origin returns 404. A guard rejection (403)
+  does not establish route absence.
+- The former `serve --app ingest` command is rejected before startup.
 
 Record PASS / FAIL with exact URL and status code.
 
@@ -1962,7 +2020,7 @@ Optional private photos on the owner machine only.
 - Keep files under the UAT data dir, never in Git.
 - Record PASS / FAIL / UNVERIFIED.
 
-This procedure supplies reusable Windows/synthetic mechanics. Use the active issue for current acceptance; the original R01 release checklist is [historical](https://github.com/LTstripes/Health-Check/blob/f0706fab605e2800939c3677f900e3621afd4e60/docs/archive/uat/R01_OWNER_UAT.md). Do not activate optional live openScale, provider auth or import just to validate prose. Candidate UAT uses a disposable verified backup/restore clone, never Stable as a test fixture.
+This procedure supplies reusable Windows/synthetic mechanics. Use the active issue for current acceptance; the original R01 release checklist is [historical](https://github.com/LTstripes/Health-Check/blob/f0706fab605e2800939c3677f900e3621afd4e60/docs/archive/uat/R01_OWNER_UAT.md). Do not activate provider auth or import just to validate prose. Candidate UAT uses a disposable verified backup/restore clone, never Stable as a test fixture.
 
 
 <a id="hrv-recovery-operations"></a>
@@ -2055,10 +2113,9 @@ No Owner profile or Stable replay is authorized by this engineering task.
 <a id="workspace-lifecycle--managed-workspace-lifecycle-and-cleanup"></a>
 ## Managed workspace lifecycle and cleanup
 
-Worker enrollment/claim operations below remain format 1. The current source janitor
-uses [recoverable root-container relocation and format 2 retirement](#workspace-retirement);
-its states, recovery and no-Apply contract supersede the historical deletion-specific
-janitor sections below. Existing deleting/deleted tombstones remain protected.
+Worker enrollment and claims use format 1. The janitor uses
+[recoverable relocation and format 2 retirement](#workspace-retirement).
+Existing `deleting` and `deleted` tombstones remain protected.
 
 This is the v1 cooperative protocol used by `scripts/cleanup-workspaces.ps1`
 and its matching native `.fs.cs` file. It adds no service, credentials, ACL or
@@ -2082,7 +2139,7 @@ delivery when no more work is intended. A paused task retains ownership. Complet
 requires the same owner and current ClaimId, a bound clone and a clean, private-free
 snapshot. It is an explicit lifecycle transition, not a timer, PID test, `released`
 string, PR state or a loose completed marker. Publication is proved afresh by the
-janitor; completing a locally committed unpublished branch cannot permit deletion.
+janitor. An unpublished branch remains protected after completion.
 
 `Resume` accepts paused/completed for the same owner and current ClaimId, atomically
 changes generation and ClaimId and clears completion. Save its returned ClaimId.
@@ -2093,10 +2150,10 @@ rejects unbound, paused and completed records. The worker consumer below deliber
 does not expose diagnostic `Check`. There is no v1
 ownership-transfer/adoption operation; use a fresh unique task clone for a new owner.
 
-The lifecycle and janitor use one project mutex through their entire transaction.
-Resume-first invalidates eligibility. Janitor-first commits `deleting` before the
-first unlink, holds the mutex through removal, then commits `deleted`. Resume and
-Create refuse both retired states, including after an interrupted/partial deletion.
+The lifecycle and janitor use one project mutex throughout each transaction.
+See [retirement ordering](#workspace-retirement--object-and-safety-boundary).
+Create and Resume still refuse old `deleting` and `deleted` records even after
+an interrupted deletion.
 An abandoned mutex permits inspection; it never resets ownership or tombstones.
 A busy mutex rejects immediately; callers may retry later without stealing a claim.
 
@@ -2145,33 +2202,17 @@ Tombstones remain outside deleted folders; use a new unique path for new work.
 <a id="lifecycle-records--cleanup-guards-and-operation"></a>
 ### Cleanup guards and operation
 
-Eligibility needs a matched **completed** record, unchanged completion HEAD and
-physical root/GitDir identities, and at least seven days since **both** completion
-and the newest relevant file/commit activity. Resume creates a new completion cycle.
-All existing clean/untracked/ignored/cache, private/runtime, process, origin,
-publication/local-ref and handle-bound deletion guards still apply. No broader
-cache exception or root is introduced. Unknown, active, paused, dirty, unpublished,
-private/runtime, backup/recovery and reparse material is preserved. Stable/Test,
-staging, backups, Ops and unapproved workspaces are outside the allowlist.
+The [worker recipe](DEVELOPMENT_PROCESS.md#worker-checkout-workflow) ends with
+Complete after delivery. Resume starts a new completion cycle. Retirement requires
+an unchanged completion HEAD, the expected origin and all publication/local-ref,
+untracked, ignored-file and cache checks in addition to the
+[v2 eligibility guards](#workspace-retirement--object-and-safety-boundary).
+Keep uncertain records for review. Neither completion nor retirement authorizes
+permanent deletion.
 
-The bounded `workspace-cleanup-latest.json` remains the structural run report. A
-deletion error stops the sweep; its durable deleting record prevents automatic
-Resume/retry. Dry-run does not change lifecycle state, but eligible completed clones
-still fetch local origin tracking refs. No server/DB/process lifecycle is managed.
-
-Rollback before deployment is simply to retain the currently installed version and
-leave all schedules disabled/unregistered. After a separately approved deployment,
-stop future scheduler invocations and preserve records for inspection; never roll
-back to a janitor that ignores managed claims while retaining automatic Apply.
-There is no undelete or automatic retirement reset. This candidate does not authorize
-registration, installation, real Apply, runtime start/stop, DB writes or security changes.
-
-Windows synthetic regressions cover both mutex winners, stale claims, paused tasks,
-malformed/unknown/copied metadata, identity replacement, pending writes, durable
-deleting/deleted states, abandoned mutex, shared worktrees, existing guards and an
-actual eligible synthetic deletion. Fixtures are under an exact harness-owned temp
-root; no Owner/runtime data is used.
-The worker Create/Bind/CheckActive/Pause/Resume/Complete recipe is maintained in [Development](DEVELOPMENT_PROCESS.md#worker-checkout-workflow). Completion is distinct from recoverable retirement, and neither grants permanent-delete authority.
+The [old deletion procedure and its tests](https://github.com/LTstripes/Health-Check/blob/a3b1b0d5fa14424b796a7ac23ad6f043fd1ed12d/docs/OWNER_OPERATIONS.md#L2152-L2180)
+are archived. Use the [current scan limits](#workspace-retirement--cli-and-bounds)
+and [recovery procedure](#workspace-retirement--persistent-states-and-recovery).
 
 
 <a id="workspace-retirement"></a>

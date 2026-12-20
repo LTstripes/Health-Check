@@ -10,7 +10,6 @@ from healthcheck.web.owner_presentation import (
     owner_activity_types,
     owner_duration,
 )
-from healthcheck.web.sleep_comparison import comparison_value
 from healthcheck.web.sleep_view import source_sleep_note, source_sleep_value
 
 
@@ -21,14 +20,6 @@ from healthcheck.web.sleep_view import source_sleep_note, source_sleep_value
 ])
 def test_readable_duration_keeps_zero_subminute_and_half_up(seconds, text):
     assert owner_duration(seconds) == text
-
-
-@pytest.mark.parametrize("seconds,text", [
-    (-0.001, "−<1 мин"), (0, "0 мин"), (0.001, "+<1 мин"),
-    (-90, "−2 мин"), (90, "+2 мин"),
-])
-def test_signed_deltas_keep_sign_even_below_display_minute(seconds, text):
-    assert comparison_value(seconds, "seconds", signed=True) == text
 
 
 @pytest.mark.parametrize("count,text", [

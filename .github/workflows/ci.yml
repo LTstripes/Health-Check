@@ -137,6 +137,7 @@ jobs:
           uv run --locked healthcheck seed-demo
           uv run --locked healthcheck prepare-runtime
           uv run --locked python - <<'PY'
+          import socket
           import subprocess
           import sys
           import time
@@ -144,30 +145,30 @@ jobs:
           from urllib.request import urlopen
 
           command = [sys.executable, "-m", "healthcheck.cli"]
-          servers = []
+          with socket.socket() as sock:
+              sock.bind(("127.0.0.1", 0))
+              port = sock.getsockname()[1]
+          ui_url = f"http://127.0.0.1:{port}"
+          server = subprocess.Popen(command + ["serve", "--app", "ui", "--port", str(port)])
           try:
-              for app, port in (("ui", "8120"), ("ingest", "8121")):
-                  server = subprocess.Popen(command + ["serve", "--app", app, "--port", port])
-                  servers.append(server)
-                  deadline = time.monotonic() + 45
-                  while True:
-                      if server.poll() is not None:
-                          raise RuntimeError(f"{app} exited before becoming ready")
-                      try:
-                          with urlopen(f"http://127.0.0.1:{port}/healthz", timeout=1) as response:
-                              if response.status == 200:
-                                  break
-                      except (URLError, TimeoutError):
-                          pass
-                      if time.monotonic() >= deadline:
-                          raise TimeoutError(f"{app} startup timed out")
-                      time.sleep(0.25)
-              subprocess.run(command + ["smoke", "--ingest-url", "http://127.0.0.1:8121"], check=True)
+              deadline = time.monotonic() + 45
+              while True:
+                  if server.poll() is not None:
+                      raise RuntimeError("UI exited before becoming ready")
+                  try:
+                      with urlopen(ui_url + "/healthz", timeout=1) as response:
+                          if response.status == 200:
+                              break
+                  except (URLError, TimeoutError):
+                      pass
+                  if time.monotonic() >= deadline:
+                      raise TimeoutError("UI startup timed out")
+                  time.sleep(0.25)
+              subprocess.run(command + ["smoke", "--ui-url", ui_url], check=True)
           finally:
-              for server in servers:
-                  if server.poll() is None:
-                      server.terminate()
-                  server.wait(timeout=10)
+              if server.poll() is None:
+                  server.terminate()
+              server.wait(timeout=10)
           PY
 
   checks:

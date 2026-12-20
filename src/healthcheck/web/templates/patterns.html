@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% block title %}Закономерности — Health-Check{% endblock %}
+{% block styles %}<link rel="stylesheet" href="/static/patterns.css">{% endblock %}
+{% macro rich(value) -%}
+  {%- for piece in value.split('**') -%}
+    {%- if loop.index is even -%}<strong>{{ piece }}</strong>{%- else -%}{{ piece }}{%- endif -%}
+  {%- endfor -%}
+{%- endmacro %}
+{% block content %}
+<article class="saved-patterns" aria-label="Закономерности">
+  {% if report.dates %}
+  <form method="get" action="/statistics/patterns">
+    <label>Данные по
+      <select name="through">
+        {% for day in report.dates %}
+        <option value="{{ day }}"{% if day == report.selected %} selected{% endif %}>{{ day|owner_date }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <button type="submit">Открыть отчёт</button>
+    {% if report.selected != report.dates[0] %}<a href="/statistics/patterns">К последнему</a>{% endif %}
+  </form>
+  {% endif %}
+  {% if report.state == 'ok' %}
+    <p class="muted">Сохранённый отчёт по {{ report.selected|owner_date }} включительно. Новые измерения попадут в следующий расчёт.</p>
+    {% for block in report.blocks %}
+      {% if block.kind == 'heading' %}
+        <h2>{{ rich(block.text) }}</h2>
+      {% elif block.kind == 'table' %}
+        <div class="patterns-table" role="region" aria-label="{{ block.rows[0][0] }}" tabindex="0">
+          <table>
+            <thead><tr>{% for cell in block.rows[0] %}<th scope="col">{{ rich(cell) }}</th>{% endfor %}</tr></thead>
+            <tbody>{% for row in block.rows[1:] %}
+              <tr><th scope="row">{{ rich(row[0]) }}</th>{% for cell in row[1:] %}<td>{{ rich(cell) }}</td>{% endfor %}</tr>
+            {% endfor %}</tbody>
+          </table>
+        </div>
+      {% else %}
+        <p>{{ rich(block.text) }}</p>
+      {% endif %}
+    {% endfor %}
+  {% elif report.state == 'empty' %}
+    <h2>Сохранённых отчётов пока нет</h2>
+    <p>После первого расчёта здесь появятся связи между сном, нагрузкой и восстановлением.</p>
+  {% elif report.state == 'invalid' %}
+    <p>Укажи одну дату в формате ГГГГ-ММ-ДД. <a href="/statistics/patterns">К списку отчётов</a></p>
+  {% elif report.state == 'missing' %}
+    <p>На эту дату нет отчёта. <a href="/statistics/patterns">Показать доступные отчёты</a></p>
+  {% else %}
+    <p>Не удалось прочитать отчёт. Проверь сохранённый файл или выбери другую дату.</p>
+  {% endif %}
+</article>
+{% endblock %}

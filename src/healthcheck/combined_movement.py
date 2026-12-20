@@ -131,12 +131,16 @@ GOOGLE_STEPS_SCHEMA = {
 }
 
 
-def read_google_steps(session, source_id, start, end):
+def read_google_steps(session, source_id, start, end, *, assistant_day=False):
     """Exact saved family; inventory/raw bodies never cross the export boundary."""
     from healthcheck.google import steps_read
 
-    result = steps_read.read_saved_steps_window(
-        session, source_id=source_id, start_date=start, end_date=end)
+    if assistant_day and start == end:
+        # Assistant only. Keep the public 7/30 window contract and the same source-wide guards.
+        result = steps_read._read_saved_steps_days(session, days=[start], source_id=source_id)
+    else:
+        result = steps_read.read_saved_steps_window(
+            session, source_id=source_id, start_date=start, end_date=end)
     if not result["search_complete"]:
         raise EvidenceError("google_steps_search_incomplete")
     return {

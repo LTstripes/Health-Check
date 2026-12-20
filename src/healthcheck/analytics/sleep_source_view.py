@@ -329,6 +329,14 @@ def read_source_sleep_range(
         raise ValueError("source sleep wake_date must be a date")
     if type(days) is not int or days not in {7, 30}:
         raise ValueError("source sleep range days must be 7 or 30")
+    return _read_source_sleep_range(
+        session, provider=provider, wake_date=wake_date, days=days, source_id=source_id)
+
+
+def _read_source_sleep_range(
+    session: Session, *, provider: str, wake_date: date, days: int, source_id: str | None,
+) -> dict[str, Any]:
+    """Shared projection for validated ranges and the bound assistant's single wake date."""
     start = wake_date - timedelta(days=days - 1)
     dates = [start + timedelta(days=i) for i in range(days)]
     model, typed, column, loader = (

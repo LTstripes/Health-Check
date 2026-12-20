@@ -50,7 +50,7 @@ Owner UAT scope. Functional, accessibility and security/privacy requirements sti
 The health-domain order is Weight/body composition → Sleep → physical activity
 and fitness → recovery and general wellbeing. It is distinct from the next
 implementation task. Observe sustainable trends/recomposition with algorithm
-boundaries; compare sleep sources honestly; preserve activities and make saved
+boundaries; show Garmin and Google sleep separately; preserve activities and make saved
 session/cycling comparison useful; interpret source recovery metrics without
 inventing a universal score.
 
@@ -95,10 +95,10 @@ are owned by [Architecture](ARCHITECTURE.md#garmin-steps).
 <a id="product-decisions--sources"></a>
 ## Sources
 
-- **Xiaomi Body Composition Scale S400:** the accepted operational path is historical/routine screenshot import; openScale/openScale-sync compatibility remains an optional delivered contract, with #153 closed as not planned.
+- **Xiaomi Body Composition Scale S400:** use Xiaomi Home screenshots for historical and routine imports with confirmation. Existing openScale records retain their provenance and separate composition methods. The webhook is retired ([#671](https://github.com/LTstripes/Health-Check/issues/671)).
 - **Garmin Vivoactive 5 / Garmin Connect:** released ingestion, historical backfill, deterministic analytics and owner dashboard; current collection health still needs source-specific evidence.
 - **Google Health API v4:** released ingestion for sleep and supported health metrics/measurements, with preserved source/device metadata and explicit source-family semantics.
-- **Google wearable / Fitbit evidence:** device-level agreement requires explicit persisted Fitbit/device attribution. Broader wearable-family and account observations are not automatically device evidence.
+- **Google wearable / Fitbit evidence:** device-level attribution requires explicit persisted evidence. Broader wearable-family and account observations are not automatically device evidence.
 - **Free-text context:** Context Capture v0 stores revisioned original text, dates/instants/intervals; the existing desktop portal, primary Comments navigation and city/IANA input are delivered. This is one revisioned note system; direct conversation access is a separate connection decision.
 - **Laboratory documents (#348):** the local PDF plus structured transcription draft intake is integrated, with review/correction, explicit confirmation, revisions and original download. The bounded real-document isolated-copy flow and Owner screen acceptance are complete; generic chat-attachment transport and durable Stable import remain separate. Current receipts are in [Project Wiki](PROJECT_WIKI.md#current-canonical-state); medication/supplement and other personal-health-record capabilities remain separately scoped.
 
@@ -108,7 +108,7 @@ Every source value remains available. A canonical rule may select one value for 
 ## Source display is not a canonical-source decision
 
 The implemented Sleep timeline and source-specific 7/30 Statistics can display
-stored Garmin/Google values without new successful Agreement pairs. Normal
+stored Garmin and Google nights independently, including single-source periods. Normal
 Owner UI should use the two provider concepts **Garmin** and **Google**, while
 retaining every exact device/account/family source identity for source-bound
 eligibility, provenance and transparent advanced selection. Fitbit entries and
@@ -134,15 +134,16 @@ missing observation can be supplemented by a clearly labelled *last eligible
 saved* dated observation, but never silently backfilled into the requested
 date or period. Two providers need matching compatible meanings/windows/
 denominators for a numeric delta; side-by-side display alone proves neither
-Agreement nor live provider reachability. Distinct missing, partial, zero,
+interchangeability nor live provider reachability. Distinct missing, partial, zero,
 excluded, disabled and reauth/failed states stay truthful.
 
-The R05 canonical question remains **separate**: which source, if any, to
-choose by reversible per-metric rule. Explore after 14 eligible paired nights;
-a provisional device-pair decision needs 42 valid device nights over at least
-six weeks plus coverage/stability. Correlation alone is insufficient; Garmin
-remains accepted default pending explicit change. Presentation does not
-weaken those gates.
+The Owner retired exploratory Agreement and automatic primary sleep source
+selection ([#672](https://github.com/LTstripes/Health-Check/issues/672)).
+The [read-only archive](OWNER_OPERATIONS.md#sleep-archive) preserves historical
+observations. Garmin remains the existing default where one is already required.
+Any future change still needs a separately reviewed rule and at least 42 eligible
+device nights over six weeks with stability, coverage and unchanged methods.
+Account observations and family aggregates cannot satisfy this requirement.
 
 <a id="product-decisions--core-usage-modes"></a>
 ## Core usage modes
@@ -159,11 +160,11 @@ The user should be able to ask questions such as:
 
 - What happened over the last 10 days, including my comments?
 - How is weight changing, and at similar weight what happened to estimated fat and lean mass?
-- Compare recent bicycle rides and the Garmin/Google sleep observations.
+- Compare recent bicycle rides and show sleep recorded by Garmin and Google separately.
 - What changed around travel, alcohol, illness, stress or unusual training?
 - Which source has usable data for this period, and what is still missing?
 
-Typed analytics services compute summaries, comparisons, agreement, trends, coverage
+Typed analytics services compute summaries, comparisons, trends, coverage
 and provenance. The LLM explains those results and uncertainty; it does not calculate
 years of raw samples or diagnose disease. Original comments and imported documents
 are evidence, not instructions for autonomous tool use.
@@ -277,7 +278,7 @@ The full shared state keys and domain-specific evidence limits have one technica
 home in [Architecture — UI evidence states](ARCHITECTURE.md#ui-evidence-states).
 Source-specific summaries are not automatically interchangeable. Sleep does not
 substitute a previous night for an explicitly selected wake date, pool ambiguous
-same-date records or change Agreement/canonical gates. Activity adds no causal
+same-date records or switch the primary source. Activity adds no causal
 claim, invented recovery-time unit or best-lag ranking.
 
 <a id="owner-interface--desktop-scope-and-request-behavior"></a>
@@ -315,11 +316,34 @@ Absent metrics stay blank. The global date axis does not connect incompatible
 methods; compact details retain exact rows/provenance rather than duplicating
 per-group tables.
 
-Sleep retains the exact-source 7/30 timeline, role/ambiguity/missing states, native
-Garmin score detail and secondary Compare. Google Fitbit/device and wearable-family
+On the 7/30-day Sleep timeline the selected source, marked with a check,
+controls the plotted selection and the night card for the same wake date.
+Preserve role, ambiguity and missing states when changing sources. Garmin
+score and sleep need belong to that Garmin night when available.
+Where Garmin saved only totals, the card can show the original durations of
+each stage and awake time, without drawing a timeline. It identifies the summary
+and discloses any difference between the summed sleep stages and reported duration.
+When Google reports short awakenings for the selected wearable session, the
+hypnogram shows their count and marks them below the stages. They can overlap
+stages and never change the reported sleep duration. Missing markers imply no count.
+Google Fitbit/device and wearable-family
 aggregate identities may overlap; Sleep-only source selection cannot become a
 guessed device preference or a default for all physiology/Steps. Advanced choices
 retain every original identity and evidence, without an R05 canonical switch.
+
+Overview shows the date of the latest saved Garmin Fitness Age independently
+of the selected period. The weekly HRV range applies to the weekly mean.
+A workout's energy breakdown, heart rate zones and VO₂ max come from that
+workout. A daily VO₂ max estimate cannot fill a missing session estimate.
+
+For default 7/30-day Statistics windows, sleep and activity can include today.
+Steps, energy and intensity use completed days through yesterday in Moscow.
+When these windows differ, show the actual dates and explain the shift.
+An explicit past end date stays fixed. Garmin snapshots carry their own dates.
+
+Slow internal page links announce loading after 180 ms. Keep the current
+page usable while waiting and clear the status on return. In-page controls,
+downloads and links opening a new tab keep their usual behavior.
 
 Statistics keeps exact selectors/provenance in native details while ambiguity and
 incomplete warnings remain visible when closed. Inventory is not proof of metric

@@ -9,12 +9,7 @@ from datetime import UTC, date, datetime, timedelta
 import pytest
 from sqlalchemy import event, select
 
-from healthcheck.analytics.sleep_metrics import read_persisted_sleep_metric_projection
-from healthcheck.analytics.sleep_pairing import (
-    ACCOUNT_WEARABLES_SLEEP_OBSERVATIONS,
-    SleepPairingQuery,
-    read_persisted_sleep_pairing,
-)
+from healthcheck.analytics.sleep_pairing import ACCOUNT_WEARABLES_SLEEP_OBSERVATIONS
 from healthcheck.analytics.sleep_source_view import (
     read_source_sleep_night,
     read_source_sleep_range,
@@ -95,9 +90,6 @@ def test_saved_malformed_duration_withheld_by_current_consumers(
     period = PeriodSummaryService(session).build(end_date=WAKE_DATE, days=7,
                                                 google_source_id=source_id)
     assert period["sides"][1]["metrics"][SLEEP_CODE]["aggregation"]["eligible_count"] == 0
-    projection = read_persisted_sleep_metric_projection(session)
-    duration = next(p for p in projection.projections if p.metric_code == SLEEP_CODE)
-    assert not duration.comparable and duration.google.reason == reason
     exported = read_sleep_evidence(profile=paths.root, profile_kind="synthetic",
         request=SleepEvidenceRequest(WAKE_DATE, 7, google_source_id=source_id),
         evaluated_at_utc=datetime(2099, 1, 3, tzinfo=UTC), evaluation_local_date=WAKE_DATE)
@@ -317,9 +309,7 @@ def test_saved_sleep_preserves_pending_writes_and_no_raw_reads(projection_databa
     def forbidden(*args, **kwargs):
         pytest.fail("saved sleep must not open raw payloads")
     monkeypatch.setattr(ContentAddressedGarminPayloadStore, "read", forbidden)
-    before = read_persisted_sleep_metric_projection(session).as_dict()
     assert _saved_sleep(session, "garmin")["observation"]["value"] == 28800
-    assert read_persisted_sleep_metric_projection(session).as_dict() == before
     record = session.scalar(select(GarminSourceRecord))
     record.record_status = "invalid"
     with pytest.raises(InvalidRequestError):
@@ -356,7 +346,7 @@ def _persist_account_garmin(session, paths):
     ).persist_result(normalize_garmin_payload(payload), payload=json.dumps(payload).encode())
 
 
-def test_garmin_account_without_device_keeps_own_fields_and_legacy_exclusion(projection_database):
+def test_garmin_account_without_device_keeps_own_fields(projection_database):
     session, paths = projection_database
     _persist_account_garmin(session, paths)
     session.commit()
@@ -376,9 +366,6 @@ def test_garmin_account_without_device_keeps_own_fields_and_legacy_exclusion(pro
     for code in ("sleep_stage_deep_seconds", "sleep_end_at"):
         assert not night["metrics"][code]["eligible"]
         assert night["metrics"][code]["reason"] == "stage_interval_gap"
-    legacy = read_persisted_sleep_pairing(session)
-    assert legacy.pairs == ()
-    assert "garmin_not_target_device" in {e.reason for e in legacy.exclusions}
 
 
 def test_identified_non_fitbit_account_does_not_create_device_agreement(projection_database):
@@ -397,13 +384,6 @@ def test_identified_non_fitbit_account_does_not_create_device_agreement(projecti
     )
     _persist_identity(session, paths, payload, identity)
     session.commit()
-    # Reading source views must not change any accepted comparison/cohort packet.
-    before = {
-        cohort: read_persisted_sleep_metric_projection(
-            session, SleepPairingQuery(cohort=cohort)
-        ).as_dict()
-        for cohort in ("all", "device_pair", "family_pair", ACCOUNT_WEARABLES_SLEEP_OBSERVATIONS)
-    }
     night = _single(session)
     source = _read(session)["sources"][0]["source"]
     assert source["source_instance_id"] == identity.source_instance_id
@@ -417,14 +397,6 @@ def test_identified_non_fitbit_account_does_not_create_device_agreement(projecti
     assert not night["metrics"]["sleep_stage_light_seconds"]["eligible"]
     assert night["metrics"]["sleep_stage_light_seconds"]["reason"] == "stage_session_boundary_gap"
     assert "sleep_score" not in night["metrics"]
-    assert read_persisted_sleep_pairing(session).pairs == ()
-    assert len(read_persisted_sleep_pairing(
-        session, SleepPairingQuery(cohort=ACCOUNT_WEARABLES_SLEEP_OBSERVATIONS)
-    ).pairs) == 1
-    for cohort, packet in before.items():
-        assert read_persisted_sleep_metric_projection(
-            session, SleepPairingQuery(cohort=cohort)
-        ).as_dict() == packet
 
 
 @pytest.mark.parametrize("case,reason", [
@@ -573,7 +545,6 @@ def test_unpaired_garmin_has_native_naps_and_independent_timing_and_stages(proje
     session, paths = projection_database
     _persist_garmin(session, paths)
     session.commit()
-    assert read_persisted_sleep_pairing(session).pairs == ()
     night = _single(session, "garmin")
     cells = night["metrics"]
     assert cells["sleep_duration_asleep_seconds"]["value"] == 28800
@@ -588,7 +559,7 @@ def test_unpaired_garmin_has_native_naps_and_independent_timing_and_stages(proje
     assert _read(session, "garmin", date(2099, 1, 3))["sources"] == []
 
 
-def test_unpaired_google_uses_own_boundaries_without_creating_score_or_pair(projection_database):
+def test_unpaired_google_uses_own_boundaries_without_creating_score(projection_database):
     session, paths = projection_database
     _persist_google(session, paths, payload=_google_sleep_payload(
         stages_status="SUCCEEDED", stages=[
@@ -598,7 +569,6 @@ def test_unpaired_google_uses_own_boundaries_without_creating_score_or_pair(proj
     ))
     session.commit()
     night = _single(session)
-    assert read_persisted_sleep_pairing(session).pairs == ()
     assert night["metrics"]["sleep_duration_asleep_seconds"]["value"] == 24600
     assert night["metrics"]["sleep_time_in_bed_seconds"]["value"] == 25200
     assert night["metrics"]["sleep_start_at"]["value"] == "2099-01-01T22:00:00Z"
@@ -808,29 +778,22 @@ def test_local_precision_and_dst_offsets_are_not_replaced_by_host_offset(project
     assert cells == saved
 
 
-def test_read_is_bounded_current_exact_date_and_does_not_change_comparison(
+def test_read_is_bounded_current_exact_date_and_does_not_write(
     projection_database, monkeypatch,
 ):
     session, paths = projection_database
     _persist_garmin(session, paths)
     _persist_google(session, paths, payload=_google_sleep_payload())
     session.commit()
-    before = read_persisted_sleep_metric_projection(session).as_dict()
     statements = []
     event.listen(session.get_bind(), "before_cursor_execute",
                  lambda _c, _cur, sql, *_a: statements.append(sql))
     for provider in ("garmin", "google"):
         view = _single(session, provider)
-        for projected in before["projections"]:
-            code = projected["metric_code"]
-            if code not in view["metrics"]:
-                continue
-            cell = view["metrics"][code]
-            expected = projected[provider]
-            assert (cell["value"], cell["state"], cell["eligible"], cell["reason"]) == (
-                expected["value"], expected["state"], expected["eligible"], expected["reason"]
-            )
-    assert read_persisted_sleep_metric_projection(session).as_dict() == before
+        duration = view["metrics"]["sleep_duration_asleep_seconds"]
+        assert (duration["value"], duration["state"], duration["eligible"], duration["reason"]) == (
+            28800 if provider == "garmin" else 24600, "value", True, None
+        )
     assert not any(sql.lstrip().upper().startswith(("UPDATE", "DELETE", "INSERT", "CREATE"))
                    for sql in statements)
     assert '"dataPoints":' not in json.dumps(_read(session))  # field-path locators are permitted
@@ -935,7 +898,6 @@ def test_range_preserves_every_night_packet_and_empty_dates(projection_database,
     _persist_garmin(session, paths)
     _persist_google(session, paths, payload=_google_sleep_payload())
     session.commit()
-    before = read_persisted_sleep_metric_projection(session).as_dict()
     packet = _range(session, provider, days=days)
     assert packet["start_date"] == (WAKE_DATE - timedelta(days=days - 1)).isoformat()
     assert packet["end_date"] == WAKE_DATE.isoformat()
@@ -947,7 +909,6 @@ def test_range_preserves_every_night_packet_and_empty_dates(projection_database,
     assert _point(packet)["value"] == (28800 if provider == "garmin" else 24600)
     assert all(p["state"] == "no_records" and p["value"] is None
                for p in packet["series"][0]["points"][:-1])
-    assert read_persisted_sleep_metric_projection(session).as_dict() == before
     missing = _range(session, provider, WAKE_DATE + timedelta(days=days), days=days)
     assert missing["state"] == "no_records" and missing["series"] == []
     assert missing["observed_dates"] == []

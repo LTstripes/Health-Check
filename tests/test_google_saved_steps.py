@@ -377,6 +377,53 @@ def test_default_google_and_garmin_steps_share_completed_window(
 
 
 @pytest.mark.parametrize("days", [7, 30])
+def test_statistics_display_windows_across_moscow_midnight(
+    completed_steps_sources, monkeypatch, days,
+):
+    client, today, sources = completed_steps_sources
+    midnight = datetime(2099, 1, 8, 21, tzinfo=UTC)
+    params = {**sources, "period": str(days)}
+    for instant, day in [(midnight - timedelta(seconds=1), today - timedelta(days=1)),
+                         (midnight, today)]:
+        monkeypatch.setattr("healthcheck.web.statistics.steps_evaluation_instant",
+                            lambda instant=instant: instant)
+        monkeypatch.setattr("healthcheck.web.statistics.owner_today", lambda _, day=day: day)
+        response = client.get("/statistics", params=params)
+        root = parse_overview(response.text)
+        start, end = day - timedelta(days=days), day - timedelta(days=1)
+        first = start + timedelta(days=1)
+        heading = root.one(classes={"statistics-window"})
+        assert f"{owner_date(first)} — {owner_date(day)}" in heading.text
+        for side in response.context["packet"]["sides"]:
+            assert side["requested_dates"] == {"start_date": str(first), "end_date": str(day)}
+        steps = root.one(classes={"statistics-steps"})
+        assert "только завершённые дни по Москве" in steps.text
+        for provider in ("garmin", "google"):
+            panel = steps.one(classes={f"statistics-{provider}-steps"})
+            meta = panel.one(classes={"owner-meta"})
+            assert f"{owner_date(start)} — {owner_date(end)}" in meta.text
+            axis = panel.one(classes={"owner-chart-x"})
+            assert (axis.attrs["data-chart-start"], axis.attrs["data-chart-end"]) == (
+                str(start), str(end)
+            )
+        energy = response.context["energy"]
+        assert (energy["start"], energy["end"]) == (start, end)
+        assert "Только завершённые дни по Москве" in root.one(classes={"statistics-energy"}).text
+        monday = start - timedelta(days=start.weekday())
+        intensity = root.one(**{"data-statistics-intensity": None})
+        assert f"{owner_date(monday)} — {owner_date(end)}" in intensity.text
+        assert "только завершённые дни по Москве" in intensity.text
+
+    explicit = client.get("/statistics", params={**params, "end_date": str(today)})
+    root = parse_overview(explicit.text)
+    garmin = root.one(classes={"statistics-garmin-steps"})
+    assert f"Последний завершённый день по Москве — {owner_date(end)}" in garmin.text
+    assert owner_date(today) not in garmin.one("caption").text
+    assert garmin.one(classes={"owner-chart-x"}).attrs["data-chart-end"] == str(end)
+    assert_google_window_labels(explicit, first, today, 4, days)
+
+
+@pytest.mark.parametrize("days", [7, 30])
 def test_google_explicit_historical_window_stays_exact(completed_steps_sources, days):
     client, _, sources = completed_steps_sources
     end = date(2099, 1, 5)
@@ -394,6 +441,8 @@ def test_google_explicit_historical_window_stays_exact(completed_steps_sources, 
     view = response.context["google_steps_view"]
     assert (view["total"], view["mean"], view["count"], view["days"]) == ("20", "10.0", 2, days)
     assert_google_window_labels(response, start, end, 2, days)
+    assert "только завершённые дни по Москве" not in response.text.lower()
+    assert "Последний завершённый день по Москве" not in response.text
 
 
 def test_brief_and_statistics_share_google_mean_for_same_seven_days(completed_steps_sources):

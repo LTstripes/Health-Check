@@ -1,18 +1,19 @@
 """Application service for the #119 deterministic period brief.
 
 Routes/CLI stay thin. This module gathers inputs through existing weight,
-Garmin, sleep-report and coverage services, then hands frozen section inputs
+Garmin, sleep and coverage services, then hands frozen section inputs
 to the pure period-brief packet assembler.
 """
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
 from healthcheck.analytics.coverage import calculate_coverage
@@ -37,10 +38,17 @@ from healthcheck.analytics.period_brief import (
     render_period_brief_text,
     thin_period_brief_for_display,
 )
-from healthcheck.analytics.sleep_agreement_report import SleepAgreementReportService
 from healthcheck.collection_policy import resolve_profile_collection_policy
 from healthcheck.config import Settings
-from healthcheck.db.models import GarminProjectionStatus, GarminSource, GarminSourceRecord
+from healthcheck.db.models import (
+    CoverageInterval,
+    GarminProjectionStatus,
+    GarminSource,
+    GarminSourceRecord,
+    Provider,
+    SyncRun,
+    SyncStreamState,
+)
 from healthcheck.db.repositories import repositories_for, restore_stored_utc
 from healthcheck.garmin.analytic_contract import (
     SURFACE_ANALYTIC_METRIC_CODES,
@@ -119,7 +127,165 @@ class PeriodBriefService:
         self.settings = settings or Settings()
         self.weight = WeightQueryService(session, self.settings)
         self.garmin = GarminQueryService(session, self.settings)
-        self.sleep = SleepAgreementReportService(session)
+
+    def _sleep_sources(self, start: date, end: date, garmin_id: str | None) -> list[dict]:
+        # The Statistics reader uses this service for activities. Reuse its
+        # bounded per-source sleep reader without building a second summary.
+        from healthcheck.analytics.period_summary import read_sleep_source_selection
+
+        sources = {}
+        for provider, code in (("garmin", "garmin_connect"), ("google", "google_health")):
+            if (end - start).days >= 366:
+                sources[code] = {"state": "window_limit_exceeded"}
+                continue
+            cell = read_sleep_source_selection(
+                self.session, provider=provider, start=start, end=end,
+                source_id=garmin_id if provider == "garmin" else None,
+            )
+            sources[code] = {
+                "state": cell["state"],
+                "source_id": cell["source_selection"]["selected_source_id"],
+                "source_selection": cell["source_selection"],
+                "eligible_nights": cell["aggregation"]["eligible_count"],
+                "last_eligible_date": cell["effective_dates"]["max_observed"],
+                "mean_duration_seconds": cell["aggregation"]["value"],
+                "coverage": cell["coverage"],
+                "availability_counts": cell["availability_counts"],
+                "exclusions": cell["exclusions"],
+            }
+        dates = {code: item.get("last_eligible_date") for code, item in sources.items()}
+        quality = self._source_data_quality(dates, start, end)
+        for item in quality:
+            item["sleep"] = sources.get(item["provider_code"])
+        return quality
+
+    def _source_data_quality(
+        self,
+        actual_by_provider: Mapping[str, str | None],
+        start_date: date | None,
+        end_date: date | None,
+    ) -> list[dict[str, Any]]:
+        providers = list(
+            self.session.scalars(select(Provider).order_by(Provider.code, Provider.id))
+        )
+        # Preserve datetime decoding and Python clock/tie-break semantics, but
+        # fetch only the columns consumed here rather than all historical entities.
+        states = list(self.session.execute(select(
+            SyncStreamState.provider_id, SyncStreamState.last_success_at,
+            SyncStreamState.last_attempt_at,
+        )))
+        sync_runs = list(self.session.execute(select(
+            SyncRun.provider_id, SyncRun.status, SyncRun.completed_at,
+            SyncRun.started_at, SyncRun.id,
+        )))
+        interval_statement = select(CoverageInterval)
+        if start_date is not None and end_date is not None:
+            # Compare the stored civil-date prefix, like Python .date(): retain
+            # inclusive endpoints, alternate ISO separators/fractions and offsets.
+            # SQLite date() would convert offset-bearing values to a different UTC day.
+            start_day = func.substr(CoverageInterval.interval_start, 1, 10)
+            end_day = func.substr(CoverageInterval.interval_end, 1, 10)
+            normalized_start = func.date(func.julianday(CoverageInterval.interval_start))
+            normalized_end = func.date(func.julianday(CoverageInterval.interval_end))
+            interval_statement = interval_statement.where(or_(
+                and_(end_day >= start_date.isoformat(), start_day <= end_date.isoformat()),
+                # Do not hide undecodable/normalized dates outside the window.
+                # Keep unusual encodings/offset-day shifts for the unchanged
+                # Python .date() filter, and malformed rows for fail-closed decode.
+                normalized_start.is_(None), normalized_end.is_(None),
+                normalized_start != start_day, normalized_end != end_day,
+            ))
+        intervals = list(self.session.scalars(interval_statement))
+        result = []
+        for provider in providers:
+            provider_states = [item for item in states if item.provider_id == provider.id]
+            provider_runs = [item for item in sync_runs if item.provider_id == provider.id]
+            provider_intervals = [
+                item
+                for item in intervals
+                if item.provider_id == provider.id
+                and (
+                    start_date is None
+                    or end_date is None
+                    or item.interval_end.date() >= start_date
+                    and item.interval_start.date() <= end_date
+                )
+            ]
+            interval_counts = Counter(item.status for item in provider_intervals)
+            latest_success = max(
+                [
+                    item.last_success_at
+                    for item in provider_states
+                    if item.last_success_at is not None
+                ]
+                + [
+                    item.completed_at
+                    for item in provider_runs
+                    if item.status == "succeeded" and item.completed_at is not None
+                ],
+                default=None,
+            )
+            latest_attempt = max(
+                [
+                    item.last_attempt_at
+                    for item in provider_states
+                    if item.last_attempt_at is not None
+                ]
+                + [item.completed_at for item in provider_runs if item.completed_at is not None],
+                default=None,
+            )
+            latest_status = next(
+                (
+                    item.status
+                    for item in sorted(
+                        provider_runs,
+                        key=lambda row: (row.completed_at or row.started_at, row.id),
+                        reverse=True,
+                    )
+                ),
+                None,
+            )
+            state = "unknown"
+            if latest_status == "failed":
+                state = "failed"
+            elif latest_status == "partial" or interval_counts.get("unavailable"):
+                state = "unavailable"
+            elif interval_counts.get("present") or (
+                provider_runs and latest_status == "succeeded"
+            ):
+                state = "usable"
+            elif interval_counts.get("confirmed_empty"):
+                state = "confirmed_empty"
+            result.append(
+                {
+                    "provider_code": provider.code,
+                    "provider_display_name": provider.display_name,
+                    "state": state,
+                    "last_successful_sync": _iso(latest_success),
+                    "last_attempt": _iso(latest_attempt),
+                    "last_sync_status": latest_status,
+                    "last_actual_measurement_or_evidence_date": (
+                        actual_by_provider.get(provider.code)
+                    ),
+                    "coverage_state_counts": dict(sorted(interval_counts.items())),
+                    "coverage_facts": [
+                        {
+                            "stream_code": item.stream_code,
+                            "metric_code": item.metric_code,
+                            "status": item.status,
+                            "observed_count": item.observed_count,
+                            "expected_count": item.expected_count,
+                            "diagnostic_reason": item.diagnostic_reason,
+                        }
+                        for item in sorted(
+                            provider_intervals,
+                            key=lambda row: (row.interval_start, row.metric_code, row.id),
+                        )
+                    ],
+                    "window": {"start_date": _iso(start_date), "end_date": _iso(end_date)},
+                }
+            )
+        return result
 
     def build(
         self,
@@ -142,7 +308,6 @@ class PeriodBriefService:
         evaluation_local_date = evaluated_at_utc.astimezone(owner_zone(self.settings)).date()
         weight_summary = self.weight.summary(start_date=start_date, end_date=end_date)
         import_queue = self.weight.import_queue_summary()
-        sleep_report = self.sleep.report(start_date=start_date, end_date=end_date)
 
         activities: list[dict[str, Any]] = []
         comparison: dict[str, Any] | None = None
@@ -208,7 +373,7 @@ class PeriodBriefService:
         packet = build_period_brief_packet(
             period=period,
             weight_summary=weight_summary,
-            sleep_report=sleep_report,
+            sleep_sources=self._sleep_sources(start_date, end_date, selected_id),
             activities=activities,
             activity_comparison=comparison,
             activity_selection_policy=selection_policy,
@@ -468,3 +633,8 @@ class PeriodBriefService:
 
 
 __all__ = ["PeriodBriefService"]
+
+
+
+def _iso(value: date | datetime | None) -> str | None:
+    return value.isoformat() if value is not None else None

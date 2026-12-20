@@ -44,8 +44,8 @@ from healthcheck.ingestion.photo.synthetic import (
     six_month_synthetic_batch,
     weigh_in_payload,
 )
+from healthcheck.profile_backup import create_backup, restore_profile, verify_backup
 from healthcheck.runtime import prepare_runtime
-from healthcheck.web.ingest_app import create_ingest_app
 from healthcheck.web.ui_app import create_ui_app
 
 
@@ -442,20 +442,22 @@ def test_incompatible_composition_groups_are_separated(tmp_path):
         assert "происхождение доступны в общей таблице" in page.text
         assert "xiaomi-home-unknown" in page.text
         assert "openscale-brozek" in page.text
-    del settings
+        assert {
+            (p["provenance"]["provider_code"], p["provenance"]["input_method"])
+            for p in series["raw_points"]
+        } == {("openscale", "webhook"), ("xiaomi_home", "photo_import")}
 
-
-def test_ingest_listener_does_not_expose_dashboard_or_import_routes(tmp_path):
-    settings = Settings(data_dir=tmp_path / "runtime")
-    ingest, _ = create_ingest_app(settings)
-    ui, _ = create_ui_app(settings, photo_extractor=FakeImageMeasurementExtractor())
-    with TestClient(ingest) as client:
-        assert client.get("/healthz").json() == {"status": "ok", "service": "ingest"}
-        assert client.get("/api/ingest/openscale").status_code == 405
-        # Without configured credentials the route exists but fails closed.
-        assert client.post("/api/ingest/openscale", content=b"{}").status_code in {401, 503}
-    with TestClient(ui, base_url="http://127.0.0.1:8120") as client:
-        assert client.get("/healthz").json() == {"status": "ok", "service": "loopback-ui"}
+    archive = tmp_path / "mixed.zip"
+    target = tmp_path / "restored"
+    create_backup(settings.data_dir, archive)
+    verify_backup(archive)
+    restore_profile(archive, target)
+    restored, _ = create_ui_app(Settings(data_dir=target))
+    with TestClient(restored, base_url="http://127.0.0.1:8120") as client:
+        reread = client.get("/api/weight/series").json()
+        assert reread["raw_points"] == series["raw_points"]
+        assert reread["composition_by_group"] == groups
+        assert reread["algorithm_boundary"]["present"] is True
 
 
 def test_safe_error_pages_do_not_leak_sql_or_payloads(tmp_path):
@@ -1093,7 +1095,7 @@ def test_owner_shell_navigation_hierarchy_and_legacy_routes(tmp_path):
         app, base_url="http://127.0.0.1:8120", headers={"Origin": "http://127.0.0.1:8120"}
     ) as client:
         batch = _upload_batch(client, six_month_synthetic_batch()[:1]).json()["id"]
-        for path, section in [*expected, ("/agreement", "Сон"), (f"/imports/{batch}", "Данные")]:
+        for path, section in [*expected, (f"/imports/{batch}", "Данные")]:
             response = client.get(path)
             assert response.status_code == 200
             parsed = _OwnerShellParser(response.text)
@@ -1102,6 +1104,8 @@ def test_owner_shell_navigation_hierarchy_and_legacy_routes(tmp_path):
             assert parsed.headings == [section]
             assert 'href="#owner-main"' in response.text
             assert 'id="owner-main" tabindex="-1"' in response.text
+            loading = '<div class="page-loading" role="status" aria-atomic="true"></div>'
+            assert response.text.count(loading) == 1
             assert parsed.details and all("open" not in attrs for attrs in parsed.details)
             assert '<html lang="ru"' in response.text
             assert "К содержимому" in response.text
@@ -1112,10 +1116,10 @@ def test_owner_shell_navigation_hierarchy_and_legacy_routes(tmp_path):
                     "</nav>", 1
                 )[0]
                 for view, label in (("timeline", "Ночь и динамика"), ("garmin", "Garmin"),
-                                    ("google", "Google"), ("compare", "Сравнение источников")):
+                                    ("google", "Google")):
                     assert f'href="/sleep?view={view}' in switch
                     assert f'>{label}</a>' in switch
-                selected = "Сравнение источников" if path == "/agreement" else "Ночь и динамика"
+                selected = "Ночь и динамика"
                 assert f'aria-current="page">{selected}</a>' in switch
             # The thematic pages are Russian; legacy import detail stays English.
             if (

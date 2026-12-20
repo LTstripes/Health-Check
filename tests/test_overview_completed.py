@@ -467,6 +467,59 @@ def test_custom_detail_windows_never_reset_or_widen(
             "completed_window"]
 
 
+@pytest.mark.parametrize("preset", ["7", "30"])
+def test_legacy_weekly_links_open_the_same_overview_without_digest(database, monkeypatch, preset):
+    from healthcheck import weekly_digest
+    from healthcheck.web import period_brief_query
+
+    source, settings = seed_completed(database)
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return NOW.astimezone(tz)
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("Overview must not read a weekly packet")
+
+    monkeypatch.setattr(pages, "datetime", Clock)
+    monkeypatch.setattr(period_brief_query, "datetime", Clock)
+    monkeypatch.setattr(weekly_digest, "get_weekly_digest_evidence", forbidden)
+    monkeypatch.setattr(pages, "get_weekly_digest_evidence", forbidden, raising=False)
+    app, _ = create_ui_app(settings)
+    assert "weekly_preview_presentation" not in pages.templates.env.globals
+    # Even a leftover configuration cannot activate a read from an old bookmark.
+    app.state.weekly_digest = object()
+    app.state.weekly_profile_kind = "synthetic"
+    with TestClient(app, base_url="http://127.0.0.1:8120") as client:
+        params = {"preset": preset, "garmin_source_id": source}
+        ordinary = client.get("/brief", params=params)
+        assert ordinary.status_code == 200
+        for value in ("2099-01-04", "2099-01-02", "invalid"):
+            page = client.get("/brief", params={**params, "weekly_end": value})
+            assert page.status_code == 200 and page.text == ordinary.text
+            assert not any(key.startswith("weekly_") for key in page.context)
+            assert "weekly_end" not in page.context["overview_href"]
+            assert (page.context["overview_detail_links"]
+                    == ordinary.context["overview_detail_links"])
+            assert "data-weekly-preview" not in page.text
+
+
+def test_legacy_return_links_drop_only_the_preview_parameter():
+    from healthcheck.web.detail_navigation import local_return_href
+
+    overview = "/brief?preset=7&garmin_source_id=one"
+    sessions = "/statistics/sessions"
+    for value in ("2099-01-04", "invalid"):
+        legacy = overview + "&weekly_end=" + value
+        assert local_return_href(legacy, "/brief") == overview
+        nested = sessions + "?" + urlencode({"sport": "all", "return_to": legacy})
+        assert local_return_href(nested, sessions) == sessions + "?" + urlencode(
+            {"sport": "all", "return_to": overview})
+    with pytest.raises(ValueError):
+        local_return_href(overview + "&weekly_end=old&weekly_end=new", "/brief")
+
+
 def test_empty_navigation_and_invalid_context_do_not_substitute_sources(database):
     settings = Settings(data_dir=database[0].root)
     with TestClient(create_ui_app(settings)[0], base_url="http://127.0.0.1:8120") as client:

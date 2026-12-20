@@ -216,7 +216,7 @@ def read_completed_steps_window(
 
 
 def read_completed_steps_windows(session: Session, *, payload_store, source_id,
-                                 windows, evaluated_at):
+                                 windows, evaluated_at, on_original=None):
     """Share the union metadata read, retaining each window's v2 limits/counters.
 
     The earlier window owns the broad query. An overflowing broad scan cannot
@@ -233,6 +233,7 @@ def read_completed_steps_windows(session: Session, *, payload_store, source_id,
         results[index] = _read_completed_steps(
             session, payload_store=payload_store, source_id=source_id,
             start_date=start, end_date=end, evaluated_at=evaluated_at, _shared=shared,
+            _on_original=on_original,
         )
     return [results[i] for i in range(len(windows))]
 
@@ -286,6 +287,7 @@ def _read_completed_steps(
     _started: float | None = None,
     _requested_end_date: date | None = None,
     _shared: dict | None = None,
+    _on_original=None,
 ) -> CompletedStepsWindow:
     """Bound metadata, then scan relevant originals once in one snapshot.
 
@@ -503,6 +505,10 @@ def _read_completed_steps(
             if day is None:
                 return incomplete(reason or "original_calendar_date_unproven")
             decoded[raw.id] = (day, _metric(payload))
+            # Optional request-local projection. This proves bytes only. Callers
+            # must also check the final window, acquisition and latest rank.
+            if _on_original is not None and in_scope(day):
+                _on_original(raw.id, day, payload)
         day, metric = decoded[raw.id]
         received = restore_stored_utc(observation.received_at)
         if _all_time and in_scope(day):

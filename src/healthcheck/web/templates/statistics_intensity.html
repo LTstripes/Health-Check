@@ -7,7 +7,7 @@
       <p>Первая неделя показана с понедельника; последняя — до конца выбранного периода. Цель — последнее пригодное сообщение Garmin в пределах недели; дата сообщения указана в подсказке. При неполном покрытии полоса показывает нижнюю границу к цели.</p>
     </div></details>
   </div>
-  <p class="muted">Garmin · {{ intensity.requested_start|owner_date }} — {{ intensity.end|owner_date }} · недели с понедельника</p>
+  <p class="muted">Garmin · {{ intensity.start|owner_date }} — {{ intensity.end|owner_date }} · недели с понедельника{% if shifted_to_yesterday %} · только завершённые дни по Москве{% endif %}</p>
   <div class="table-scroll" role="region" tabindex="0" aria-label="Недельные минуты интенсивности Garmin">
     <table><caption>Недели Garmin, мин</caption><thead><tr><th scope="col">Неделя</th><th scope="col">К недельной цели</th><th scope="col">Умеренные</th><th scope="col">Высокие</th><th scope="col">По правилу Garmin</th><th scope="col">Недельная цель</th><th scope="col">Дней с данными</th></tr></thead><tbody>
     {% for week in intensity.weeks %}<tr data-intensity-week="{{ week.start }}"><th scope="row">{{ week.start|owner_short_date }} — {{ week.end|owner_short_date }}</th>

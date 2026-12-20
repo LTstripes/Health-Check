@@ -284,15 +284,20 @@ def test_failed_compound_read_releases_snapshot_and_session_can_be_reused(
         with session_scope(engine) as reader:
             service = PeriodBriefService(reader, settings)
 
-            def fail(**kwargs):
-                assert reader.connection().connection.driver_connection.in_transaction
+            read_sources = service._sleep_sources
+            connection = reader.connection().connection.driver_connection
+
+            def fail_after_sleep_read(*args, **kwargs):
+                read_sources(*args, **kwargs)
+                assert connection.in_transaction
                 raise RuntimeError("synthetic read failure")
 
-            monkeypatch.setattr(service.sleep, "report", fail)
+            monkeypatch.setattr(service, "_sleep_sources", fail_after_sleep_read)
             service.build(**PERIOD)
     assert not reader.in_transaction()
+    assert not connection.in_transaction
     confirm()
-    with session_scope(engine) as reader:
+    with reader:
         assert WeightQueryService(reader, settings).summary(**PERIOD)["current"]["value_kg"] == 80.0
 
 

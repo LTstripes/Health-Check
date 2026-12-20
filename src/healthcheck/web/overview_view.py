@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from healthcheck.db.models import GarminRecordMetric, GarminSourceRecord
 from healthcheck.garmin.capabilities import GarminStream
+from healthcheck.garmin.overview_hrv import read_overview_hrv_details
 from healthcheck.garmin.overview_values import (
     latest_overview_snapshots,
     overview_metric_is_usable,
@@ -91,7 +92,7 @@ def _google_values(session, start, end):
 
 
 def _garmin_values(session, start, end, selected_id, *, hrv_only=False, sole_source=False,
-                  technical=None):
+                  technical=None, paths=None):
     garmin: dict[str, Any] = {}
     garmin_bound_exceeded = False
     if selected_id:
@@ -168,6 +169,8 @@ def _garmin_values(session, start, end, selected_id, *, hrv_only=False, sole_sou
                     )
                     if record.record_status == "invalid":
                         cell["note"] = "Garmin: запись показателя непригодна."
+                    if usable and code == "hrv_weekly_average_ms" and paths is not None:
+                        cell.update(read_overview_hrv_details(session, paths, record, metric))
                     if usable and code == "respiration_bpm":
                         cell["note"] = (
                             "Среднее во сне" if "avgSleepRespirationValue" in metric.field_path
@@ -186,12 +189,12 @@ def _garmin_values(session, start, end, selected_id, *, hrv_only=False, sole_sou
 
 
 def read_overview_values(
-    session: Session, *, start: date, end: date, selected_id: str | None,
+    session: Session, *, start: date, end: date, selected_id: str | None, paths=None,
 ) -> dict[str, Any]:
     google_view, google_results = _google_values(session, start, end)
     technical = []
     garmin, garmin_bound_exceeded = _garmin_values(session, start, end, selected_id,
-                                                   technical=technical)
+                                                   technical=technical, paths=paths)
     return {
         "google": google_view, "garmin": garmin,
         "garmin_bound_exceeded": garmin_bound_exceeded,
@@ -202,10 +205,12 @@ def read_overview_values(
     }
 
 
-def read_overview_card(session, *, start, end, selected_id, known_evidence, sole_source=False):
+def read_overview_card(session, *, start, end, selected_id, known_evidence, sole_source=False,
+                       paths=None):
     """Return the visible HRV cell and the original global empty-state decision."""
     garmin, _ = _garmin_values(
         session, start, end, selected_id, hrv_only=known_evidence, sole_source=sole_source,
+        paths=paths,
     )
     visible = {code: cell for code, cell in garmin.items() if code == "hrv_weekly_average_ms"}
     if known_evidence or any(cell["value"] is not None for cell in garmin.values()):

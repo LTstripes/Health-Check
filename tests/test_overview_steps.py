@@ -98,6 +98,41 @@ def test_actual_readers_separate_denominators_missing_zero_partial_today_and_no_
     assert not {"insert", "update", "delete", "create", "alter"}.intersection(statements)
 
 
+@pytest.mark.parametrize("days", [7, 30])
+def test_one_google_summary_per_packet_without_statistics_chart(monkeypatch, days):
+    from healthcheck.web import steps_presentation
+    from healthcheck.web.overview_compare import previous_overview_window
+    from test_google_steps_summary import packet
+
+    packets = [packet(0, None, 1, days=days), packet(days=days)]
+    monkeypatch.setattr(overview_steps, "read_saved_steps_windows", lambda *a, **kw: packets)
+    summarize = overview_steps.summarize_saved_steps_window
+    seen = []
+
+    def counted(data):
+        seen.append(data)
+        return summarize(data)
+
+    def no_chart(*args):
+        pytest.fail("Overview does not use the Statistics chart")
+
+    for module in (overview_steps, steps_presentation):
+        monkeypatch.setattr(module, "summarize_saved_steps_window", counted)
+    monkeypatch.setattr(steps_presentation, "_chart", no_chart)
+    window = overview_completed.completed_overview_window(
+        start=date(2099, 1, 1), end=date(2099, 1, 8), preset=str(days), evaluated_at=NOW)
+    current, previous = overview_steps.read_overview_steps_pair(
+        None, paths=None, window=window, previous_window=previous_overview_window(window),
+        source_id=None, evaluated_at=NOW)
+    assert seen == packets
+    google = current["items"][1]
+    assert google["mean_value"] == Decimal("0.5")
+    assert (google["mean_display"], google["count"]) == ("1", 2)
+    missing = previous["items"][1]
+    assert missing["mean_value"] is missing["mean_display"] is None
+    assert missing["count"] == 0 and missing["reason"] == "no_eligible_observations"
+
+
 @pytest.mark.parametrize("preset", ["7", "30", "90"])
 def test_rolling_dates_are_shared_and_google_never_substitutes_supported_window(database, preset):
     source_id, _ = seed(database)

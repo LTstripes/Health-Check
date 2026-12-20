@@ -26,7 +26,6 @@ from healthcheck.runtime import prepare_runtime
 from healthcheck.web import home_auth
 from healthcheck.web import labs as labs_web
 from healthcheck.web.home_auth import COOKIE, HomeAuth, HomeServerError
-from healthcheck.web.ingest_app import create_ingest_app
 from healthcheck.web.ui_app import create_ui_app
 
 PASSWORD = "synthetic owner passphrase 526"
@@ -132,6 +131,7 @@ def test_standard_https_port_uses_browser_canonical_authority(home):
 
 @pytest.mark.parametrize("method,path", [
     ("GET", "/weight"), ("GET", "/brief"), ("GET", "/api/weight/series"),
+    ("GET", "/api/agreement/archive"), ("GET", "/api/agreement/report/known/nights"),
     ("GET", "/api/analysis-export/sources"), ("POST", "/api/analysis-export"),
     ("POST", "/context"), ("GET", "/labs/anything/original"),
     ("GET", "/static/dashboard.css"), ("GET", "/missing"), ("GET", "/login/extra"),
@@ -163,9 +163,13 @@ def test_login_cookie_rotation_logout_and_private_routes(home):
         cookie = response.headers["set-cookie"]
         assert "Secure" in cookie and "HttpOnly" in cookie and "SameSite=strict" in cookie
         assert "Path=/" in cookie and "Domain=" not in cookie
+        assert client.post("/api/ingest/openscale", headers={"Origin": ORIGIN}).status_code == 404
         first = client.cookies.get(COOKIE)
         assert app.state.home_auth.session(first)
         assert client.get("/api/weight/series").status_code == 200
+        assert client.get("/api/agreement/archive").json()["runs"] == []
+        assert client.get("/api/agreement/report/unknown/nights").status_code == 404
+        assert client.get("/api/agreement/report").status_code == 410
         weight = client.get("/weight").text
         assert 'action="/logout"' in weight
         # Authenticated home-server footer names its mode, not the loopback copy.
@@ -328,7 +332,7 @@ def test_cli_home_preflight_never_prepares_or_listens_on_failure(tmp_path, monke
     assert "tls_unavailable" in capsys.readouterr().err
 
 
-def test_cli_direct_tls_options_and_ingest_contract_unchanged(home, monkeypatch):
+def test_cli_direct_tls_options(home, monkeypatch):
     _, settings, _ = home
     calls = []
     monkeypatch.setattr(cli.uvicorn, "run", lambda *a, **kw: calls.append(kw))
@@ -338,11 +342,6 @@ def test_cli_direct_tls_options_and_ingest_contract_unchanged(home, monkeypatch)
     assert cli.main(args) == 0
     assert calls[-1]["proxy_headers"] is False and calls[-1]["access_log"] is False
     assert calls[-1]["host"] == "127.0.0.1" and calls[-1]["ssl_keyfile"]
-    app, _ = create_ingest_app(settings)
-    with TestClient(app) as client:
-        assert client.get("/healthz").json()["service"] == "ingest"
-        assert client.get("/login").status_code == 404
-        assert client.get("/weight").status_code == 404
 
 
 def test_cli_password_is_local_interactive_only(home, monkeypatch, capsys):

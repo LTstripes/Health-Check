@@ -37,8 +37,11 @@ function series(provider, states) {
       value_hours: state === 'value' ? 7 : null, record_id: provider + index, note: ''
     }))};
 }
-function setup(display_series) {
+function setup(display_series, response) {
   const detail = new Node(), host = new Node(), table = new Node(); host.clientWidth = 1000;
+  const slot = new Node();
+  detail.querySelector = selector => selector === '[data-sleep-session-slot]' ? slot :
+    Node.prototype.querySelector.call(detail, selector);
   table.setAttribute('open', '');
   const packet = {dates, end_date: dates[2], display_series};
   const dataNode = {textContent: JSON.stringify(packet)};
@@ -55,14 +58,18 @@ function setup(display_series) {
   };
   // Layout is outside this synthetic event harness; retain the production chart geometry.
   const context = vm.createContext({window: {healthcheckChartLabels() {}}, document, URLSearchParams,
-    fetch(url) { fetches.push(url); return new Promise(() => {}); },
+    DOMPoint: class {
+      constructor(x, y) { this.x = x; this.y = y; }
+      matrixTransform() { return this; }
+    },
+    fetch(url) { fetches.push(url); return response ? response(url) : new Promise(() => {}); },
     ResizeObserver: class { observe() {} disconnect() {} }});
   for (const file of ['owner_dates.js', 'owner_formatting.js', 'sleep_night_card.js', 'sleep_timeline.js']) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, '../src/healthcheck/web/static', file), 'utf8'), context);
   }
   function click(key, value) { const node = new Node(); node.setAttribute(key, value); detail.events.click({target: node}); }
   function points() { return host.children.at(-1).children.flatMap(group => group.children).filter(node => node.getAttribute('data-wake-date')); }
-  return {detail, host, table, toggles, fetches, click, points, packet, dataNode,
+  return {detail, slot, host, table, toggles, fetches, click, points, packet, dataNode,
     selection: context.window.healthcheckSleepSelection};
 }
 let ui = setup([series('garmin', ['value', 'ambiguous', 'no_records']), series('google', ['value', 'value', 'value'])]);
@@ -109,6 +116,8 @@ assert.match(ui.detail.innerHTML, /Ночь на 10 ноября/);
 ui = setup([series('google', ['value', 'value', 'value'])]);
 assert.match(ui.detail.innerHTML, /Ночь на 10 ноября/);
 assert.match(ui.fetches[0], /provider=google.*wake_date=2026-11-10/);
+assert.match(ui.fetches[0], /awakenings_for=google2/);
+assert.doesNotMatch(ui.fetches[0], /sleep_need_for/);
 ui = setup([series('garmin', ['value', 'value', 'ambiguous'])]);
 assert.match(ui.detail.innerHTML, /Несколько записей за дату/);
 assert.equal(ui.fetches.length, 0);
@@ -156,5 +165,74 @@ assert.equal(selectionUpdates, 2);
 ui = setup([series('garmin', ['value', 'value', 'value'])]);
 assert.match(ui.detail.innerHTML, /Ночь на 10 ноября/);
 assert.match(ui.fetches[0], /provider=garmin.*wake_date=2026-11-10/);
+assert.match(ui.fetches[0], /sleep_need_for=garmin2/);
+assert.doesNotMatch(ui.fetches[0], /awakenings_for/);
 assert.deepEqual(JSON.parse(ui.dataNode.textContent), ui.packet);
-console.log('PASS: default/end-date, empty/latest, ambiguous, source, arrows, legend, packet unchanged');
+
+async function switchSources() {
+  const garmin = series('garmin', ['value', 'no_records', 'value']);
+  const google = series('google', ['value', 'value', 'value']);
+  Object.assign(google.points[2], {value_seconds: 23400, value_hours: 6.5});
+  const pending = new Map();
+  const view = setup([garmin, google], url => new Promise(resolve => {
+    pending.set(new URL(url, 'http://localhost').searchParams.get('provider'), resolve);
+  }));
+  function reply(item, source_id = item.provider) {
+    const point = item.points[2];
+    const session = {record_id: point.record_id, wake_date: point.wake_date, metrics: {
+      sleep_duration_asleep_seconds: {eligible: true, value: point.value_seconds},
+      sleep_time_in_bed_seconds: {eligible: true, value: point.value_seconds + 600},
+      sleep_stage_light_seconds: {eligible: true, value: 3600},
+      sleep_score: {eligible: true, value: 92}
+    }};
+    return {ok: true, json: () => ({provider: item.provider, wake_date: point.wake_date,
+      sources: [{source: {source_id}, sessions: [session]}]})};
+  }
+  function selected(item) {
+    const active = view.points().filter(node => node.getAttribute('aria-pressed') === 'true');
+    assert.equal(active.length, 1);
+    assert.equal(active[0].getAttribute('data-sleep-series-id'), item.series_id);
+    assert.equal(active[0].getAttribute('data-wake-date'), dates[2]);
+    assert.equal(view.detail.querySelector('[data-night-source="' + item.series_id + '"]').getAttribute('aria-pressed'), 'true');
+    assert.match(view.detail.innerHTML, /Ночь на 10 ноября/);
+    assert.ok(view.detail.innerHTML.includes('>' + item.label + '</p>'));
+  }
+  selected(garmin);
+  view.click('data-night-source', 'google');
+  selected(google);
+  assert.match(view.detail.innerHTML, /aria-label="6 ч 30 мин"/);
+  pending.get('google')(reply(google));
+  await new Promise(setImmediate);
+  assert.match(view.slot.innerHTML, /6 ч 40 мин/);
+  const before = view.slot.innerHTML;
+  pending.get('garmin')(reply(garmin));
+  await new Promise(setImmediate);
+  assert.equal(view.slot.innerHTML, before);
+  view.click('data-night-source', 'garmin');
+  selected(garmin);
+  assert.match(view.detail.innerHTML, /aria-label="7 ч 00 мин"/);
+  assert.match(view.detail.innerHTML, /7 ч 10 мин/);
+  const chart = view.host.children.at(-1);
+  chart.getScreenCTM = () => ({inverse() {}});
+  const [g, other] = view.points().filter(n => n.getAttribute('data-wake-date') === dates[2]);
+  const circle = g.querySelector('circle');
+  const event = {detail: 1, target: other, clientX: Number(circle.getAttribute('cx')),
+    clientY: Number(circle.getAttribute('cy'))};
+  assert.ok(Math.abs(event.clientY - other.querySelector('circle').getAttribute('cy')) < 27);
+  view.click('data-night-source', 'google');
+  chart.events.click(event);
+  selected(garmin);
+  assert.equal(activeNode, g);
+  assert.equal(view.fetches.length, 2);
+  for (const other of [reply(garmin, 'other'), reply(garmin)]) {
+    const night = other.json();
+    if (night.sources[0].source.source_id === 'garmin') {
+      night.sources[0].sessions[0].metrics.sleep_duration_asleep_seconds.value++;
+    }
+    const stale = setup([garmin], async () => ({ok: true, json: () => night}));
+    await new Promise(setImmediate);
+    assert.match(stale.slot.innerHTML, /data-sleep-session-state="missing"/);
+    assert.doesNotMatch(stale.slot.innerHTML, /data-night-tile/);
+  }
+}
+switchSources().then(() => console.log('PASS: timeline selection, missing nights and delayed details'));

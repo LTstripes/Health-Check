@@ -13,6 +13,7 @@
     svg.querySelectorAll('text[data-axis]').forEach(node => {
       const label = document.createElement('span');
       label.className = 'owner-chart-overlay-label';
+      label.setAttribute('data-axis', node.getAttribute('data-axis'));
       label.textContent = node.textContent;
       label.style.left = ((Number(node.getAttribute('x')) - box.x) / box.width * 100) + '%';
       label.style.top = ((Number(node.getAttribute('y')) - box.y) / box.height * 100) + '%';

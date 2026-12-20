@@ -19,14 +19,36 @@
     <p class="night-card-label">Длительность сна</p>
     <p class="night-card-figure" data-owner-state="{{ 'present' if duration.eligible else 'unavailable' }}">{{ source_sleep_value(duration, session, 'sleep_duration_asleep_seconds') }}</p>
   </div>
+  {% if provider == 'garmin' and session.sleep_need_minutes %}
+  <p class="night-card-need" data-sleep-need>Рекомендация Garmin · <strong>{{ (session.sleep_need_minutes * 60)|owner_duration }}</strong> · <time datetime="{{ session.wake_date }}">{{ session.wake_date|owner_date }}</time></p>
+  {% endif %}
   <p class="night-card-window">
     {% for code in ('sleep_start_at', 'sleep_end_at') %}<span data-source-sleep-metric="{{ code }}" data-owner-state="{{ 'present' if session.metrics[code].eligible else 'unavailable' }}">{{ source_sleep_value(session.metrics[code], session, code, compact=true) }}</span>{% if not loop.last %}<span aria-hidden="true"> → </span>{% endif %}{% endfor %}
   </p>
+  {% if provider == 'garmin' and session.garmin_stage_summary %}
+  <section class="night-card-stages" data-garmin-stage-summary>
+    <h4>Стадии сна</h4>
+    <ul class="night-stage-legend">
+      {% for row in session.garmin_stage_summary.rows %}
+      <li>
+        <span class="night-stage-key night-stage-{{ row.key }}" aria-hidden="true"></span>
+        <span class="night-stage-name">{{ row.label }}</span>
+        <span class="night-stage-figures"><span class="{{ 'night-stage-value' if row.state == 'value' else 'night-card-missing' }}">{{ row.text }}</span></span>
+      </li>
+      {% endfor %}
+    </ul>
+    <p class="night-card-note">{{ session.garmin_stage_summary.note }}</p>
+  </section>
+  {% else %}
   <div class="night-card-stages"><h4>Стадии сна</h4><dl class="night-stage-legend">
     {% for code, name in source_sleep_details if code != 'sleep_time_in_bed_seconds' %}
     <div data-source-sleep-metric="{{ code }}"><dt>{{ name }}</dt><dd>{{ source_sleep_value(session.metrics[code], session, code) }}</dd></div>
     {% endfor %}
   </dl></div>
+  {% endif %}
+  {% if provider == 'google' and session.short_awakenings %}
+  <p class="night-card-label" data-short-awakenings>Короткие пробуждения · <strong>{{ session.short_awakenings|length }}</strong></p>
+  {% endif %}
   <dl class="night-card-tiles">
     {% for code, name in [('sleep_time_in_bed_seconds', 'Время в постели')] + ([('sleep_score', 'Оценка сна Garmin')] if provider == 'garmin' else []) %}
     <div class="night-card-tile" data-source-sleep-metric="{{ code }}"><dt>{{ name }}</dt><dd data-owner-state="{{ 'present' if session.metrics[code].eligible else 'unavailable' }}">{{ source_sleep_value(session.metrics[code], session, code) }}</dd></div>

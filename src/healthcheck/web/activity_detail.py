@@ -1,7 +1,7 @@
 """Read-only saved Garmin activity session detail page (#345).
 
 One explicit persisted ``garmin_source_id`` plus one current activity record id.
-The page renders only existing typed evidence from the accepted read contract; a
+The page supplements typed evidence with a bounded read of its linked original. A
 missing, unknown, retired, non-activity or cross-source record returns a bounded
 error instead of another session. No live endpoint, provider, schema or write.
 """
@@ -19,6 +19,7 @@ from fastapi.templating import Jinja2Templates
 from sqlalchemy.exc import SQLAlchemyError
 
 from healthcheck.db.engine import session_scope
+from healthcheck.web.activity_breakdown import session_breakdown
 from healthcheck.web.common import database_unavailable, request_engine
 from healthcheck.web.detail_navigation import local_return_href
 from healthcheck.web.garmin_query import GarminQueryError, GarminQueryService
@@ -31,6 +32,20 @@ from healthcheck.web.owner_presentation import (
     register_owner_filters,
 )
 from healthcheck.web.pages import _persist_error, render_error
+from healthcheck.web.read_snapshot import ensure_read_snapshot
+
+
+def _zone_time(seconds: int | float) -> str:
+    if 0 < seconds < 1:
+        return "<1 с"
+    minutes, rest = divmod(round(seconds), 60)
+    return f"{minutes} мин {rest:02} с" if minutes else f"{rest} с"
+
+
+def _session_kcal(value: int | float) -> str:
+    shown = owner_number(value)
+    return "<0,1 ккал" if value > 0 and shown == "0" else f"{shown} ккал"
+
 
 router = APIRouter()
 templates = Jinja2Templates(directory=str(Path(__file__).resolve().parent / "templates"))
@@ -39,6 +54,7 @@ templates.env.filters.update(owner_activity_type=owner_activity_type)
 templates.env.filters.update(
     owner_date=owner_date, owner_number=owner_number,
     owner_duration=owner_duration, owner_distance=owner_distance,
+    zone_time=_zone_time, session_kcal=_session_kcal,
 )
 
 _SESSION_NOT_FOUND_CODES = frozenset(
@@ -103,10 +119,14 @@ def garmin_session_detail_page(
                             message="Неверный возврат к списку сессий.", status_code=400)
     try:
         with session_scope(request_engine(request)) as session:
+            ensure_read_snapshot(session)
             service = GarminQueryService(session, request.app.state.settings)
             detail = service.activity_session_detail(
                 garmin_source_id=garmin_source_id or "",
                 activity_record_id=record_id or "",
+            )
+            breakdown = session_breakdown(
+                session, request.app.state.settings.data_dir / "artifacts", detail
             )
     except GarminQueryError as exc:
         if exc.code in _SESSION_NOT_FOUND_CODES:
@@ -135,6 +155,7 @@ def garmin_session_detail_page(
         context={
             "page": "garmin",
             "detail": detail,
+            "breakdown": breakdown,
             "back_href": sessions_return or _back_href(detail, metric_code, start_date, end_date),
             "back_label": "К сессиям за период" if sessions_return else "К журналу активности",
         },

@@ -25,7 +25,6 @@ from healthcheck.ingestion.photo.synthetic import (
     weigh_in_payload,
 )
 from healthcheck.logging import configure_logging
-from healthcheck.web.ingest_app import create_ingest_app
 from healthcheck.web.ui_app import create_ui_app
 from photo_fixtures import photo_environment
 
@@ -536,11 +535,6 @@ def test_api_create_list_detail_confirm_reject(photo_env):
         )
         assert reprocessed.status_code == 200
         assert reprocessed.json()["extractor_version"] == "2"
-    ingest, _ = create_ingest_app(settings)
-    with TestClient(ingest) as ingest_client:
-        assert ingest_client.get("/api/imports").status_code == 404
-        assert ingest_client.post("/api/imports/photos").status_code == 404
-        assert ingest_client.post("/api/import-candidates/confirm").status_code == 404
 
 
 def test_logs_do_not_contain_extracted_values(photo_env):
