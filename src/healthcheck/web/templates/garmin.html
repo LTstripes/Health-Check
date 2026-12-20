@@ -20,8 +20,8 @@
 <article class="activity-metric-card"><h3>{{ label }}</h3><p class="activity-training-value">{{ field_value(block.fields[code] if block else none, scale=scale) }}</p>{{ owner.value_meta('Garmin', (block.source_timestamp_utc or block.source_date) | owner_date if block else 'Дата не указана') }}</article>
 {%- endmacro %}
 {% macro journal_table(activities, sel, query) -%}
-<div class="table-scroll" tabindex="0" role="region" aria-label="Сессии Garmin"><table class="garmin-table activity-journal-table"><thead><tr><th scope="col">Дата</th><th scope="col">Вид</th><th scope="col">Длительность</th><th scope="col">Дистанция, км</th><th scope="col"><span data-activity-checkbox-ui hidden>Сравнить</span></th></tr></thead><tbody>
-{% for activity in activities %}<tr><td>{{ (activity.source_local_date or activity.local_wall_time or activity.measured_at_utc) | owner_short_date }}</td><td><a class="activity-session-link" href="/garmin/session?garmin_source_id={{ sel.selected_source_id | urlencode }}&amp;record_id={{ activity.record_id | urlencode }}{{ query }}">{{ activity.activity_type | owner_activity_type }}</a></td><td aria-label="Длительность недоступна в журнале">—</td><td aria-label="Дистанция недоступна в журнале">—</td><td><label class="activity-compare-choice" data-activity-checkbox-ui hidden><input type="checkbox" data-activity-compare="{{ activity.record_id }}"> сравнить<span class="visually-hidden">: {{ activity.activity_type | owner_activity_type }} · {{ activity.source_local_date | owner_short_date }}</span></label></td></tr>{% endfor %}
+<div class="table-scroll" tabindex="0" role="region" aria-label="Сессии Garmin"><table class="garmin-table activity-journal-table"><thead><tr><th scope="col">Дата</th><th scope="col">Вид</th><th scope="col"><span data-activity-checkbox-ui hidden>Сравнить</span></th></tr></thead><tbody>
+{% for activity in activities %}<tr data-journal-type="{{ activity.activity_type | owner_activity_type }}"><td>{{ (activity.source_local_date or activity.local_wall_time or activity.measured_at_utc) | owner_short_date }}</td><td><a class="activity-session-link" href="/garmin/session?garmin_source_id={{ sel.selected_source_id | urlencode }}&amp;record_id={{ activity.record_id | urlencode }}{{ query }}">{{ activity.activity_type | owner_activity_type }}</a></td><td><label class="activity-compare-choice" data-activity-checkbox-ui hidden><input type="checkbox" data-activity-compare="{{ activity.record_id }}"> сравнить<span class="visually-hidden">: {{ activity.activity_type | owner_activity_type }} · {{ activity.source_local_date | owner_short_date }}</span></label></td></tr>{% endfor %}
 </tbody></table></div>
 {%- endmacro %}
 {% macro compare_button() -%}<button type="button" data-compare-selected hidden disabled>Сравнить выбранные (0)</button>{%- endmacro %}
@@ -55,18 +55,24 @@
    <div class="activity-saved-summary"><h2>В журнале Garmin</h2><p><strong>{{ payload.activities | length | owner_activity_count }}</strong>: {{ type_counts.keys() | join(", ") | lower }}</p>
     <details class="owner-details"><summary>ⓘ Состав журнала</summary><ul class="activity-type-counts" aria-label="Виды сохранённых сессий">{% for label, count in types[:3] %}<li>{{ label }} <strong>{{ count }}</strong></li>{% endfor %}{% if types | length > 3 %}<li>Другие виды <strong>{{ types[3:] | sum(attribute='1') }}</strong></li>{% endif %}</ul></details>
    </div>
-   <div class="activity-recent"><h2>Последние сессии</h2>
-    {{ journal_table(payload.activities[:5], sel, session_query.value) }}
-    {{ compare_button() }}
+   <div class="activity-filter" hidden>
+     <label>Вид занятия
+       <select id="journal-filter"><option value="">Все виды</option>
+         {% for label,count in types %}<option value="{{ label }}">{{ label }} · {{ count }}</option>{% endfor %}
+       </select>
+     </label>
+     <span aria-live="polite" id="journal-count"></span>
    </div>
+  </div>
+  <div class="activity-history">
+    <div class="journal-heading"><h2>Последние сессии</h2>{{ compare_button() }}</div>
+    {{ journal_table(payload.activities, sel, session_query.value) }}
   </div>
   {% else %}<h2>Последние сессии</h2><p data-owner-state="unavailable" class="unavailable">Список сессий недоступен или не содержит сохранённых записей. Нагрузка не считается нулевой.</p>{% endif %}
   <p class="muted activity-journal-context">Журнал: до 50 записей, вне периода аналитики. Полнота тренировок по дням неизвестна.</p>
-  {% call owner.info_details('Состав журнала и «—»') %}<p>«—» — значение недоступно в журнале; это не ноль. Длительность и дистанция доступны в сохранённой сессии, если источник их передал. Журнал не подтверждает отсутствие тренировок в другие дни.</p><p>Первая выбранная сессия — A, вторая — B. Разница — B минус A.</p>{% endcall %}
+  {% call owner.info_details('Как сравнивать занятия') %}<p>Длительность и дистанция доступны в сохранённой сессии, если источник их передал. Журнал не подтверждает отсутствие тренировок в другие дни.</p><p>Первая выбранная сессия — A, вторая — B. Разница — B минус A.</p>{% endcall %}
  </section>
- <details class="card owner-details activity-history"><summary>Полный журнал · до 50 последних записей{% if payload.activities %} · {{ payload.activities | length }} сохранено{% endif %}</summary>
-  {% if payload.activities %}{{ journal_table(payload.activities, sel, session_query.value) }}{{ compare_button() }}{% else %}<p class="unavailable">Сохранённые сессии недоступны. Это не подтверждает отсутствие тренировок.</p>{% endif %}
- </details>
+
 </div>
  <section id="activity-comparison" class="card activity-comparison" data-activity-panel><h2>Сравнить сессии</h2>
   <form id="activity-form" class="inline-edit">{% for side in ['a', 'b'] %}<label>Сессия {{ side | upper }}<select id="activity-{{ side }}" aria-describedby="activity-selection-hint"><option value="">Выбери сессию</option>{% for activity in payload.activities %}<option value="{{ activity.record_id }}">{{ activity.activity_type | owner_activity_type }} · {{ (activity.source_local_date or activity.local_wall_time or activity.measured_at_utc) | owner_date }} · {{ loop.index }}</option>{% endfor %}</select></label>{% endfor %}<button type="submit" disabled>Сравнить A и B</button></form>
@@ -117,9 +123,9 @@
 </div>
 {% call owner.technical_details('activity-technical') %}
  <p>Показатели Garmin не являются медицинским заключением или рекомендацией тренироваться. Связь источника с устройством не подтверждает производителя каждой метрики.</p>
- <h2>Источник и последние снимки</h2><pre>{{ sel | tojson(indent=2) }}</pre><pre>{{ overview | tojson(indent=2) }}</pre>
+ <details><summary>Источник и последние снимки</summary><pre data-read-json="garmin-dashboard-data" data-fields="source_selection training_overview"></pre></details>
  <h3>Результаты аналитики</h3><p id="result-identity">Запрос ещё не выполнен</p><div id="series-coverage"></div><pre id="series-evidence"></pre><pre id="activity-evidence"></pre><pre id="lag-evidence"></pre>
- <h3>Сессии и определения метрик</h3><pre>{{ payload.activities | tojson(indent=2) }}</pre><pre>{{ payload.scalar_metrics | tojson(indent=2) }}</pre><pre>{{ payload.native_score_labels | tojson(indent=2) }}</pre>
+ <details><summary>Сессии и определения метрик</summary><pre data-read-json="garmin-dashboard-data" data-fields="activities scalar_metrics native_score_labels"></pre></details>
 {% endcall %}
 <script id="activity-type-names" type="application/json">{{ activity_type_names | tojson }}</script>
 <script id="garmin-dashboard-data" type="application/json">{{ payload | tojson }}</script><script id="activity-metric-names" type="application/json">{{ metric_names | tojson }}</script>

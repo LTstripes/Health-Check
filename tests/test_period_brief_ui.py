@@ -186,7 +186,7 @@ def test_period_brief_rendered_source_hides_identity_until_technical_details(tmp
         for disclosure in disclosures:
             if marker == "data-intensity-evidence":
                 assert source_id in disclosure.text
-            disclosure.children = [disclosure.one("summary")]
+            disclosure.children = [disclosure.find("summary")[0]]
     primary = document.text
     assert "Garmin" in primary
     assert source_id not in primary and source_instance_id not in primary
@@ -702,7 +702,7 @@ def test_brief_source_status_is_source_explicit():
         }
     }
     assert _brief_source_status(brief) == (
-        "Garmin: Данные доступны · Google: Состояние данных не определено"
+        "Garmin: свежие данные · Google: свежесть неизвестна"
     )
     assert _brief_source_status({"sections": {}}) is None
     assert _brief_source_status({"sections": {"data_quality": {"coverage": {}}}}) is None

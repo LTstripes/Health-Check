@@ -197,7 +197,7 @@ def test_overview_and_statistics_html(database, days, monkeypatch):
             assert 'ккал/день' in card
         else:
             assert 'нет данных' in card and '0 ккал' not in card
-        assert ('data-coverage-qualifier=' in card) == (days == 2)
+        assert f'data-coverage-qualifier="{days}/7"' in card
         stats = client.get('/statistics', params={"period": "7", "end_date": "2099-01-07",
                                                   "garmin_source_id": source or ""})
         assert stats.status_code == 200

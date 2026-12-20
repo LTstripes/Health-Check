@@ -182,6 +182,8 @@ def test_production_http_packet_and_js_render(tmp_path, days):
     assert 'Рабочие дни: пн–пт · изменить' in section
     assert 'Разброс начала' in section and 'Разброс окончания' in section
     assert 'Середина: рабочие → свободные · сдвиг' in section
+    assert 'Начало — граница записи. Конец — граница последней стадии сна.' in section
+    assert 'Начало — граница сессии. Конец — граница сессии.' in section
     assert f'из {days} ночей' in section
     packet = json.loads(re.search(
         r'<script id="sleep-timeline-data" type="application/json">(.*?)</script>',

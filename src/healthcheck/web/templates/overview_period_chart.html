@@ -12,7 +12,7 @@
       {% else %}<rect x="{{ point.x - 2 }}" y="24" width="4" height="80" fill="url(#hatch-{{ kind }})"/>{% endif %}
     {% endfor %}
   {% endcall %}
-  <figcaption>{{ 'Часы сна · дата пробуждения' if duration else 'Дневные максимумы' }}</figcaption>
+  <figcaption>{{ 'Часы сна · дата пробуждения · Garmin' if duration else 'Дневные максимумы' }}</figcaption>
 </figure>
 
 {% endif %}

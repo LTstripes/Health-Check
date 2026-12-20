@@ -57,3 +57,9 @@
 @media (max-width: 1100px) {
   .statistics-bottom { grid-template-columns: minmax(0, 1fr); }
 }
+
+.steps-origin { margin: 14px 0 0; }
+.steps-origin summary { min-height: 44px; cursor: pointer; line-height: 44px; }
+.steps-origin dl { display: grid; grid-template-columns: minmax(10rem, 1fr) 2fr; gap: .4rem 1rem; }
+.steps-origin dd { margin: 0; overflow-wrap: anywhere; }
+.steps-origin dt { color: var(--muted); }

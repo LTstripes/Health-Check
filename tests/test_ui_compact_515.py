@@ -164,7 +164,7 @@ def _frozen(monkeypatch, instant):
     monkeypatch.setattr(pages, "datetime", FrozenDatetime)
 
 
-def test_overview_cards_show_short_coverage_qualifier_only_when_incomplete(
+def test_overview_cards_show_short_coverage_qualifier_outside_details(
     database, monkeypatch,
 ):
     source_id, settings = seed_completed(database)
@@ -178,11 +178,12 @@ def test_overview_cards_show_short_coverage_qualifier_only_when_incomplete(
     sleep = dom.one("div", **{"data-overview-period-sleep": None})
     stress = dom.one("div", **{"data-overview-stress": None})
     battery = dom.one("div", **{"data-overview-body-battery": None})
-    for card, noun in ((sleep, "ночей"), (stress, "дней"),
-                       (battery, "дней")):
+    garmin = sleep.one("div", **{"data-sleep-average": "garmin"})
+    for card, noun in ((garmin, "Ночей"), (stress, "Дней"), (battery, "Дней")):
         qualifier = card.one("span", classes=("overview-coverage",))
         assert qualifier.attrs["data-coverage-qualifier"] == "2/7"
-        assert qualifier.text.strip() == f"2 из 7 {noun}"
+        assert qualifier.text.strip() == "2/7"
+        assert qualifier.attrs["title"] == f"{noun} со значением — 2 из 7"
         for detail in card.find("details"):
             if "open" not in detail.attrs:
                 assert qualifier not in detail.find("span", classes=("overview-coverage",))
