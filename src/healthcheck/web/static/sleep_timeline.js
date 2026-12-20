@@ -91,6 +91,7 @@
       source_id: series.source.source_id
     });
     if (series.provider === "garmin" && point.record_id) params.set("sleep_need_for", point.record_id);
+    if (series.provider === "google" && point.record_id) params.set("awakenings_for", point.record_id);
     const entry = { value: undefined };
     entry.promise = fetch((data.night_endpoint || "/api/sleep/night") + "?" + params.toString(), {
       headers: { Accept: "application/json" },

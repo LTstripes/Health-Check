@@ -68,6 +68,7 @@ from healthcheck.web.query import (
     group_review_events,
 )
 from healthcheck.web.read_snapshot import ensure_read_snapshot
+from healthcheck.web.sleep_awakenings import add_short_awakenings
 from healthcheck.web.sleep_context import read_sleep_context
 from healthcheck.web.sleep_need import add_sleep_need
 from healthcheck.web.sleep_timeline import (
@@ -809,6 +810,10 @@ def sleep_page(
                         session, request.app.state.runtime_paths, source_sleep,
                         source_id=selection["selected_source_id"], day=end,
                     )
+                else:
+                    add_short_awakenings(
+                        session, request.app.state.runtime_paths, source_sleep, day=end,
+                    )
             google_results = [
                 read_google_daily_vitals(
                     session,
@@ -954,6 +959,7 @@ def sleep_night(
     wake_date: str | None = None,
     source_id: str | None = None,
     sleep_need_for: str | None = None,
+    awakenings_for: str | None = None,
 ) -> JSONResponse:
     """One exact persisted night for the timeline detail panel, read-only.
 
@@ -981,6 +987,11 @@ def sleep_night(
                 add_sleep_need(
                     session, request.app.state.runtime_paths, packet, source_id=source_id,
                     day=day, requested_record=sleep_need_for,
+                )
+            elif provider == "google" and source_id and awakenings_for:
+                add_short_awakenings(
+                    session, request.app.state.runtime_paths, packet,
+                    day=day, requested_record=awakenings_for,
                 )
     except SQLAlchemyError as exc:
         if database_unavailable(exc):

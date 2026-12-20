@@ -195,8 +195,12 @@
     return html + '</tbody></table></div></section>';
   }
 
-  function hypnogram(session) {
+  function hypnogram(session, provider) {
     const metrics = session.metrics || {};
+    const wakes = provider === "google" && Array.isArray(session.short_awakenings)
+      ? session.short_awakenings : [];
+    const legend = wakes.length ? '<span data-short-awakenings>Короткие пробуждения · <strong>' +
+      wakes.length + '</strong></span>' : "";
     // Each stage metric freezes the same collection. Take it once, never concatenate
     // metrics, sources or sessions. A withheld total can still disclose saved rows.
     const evidence = STAGES.map(item => (metrics[item[0]] || {}).evidence || {});
@@ -204,7 +208,7 @@
       rows.some(row => row.interval_kind === "sleep_stage")) || [];
     const stages = snapshots.filter(row => row.interval_kind === "sleep_stage");
     if (!stages.length) return {details: "", html: '<p class="night-card-note" data-hypnogram="totals-only">' +
-      'Последовательность стадий не сохранена — показаны только итоги</p>'};
+      'Последовательность стадий не сохранена — показаны только итоги</p>' + legend};
 
     const allEvidence = Object.values(metrics).map(cell => cell.evidence || {});
     const temporals = [];
@@ -243,10 +247,11 @@
     // endpoint contradicts it. Never guess the instant of a DST/travel transition.
     const fixedOffset = offsets.size === 1 && pairedOffset(start) !== null &&
       pairedOffset(start) === pairedOffset(end) ? pairedOffset(start) : null;
-    const clock = (stamp, full = false) => {
+    const clock = (stamp, full = false, seconds = false) => {
       const offset = pairedOffset(stamp) ?? fixedOffset;
       const local = new Date(stamp + (offset ?? 0) * 60000);
-      const time = pad(local.getUTCHours()) + ":" + pad(local.getUTCMinutes());
+      const time = pad(local.getUTCHours()) + ":" + pad(local.getUTCMinutes()) +
+        (seconds ? ":" + pad(local.getUTCSeconds()) : "");
       const zone = offset === null || offset === 0 ? " UTC" : " UTC" + (offset < 0 ? "−" : "+") +
         pad(Math.floor(Math.abs(offset) / 60)) + ":" + pad(Math.abs(offset) % 60);
       return (full ? local.toISOString().slice(0, 10) + " " : "") + time +
@@ -301,6 +306,15 @@
         '<foreignObject class="night-hypno-tooltip" x="0" y="0" width="100%" height="78" aria-hidden="true">' +
         '<div xmlns="http://www.w3.org/1999/xhtml">' + esc(label) + '</div></foreignObject></g>';
     });
+    // A separate marker lane between gaps and the time axis. These are annotations,
+    // never new stages, and the original segments and durations above stay intact.
+    wakes.forEach(row => {
+      const a = instant(row.start), b = instant(row.end), position = x((a + b) / 2);
+      const label = "Короткое пробуждение · " + clock(a, false, true) + "–" + clock(b, false, true);
+      svg += '<rect class="night-hypno-wake" x="' + position + '" y="92" width="2.5" height="10" ' +
+        'rx="1.25" transform="translate(-1.25)" role="img" aria-label="' + esc(label) +
+        '"><title>' + esc(label) + '</title></rect>';
+    });
     const tick = (stamp, anchor) => '<text class="night-hypno-tick" x="' + x(stamp) +
       '" y="119" text-anchor="' + anchor + '">' + esc(clock(stamp)) + '</text>';
     svg += tick(start, "start");
@@ -311,7 +325,7 @@
     }
     svg += tick(end, "end") + '</svg>';
     let html = '<figure class="night-hypno" data-hypnogram="intervals"><figcaption class="night-card-label">' +
-      'Гипнограмма</figcaption><div class="night-hypno-chart"><div class="night-hypno-levels" aria-hidden="true">';
+      'Гипнограмма' + legend + '</figcaption><div class="night-hypno-chart"><div class="night-hypno-levels" aria-hidden="true">';
     LEVELS.forEach(item => { html += '<span>' + item[2] + '</span>'; });
     html += '</div>' + svg + '</div>';
     if (fixedOffset === null) html += '<p class="night-card-note">Местное время — по сохранённым смещениям; ' +
@@ -379,7 +393,7 @@
       return need + '<p class="night-card-note" data-night-sparse>Сохранена только длительность сна — без стадий и границ.</p>' +
         disclosures(session, "", evidence);
     }
-    const hypno = hypnogram(session);
+    const hypno = hypnogram(session, series.provider);
     return need + windowLine(session) + stagesBlock(session) + hypno.html + tiles(series, session) + notes(session) +
       disclosures(session, hypno.details, evidence);
   }

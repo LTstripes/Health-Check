@@ -976,6 +976,19 @@ units/eligibility; source `sleep_duration_seconds` never implies `sleep_stages`/
 Reader methods are `read_source_sleep_night`, `resolve_source_sleep_point`, `read_source_sleep_range`;
 `selected_source_id`/`wake_date` remain exact.
 
+For Google wearable-family Sleep, the UI may annotate a session with
+[`shortAwakenings`](https://developers.google.com/health/data-types/sleep) from its
+saved `reconcile` page (#701). The timeline requests `awakenings_for` with the exact
+source and record. The separate Google view enriches each matching card independently.
+Require the current record, observation, raw payload and verified content-addressed
+artifact to agree. Match one unique pair of UTC bounds and one matching
+`dataPointName`, independent of page order. Limit enrichment to 25 target sessions,
+25 points per page, 1 MiB per original and 512 short intervals per session.
+Only distinct, positive, in-session `AWAKE` intervals produce markers. Ignore
+surrounding sleep types such as LIGHT and REM. Missing, ambiguous or unusable
+evidence omits the annotation. These markers never enter stage, WASO, duration
+or other metric calculations.
+
 Garmin Sleep v4 accepts integral epoch-ms paired `dailySleepDTO.sleepStartTimestampGMT/Local` and
 `sleepEndTimestampGMT/Local`. GMT proves instant; Local is nominal wall-clock encoding. Exact
 whole-minute difference establishes each endpoint offset, not IANA zone. Original Local/path and
