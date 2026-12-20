@@ -58,6 +58,8 @@ def daily_series(packet):
             else:
                 values[i] = value
                 states[i] = "partial" if row.get("partial") else state
+                if row.get("role_uncertain"):
+                    states[i] = ("partial_" if row.get("partial") else "") + "role_uncertain"
         series.append(
             {
                 "provider": provider,

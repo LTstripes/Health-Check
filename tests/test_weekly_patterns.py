@@ -151,3 +151,19 @@ def test_distinct_google_accounts_and_untrusted_nap(profile):
         )
         assert h.days[str(DAY)]["ghrv"] == 52 and "gsleep" not in h.days[str(DAY)]
         assert not any("ghrv" in v for d, v in h.days.items() if d != str(DAY))
+
+
+def test_missing_exercise_does_not_break_google_hrv_or_garmin(profile):
+    from scripts.weekly_patterns.history import GoogleSources, google_rows
+
+    from healthcheck.db.engine import session_scope
+    from test_combined_evidence import _seed_vital
+    from test_sleep_evidence import DAY
+
+    source = _seed_vital(profile, "google", "hrv", value=51)
+    h = History()
+    h.put(str(DAY), "steps", 35)
+    with session_scope(profile[1]) as session:
+        google_rows(session, h, DAY, GoogleSources(hrv=source, exercise="missing"))
+    assert not h.exercise_complete and h.days[str(DAY)]["ghrv"] == 51
+    assert "Проверка занятий Google пропущена" in render(h, DAY).decode()

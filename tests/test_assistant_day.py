@@ -314,3 +314,9 @@ def test_daily_read_limit_is_unknown_and_ineligible_is_not_a_value(bound):
             assert item["days_with_value"] is None and item["states"] == ["read_limit_exceeded"]
         if item["metric"] == "daily_hrv_average_ms":
             assert item["days_with_value"] == 0 and item["states"] == ["wrong_unit"]
+    sections["sleep"]["providers"]["google"]["source_range"] = {
+        "state": "records", "series": [{"points": [{"wake_date": str(DAY), "value": 3000,
+        "state": "value", "role_uncertain": True}]}]}
+    row = next(s for s in daily_series(packet)["series"]
+               if s["provider"] == "google" and s["metric"] == "sleep_duration_asleep")
+    assert row["states"] == ["role_uncertain"]

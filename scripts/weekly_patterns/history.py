@@ -265,10 +265,15 @@ def google_rows(session, history, end, sources):
                         history.put(day, "gsleep", point["value"] / 3600)
                     elif point["record_id"] or point["candidate_record_ids"]:
                         history.exclude(day, "gsleep", "нет подтверждённого основного сна")
-        if sources.exercise:
-            exercise = read_saved_exercise(
-                session, source_id=sources.exercise, start_date=max(first, start), end_date=stop
-            )
+        if sources.exercise and history.exercise_complete:
+            try:
+                exercise = read_saved_exercise(
+                    session, source_id=sources.exercise, start_date=max(first, start), end_date=stop
+                )
+            except ValueError as exc:
+                if exc.args != ("unknown exercise source",):
+                    raise
+                exercise = {"search_complete": False}
             if not exercise["search_complete"]:
                 history.exercise_complete = False
             for item in exercise["sessions"] if exercise["search_complete"] else []:
