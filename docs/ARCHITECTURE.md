@@ -1030,6 +1030,17 @@ and the saved duration must agree. Only positive integer `sleepNeed.actual` minu
 `displayedForTheDay` is false. Missing or conflicting evidence omits just the recommendation.
 Neither baseline nor next-night values fill gaps. No sleep debt is computed.
 
+The same selected-original read can supply `garmin_stage_summary` with or without
+a recommendation (#704). This card-only section is omitted if either original
+stage array or any persisted stage intervals exist, including partial ones.
+Read `dailySleepDTO` light, deep, REM and awake seconds independently as nonnegative
+int32 values within any confirmed session bound. Legacy summaries may check
+elapsed time against both original UTC endpoints. This does not establish new
+time metrics or a chronology. Keep zero distinct from missing or invalid data.
+Report discrepancies between light + deep + REM and original sleep seconds exactly,
+without adjusting either total. Awake and positive unmeasured seconds stay separate.
+No WASO, stage percentage, analysis, export, or database change follows from these totals.
+
 ### Independent sleep sources and R05 archive
 
 Sleep, Overview, Statistics and assistant exports retain separate Garmin and Google observations.
