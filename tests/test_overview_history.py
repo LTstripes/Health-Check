@@ -13,6 +13,7 @@ from healthcheck.garmin.normalization import normalize_garmin_payload
 from healthcheck.garmin.persistence import GarminCollectionScope, GarminPersistenceRepository
 from healthcheck.web import overview_history, pages, period_brief_query
 from healthcheck.web.ui_app import create_ui_app
+from test_body_battery_read import seed_battery
 from test_garmin_completed_steps import ABSENT, acquire
 from test_overview_completed import IDENTITY
 from test_stress_baseline import acquire as stress
@@ -175,3 +176,56 @@ def test_incomplete_daily_search_never_upgrades_an_early_candidate(database, cli
     data = current["period_stress"]
     assert data["mean_value"] == 14 and not data.get("summary_days")
     assert not current["history"]
+
+
+def morning(db, index, value, *, at=NOW, status="succeeded", account=IDENTITY.source_instance_id):
+    return acquire(
+        db[2], db[3], ABSENT, day=FIRST + timedelta(days=index), at=at,
+        status=status, account=account, extra={"bodyBatteryAtWakeTime": value},
+    ).source.id
+
+
+def test_morning_only_shows_latest_available_zero_and_real_date(database, client):
+    source = morning(database, 0, 100)
+    morning(database, 1, 0)
+    for i, value in enumerate((None, False, -1, 101, "20"), start=2):
+        morning(database, i, value)
+    morning(database, -1, 60)
+    morning(database, 6, 90, account="other-account")
+    current, html = overview(client, source)
+    battery = current["body_battery"]
+    assert battery["wake"] == [("2099-01-09", 0), ("2099-01-08", 100)]
+    assert battery["selected"]["mean_value"] is None
+    assert not battery["selected"]["daily_maxima"]
+    assert not current["history"]
+    assert 'При пробуждении · <b>0</b> · <time datetime="2099-01-09">' in html
+    assert "Нет данных для дневных максимумов" in html
+    assert "Нет пригодных измерений Body Battery" not in html
+    assert "Дней со значением — 2 из 7" in html
+
+
+def test_morning_never_overwrites_max_or_changes_comparison(database, client):
+    source = morning(database, 0, 11)
+    seed_battery(database[2], database[3], day=FIRST, values=(61, 78), received=NOW,
+                 identity=IDENTITY, source_filename="body_battery.json")
+    database[2].commit()
+    before, _ = overview(client, source)
+    morning(database, 2, 89)
+    after, html = overview(client, source)
+    bb = after["body_battery"]
+    assert bb["wake"] == [("2099-01-10", 89), ("2099-01-08", 11)]
+    assert bb["selected"]["mean_value"] == 78
+    assert bb["figure"] == before["body_battery"]["figure"]
+    assert after["comparison"] == before["comparison"]
+    assert "Среднее дневных максимумов" in html and "При пробуждении" in html
+
+
+def test_morning_does_not_use_stale_early_or_unproven_acquisitions(database, client):
+    source = morning(database, 0, 70, at=NOW - timedelta(hours=1))
+    morning(database, 0, None)
+    morning(database, 1, 80, at=datetime(2099, 1, 9, 14, tzinfo=UTC))
+    morning(database, 2, 60, status="failed")
+    morning(database, 3, 50)
+    morning(database, 3, 90)
+    current, html = overview(client, source)
+    assert not current["body_battery"].get("wake") and "data-bb-wake" not in html

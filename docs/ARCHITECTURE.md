@@ -218,7 +218,7 @@ record for the selected Garmin source. Any such record reserves its date,
 including a null, invalid or ambiguous measurement. This does not change the
 scalar query, source projections, Brief packets, statistics or exports.
 
-The paired Garmin Steps reader also extracts three optional numeric fields from
+The paired Garmin Steps reader also extracts four optional numeric fields from
 the originals it already verifies. The window must complete within its existing
 1–366 day and resource limits. Only a proven latest acquisition after the Moscow
 day boundary with a single distinct original can supply a value. The step count
@@ -236,6 +236,12 @@ observation, digest, date and duration as for Sleep Need. Read only nights
 without a respiration record in the current window, at most 400 originals,
 1 MiB each and 32 MiB total. Omit the optional sleep list on budget overflow.
 An ordinary respiration snapshot is never relabelled as a nightly average.
+
+Body Battery at wake (`bodyBatteryAtWakeTime`, 0–100 points) is an independent
+daily observation. Keep all verified mornings within the selected completed
+period, including dates with intraday samples. Display the latest available
+morning and its actual date, with a dated list in the same card. Morning values
+never supply a missing daily maximum or affect the graph, mean or comparison.
 
 ### Coverage, freshness and physical snapshots
 

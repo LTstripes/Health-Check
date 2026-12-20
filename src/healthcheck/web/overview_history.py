@@ -1,4 +1,4 @@
-"""Extra Garmin fields for otherwise empty dates on Overview only."""
+"""Extra Garmin fields on Overview only, including a separate morning reading."""
 
 from collections import Counter, defaultdict
 from datetime import date
@@ -11,7 +11,8 @@ from healthcheck.garmin.sleep_original import selected_sleep_originals
 from healthcheck.web.sleep_view import point_state
 
 MAX_SLEEP_TOTAL = 32 * 1024 * 1024
-_DAILY = {"stress": "averageStressLevel", "peak": "maxStressLevel", "oxygen": "averageSpo2"}
+_DAILY = {"stress": "averageStressLevel", "peak": "maxStressLevel", "oxygen": "averageSpo2",
+          "wake": "bodyBatteryAtWakeTime"}
 
 
 def _valid(key, value):
@@ -23,7 +24,7 @@ def _valid(key, value):
 
 
 class SavedDailyFields:
-    """Extract only three fields as the two Steps windows verify the same bytes."""
+    """Extract only four fields as the two Steps windows verify the same bytes."""
 
     def __init__(self):
         self.by_raw_id = {}
@@ -70,7 +71,7 @@ def _occupied(session, source_id, start, end):
 def summary_gaps(session, paths, source_id, start, end, daily, sleep):
     """At most one eligible sleep original per wake date. Never read a previous-period night."""
     points = (sleep or {}).get("points", ())
-    if not daily and not points:
+    if not points and not any(values.keys() - {"wake"} for values in daily.values()):
         return {}
     occupied = _occupied(session, source_id, start, end)
     extra = defaultdict(dict)
@@ -78,6 +79,8 @@ def summary_gaps(session, paths, source_id, start, end, daily, sleep):
         if not start <= day <= end:
             continue
         for key, value in values.items():
+            if key == "wake":
+                continue  # Separate morning observation, independent of intraday maxima.
             if ("spo2" if key == "oxygen" else "stress", day) not in occupied:
                 extra[key][day.isoformat()] = value
 

@@ -114,6 +114,10 @@ def add_summary_history(session, paths, overview, steps_item, source_id, *, prev
             stress["summary_days"] = len(added)
             overview["period_stress"] = stress
     if not previous:
+        mornings = [(day.isoformat(), values["wake"]) for day, values in fields.items()
+                    if start <= day <= end and "wake" in values]
+        if mornings:
+            overview["body_battery"]["wake"] = sorted(mornings, reverse=True)
         labels = {"peak": ("Максимум стресса", "балл."),
                   "oxygen": ("Средний SpO₂ за день", "%"),
                   "breathing": ("Дыхание во сне", "вдохов/мин")}

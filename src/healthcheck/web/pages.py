@@ -1130,6 +1130,7 @@ def period_brief_page(
                     or overview["period_sleep"]["mean_value"] is not None
                     or overview["period_stress"]["mean_value"] is not None
                     or bool(overview.get("history"))
+                    or bool(overview["body_battery"].get("wake"))
                     or bool(overview["body_battery"]["selected"]
                             and overview["body_battery"]["selected"]["mean_display"] is not None)
                     or any(item["dto"]["last_observation"] is not None
