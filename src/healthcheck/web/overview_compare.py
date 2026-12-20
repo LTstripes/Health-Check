@@ -190,7 +190,13 @@ def read_overview_comparison(session, settings, *, paths, overview, start, end,
             session, settings, start=date.fromisoformat(previous_window["start_date"]),
             end=date.fromisoformat(previous_window["end_date"]), preset=None,
             source_id=source_id, evaluated_at=evaluated_at,
+            paths=paths, previous=True,
+            daily_fields=prior_steps[0].get("daily_fields") if prior_steps else None,
         )
+        if prior_steps:
+            overview["period_stress"]["previous_summary_days"] = (
+                previous["period_stress"].get("summary_days", 0)
+            )
     rows = [
         _comparison(metric, "garmin", source_id, unit, aggregation,
                     reader(overview[key], window), reader(previous[key], previous_window))

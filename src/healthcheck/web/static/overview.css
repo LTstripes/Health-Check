@@ -101,6 +101,10 @@
 .overview-secondary { gap: 12px; padding: 12px 0 8px; }
 .overview-secondary article { padding: 10px 14px 12px; }
 .overview-secondary .overview-hrv { margin-top: 12px; overflow-wrap: anywhere; }
+.overview-secondary :is([data-archive-vitals], [data-bb-wake]) { margin-top: 8px; font-size: .8125rem; }
+.overview-secondary :is([data-archive-vitals], [data-bb-wake]) summary { cursor: pointer; overflow-wrap: anywhere; }
+.overview-secondary [data-archive-vitals] details { margin-top: 6px; }
+.overview-secondary :is([data-archive-vitals], [data-bb-wake]) .table-scroll { max-height: 12rem; overflow: auto; }
 .overview-hrv [data-hrv-night] { margin-top: 10px; }
 .overview-secondary .overview-metric-heading + p,
 .overview-secondary [data-rhr-provider] > p { margin: 0 0 6px; font-size: .8125rem; color: var(--muted); }

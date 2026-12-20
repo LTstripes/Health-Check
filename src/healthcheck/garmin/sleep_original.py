@@ -27,18 +27,30 @@ def read_selected_original(
     """Stay in the caller's snapshot and fail closed without selecting another night."""
     if point["state"] != "value":
         return None
+    originals = selected_sleep_originals(
+        session, profile, {point["record_id"]: (day, point["value"])}, source_id=source_id,
+        max_bytes=MAX_SLEEP_BYTES,
+    )
+    return next((original for _, original in originals), None)
+
+
+def selected_sleep_originals(session, profile, points, *, source_id, max_bytes):
+    """Verify previously selected record -> (wake day, duration) in one SQL query."""
+    if not points or len(points) > 400:
+        return
     record, raw, observation = GarminSourceRecord, GarminRawPayload, GarminPayloadObservation
-    artifact = session.execute(
-        select(RawArtifact.content_hash, RawArtifact.relative_storage_path, RawArtifact.byte_size)
+    artifacts = session.execute(
+        select(record.id, record.source_local_date, RawArtifact.content_hash,
+               RawArtifact.relative_storage_path, RawArtifact.byte_size)
         .select_from(record)
         .join(GarminSleepRecord, GarminSleepRecord.record_id == record.id)
         .join(raw, raw.id == record.raw_payload_id)
         .join(RawArtifact, RawArtifact.id == raw.raw_artifact_id)
         .where(
-            record.id == point["record_id"], record.garmin_source_id == source_id,
+            record.id.in_(tuple(points)), record.garmin_source_id == source_id,
             record.stream_code == "sleep", record.surface_code == "sleep",
-            record.projection_status == "current", record.source_local_date == day,
-            GarminSleepRecord.wake_date == day,
+            record.projection_status == "current",
+            GarminSleepRecord.wake_date == record.source_local_date,
             raw.garmin_source_id == source_id, raw.stream_code == "sleep",
             raw.payload_format == "json", raw.content_hash == RawArtifact.content_hash,
             RawArtifact.kind == "garmin_payload", RawArtifact.media_type == "application/json",
@@ -51,22 +63,25 @@ def read_selected_original(
                 observation.payload_format == "json", observation.record_count == 1,
             ).exists(),
         )
-    ).one_or_none()
-    if artifact is None:
-        return None
-    original = _read_original(profile, *artifact)
-    dto = original.get("dailySleepDTO")
-    if not isinstance(dto, dict):
-        return None
-    calendar = day.isoformat()
-    if (
-        dto.get("calendarDate") != calendar
-        or any(original.get(key, calendar) != calendar for key in ("date", "calendarDate"))
-        or type(dto.get("sleepTimeSeconds")) not in (int, float)
-        or dto["sleepTimeSeconds"] != point["value"]
-    ):
-        return None
-    return original
+    ).all()
+    if sum(item.byte_size for item in artifacts) > max_bytes:
+        return
+    for record_id, day, digest, relative, size in artifacts:
+        expected_day, duration = points[record_id]
+        if day != expected_day:
+            continue
+        original = _read_original(profile, digest, relative, size)
+        dto = original.get("dailySleepDTO")
+        if not isinstance(dto, dict):
+            continue
+        calendar = day.isoformat()
+        if (
+            dto.get("calendarDate") == calendar
+            and all(original.get(key, calendar) == calendar for key in ("date", "calendarDate"))
+            and type(dto.get("sleepTimeSeconds")) in (int, float)
+            and dto["sleepTimeSeconds"] == duration
+        ):
+            yield day, original
 
 
 def _read_original(profile: Path, digest: str, relative: str, size: int) -> dict:

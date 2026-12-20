@@ -36,13 +36,23 @@
       {% for exclusion in dto.exclusions %}<p>{{ exclusion.source_local_date | owner_date if exclusion.source_local_date else 'Дата неизвестна' }}: {{ reasons.get(exclusion.reason, exclusion.reason) }}</p>{% endfor %}
   {% endif %}{{ period_values(bb.figure, 'Максимумы Body Battery') }}</div></details>
   </div>
-  <p class="overview-source">{{ value_meta("Garmin", card_window(overview.completed_window.start_date, overview.completed_window.end_date), selected.eligible_day_count if selected and selected.mean_display is not none else none, selected.requested_day_count if selected else none) }}</p>
+  <p class="overview-source">{% if bb.wake %}Среднее дневных максимумов {% endif %}{{ value_meta("Garmin", card_window(overview.completed_window.start_date, overview.completed_window.end_date), selected.eligible_day_count if selected and selected.mean_display is not none else none, selected.requested_day_count if selected else none) }}</p>
     <div data-bb-window="selected" data-bb-window-state="{{ selected.state if selected else 'no_completed_days' }}">
       <strong{% if selected and selected.eligible_day_count|owner_low_coverage(selected.requested_day_count) %} class="owner-value-low"{% endif %}>{{ selected.mean_display if selected and selected.mean_display is not none else '—' }}</strong>{{ delta_chip(cmp(('body_battery', 'garmin'))) }}
       {% if selected and selected.reason %}<p class="muted">{{ reasons.get(selected.reason, selected.reason) }}</p>{% endif %}
     </div>
   {% if bb.figure and bb.figure.points | selectattr('value', 'ne', none) | list %}
   {{ period_chart(bb.figure, 'body-battery', 'Максимумы Body Battery') }}
-  {% elif selected and selected.search.complete %}<p class="overview-qualifier" data-overview-empty="body-battery">Нет пригодных измерений Body Battery за период.</p>{% endif %}
+  {% elif selected and selected.search.complete %}<p class="overview-qualifier" data-overview-empty="body-battery">{{ 'Нет данных для дневных максимумов.' if bb.wake else 'Нет пригодных измерений Body Battery за период.' }}</p>{% endif %}
+  {% if bb.wake %}
+  <details data-bb-wake>
+    <summary>При пробуждении · <b>{{ overview_number(bb.wake[0][1]) }}</b> · <time datetime="{{ bb.wake[0][0] }}">{{ bb.wake[0][0]|owner_date }}</time></summary>
+    <p class="muted">Из дневных сводок Garmin. Дней со значением — {{ bb.wake|length }} из {{ overview.completed_window.calendar_days }}. В среднее максимумов не входит.</p>
+    <div class="table-scroll" role="region" tabindex="0" aria-label="Body Battery при пробуждении">
+      <table><thead><tr><th>Дата</th><th>Баллы</th></tr></thead>
+      <tbody>{% for day, value in bb.wake %}<tr><td>{{ day|owner_date }}</td><td>{{ overview_number(value) }}</td></tr>{% endfor %}</tbody></table>
+    </div>
+  </details>
+  {% endif %}
 
 </div>
