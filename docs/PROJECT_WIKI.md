@@ -52,44 +52,62 @@
 - Настраиваемый календарный пояс владельца `HEALTHCHECK_OWNER_TIMEZONE`, по умолчанию
   Europe/Moscow ([#556](https://github.com/LTstripes/Health-Check/pull/556)).
 
+## Выпуск 20 декабря 2026
+
+- В «Обзоре» Garmin показывает [ночное среднее HRV](https://github.com/LTstripes/Health-Check/pull/685)
+  отдельно от недельного диапазона. [Фитнес-возраст](https://github.com/LTstripes/Health-Check/pull/687)
+  сопровождается датой последней оценки и [обновляется при обычной синхронизации](https://github.com/LTstripes/Health-Check/pull/689).
+- В «Сне» [потребность во сне](https://github.com/LTstripes/Health-Check/pull/686) относится к выбранной ночи Garmin.
+  Выбор Garmin или Google отмечен галочкой. Карточка и график следуют за одним источником и датой.
+- В карточке занятия Garmin доступны [детализация расхода и время в пульсовых зонах](https://github.com/LTstripes/Health-Check/pull/684).
+  [VO₂ max](https://github.com/LTstripes/Health-Check/pull/688) берётся только из самого занятия.
+- [Изменения интерфейса](https://github.com/LTstripes/Health-Check/pull/695) поясняют даты завершённых дней
+  и снимков Garmin, улучшают читаемость графиков, отчётов и формы сравнения поездки.
+  При медленном переходе по ссылке виден [индикатор загрузки](https://github.com/LTstripes/Health-Check/pull/698).
+- При расчёте по внутридневным отсчётам стресса Garmin [исключены служебные коды](https://github.com/LTstripes/Health-Check/pull/696)
+  вне диапазона 0–100. Исходные записи и дневная оценка Garmin сохранены.
+
 ## Дальше
 
-- В [#667](https://github.com/LTstripes/Health-Check/issues/667) остаётся сверка шагов
-  на реальном аккаунте Garmin, в [#669](https://github.com/LTstripes/Health-Check/issues/669) —
-  проверка подключений ИИ-клиентов.
-- Дополнительные показатели и фитнес-возраст [#541](https://github.com/LTstripes/Health-Check/issues/541)
-  и поля тренировок Garmin [#319](https://github.com/LTstripes/Health-Check/issues/319)
-  пока только исследуются.
-- История/длинные периоды [#380](https://github.com/LTstripes/Health-Check/issues/380),
-  доактивационная история Google Steps [#522](https://github.com/LTstripes/Health-Check/issues/522).
-  Годовой Sleep range-reader остаётся на техническом HOLD после таймаутов;
-  готовность Garmin all-time не означает готовность этого чтения.
-- Годовой обзор, лабораторная аналитика сверх уже доступной истории показателя и отдельные
-  medication/supplement-сценарии; они не следуют автоматически из готового intake.
+- [#667](https://github.com/LTstripes/Health-Check/issues/667) · в Test идёт недельная проверка
+  [шагов](https://github.com/LTstripes/Health-Check/pull/690),
+  [HRV, пульса и Body Battery](https://github.com/LTstripes/Health-Check/pull/691)
+  и [SpO₂](https://github.com/LTstripes/Health-Check/pull/696). Проверяем смену дат, повторы
+  и поздние исправления. Остаётся решить, как сохранить детали занятий и других неполных потоков.
+  Перевод этих потоков в Stable требует отдельного решения.
+- [#669](https://github.com/LTstripes/Health-Check/issues/669) · [чтение за 1, 7 и 30 дней](https://github.com/LTstripes/Health-Check/pull/680)
+  проверено через CLI и MCP. Codex проверен на синтетике. Остаются отдельные подключения
+  клиентов и проверка выбора инструмента в чате.
+- Отложены [длинные периоды](https://github.com/LTstripes/Health-Check/issues/380)
+  и [загрузка прошлых шагов Google](https://github.com/LTstripes/Health-Check/issues/522).
+  Годовое чтение сна приостановлено после таймаутов. Отдельно доступны шаги Garmin за всю историю.
+- Открыты [проверка защиты main](https://github.com/LTstripes/Health-Check/issues/126)
+  и [аудит исторических метаданных](https://github.com/LTstripes/Health-Check/issues/167).
+- Вне текущей очереди остаются идеи годового обзора, расширенной лабораторной аналитики
+  и учёта препаратов и добавок.
 
 ## Установлено
 
-29.11.2026 на Stable установлен `cf58cbf8`. Работающий интерфейс и команда ежедневного
-обновления указывают на эту версию. Проверки запуска и автозапуска прошли. В релиз вошли
-ускорение карточки Garmin и общая проверка базы перед загрузкой из Garmin и Google.
-[#662](https://github.com/LTstripes/Health-Check/pull/662) · [Проверки релизной версии](https://github.com/LTstripes/Health-Check/actions/runs/46274032618)
-
-Медиана времени ответа «Обзора» на рабочем профиле, по 10 открытий на период в каждой версии
-после прогрева. Для обоих периодов содержимое страниц совпало побайтно.
-
-| Период | До (`38a4f57f`) | После (`cf58cbf8`) |
-| --- | --- | --- |
-| 7 дней | 1,61 с | 1,46 с |
-| 30 дней | 2,99 с | 2,18 с |
-
-В отдельном тесте с имитацией поставщиков и настоящей SQLite прежний полный цикл проверял
-все связи в базе 7 раз при загрузке шагов за одну дату и 9 раз за две даты. Новая версия
-выполнила одну проверку в каждом случае. При нарушении связей загрузка остановилась
-до авторизации. Отчёт следующего штатного запуска позволит оценить длительность на
-рабочих данных. [Поля отчёта](OWNER_OPERATIONS.md#refresh--accepted-execution-layers)
+20.12.2026 Stable обновлён с `8036ee5b` до [`0459cad0`](https://github.com/LTstripes/Health-Check/commit/0459cad018bd0a0b0aef13305e1f57744d967853)
+без изменения схемы. [CI на main](https://github.com/LTstripes/Health-Check/actions/runs/50541884664/attempts/3)
+прошёл после повторного запуска итогового задания. [Проверка установки](https://github.com/LTstripes/Health-Check/pull/698#issuecomment-7882033513)
+охватила обе службы, пробу автозапуска, переходы в Chrome и сверку MCP с CLI.
+Ручная приёмка владельцем учитывается отдельно.
 
 <a id="history"></a>
 ## История
+
+20.12.2026 · первая установка `8036ee5b` включала [исправления интерфейса](https://github.com/LTstripes/Health-Check/pull/695)
+и [обработку стресса](https://github.com/LTstripes/Health-Check/pull/696).
+[Проверка сборки](https://github.com/LTstripes/Health-Check/actions/runs/50537543439) прошла.
+Индикатор установлен следующим обновлением.
+
+19.12.2026 · результаты по [дополнительным показателям](https://github.com/LTstripes/Health-Check/issues/541)
+и [полям занятия](https://github.com/LTstripes/Health-Check/issues/319) приняты.
+Сверки [дневных данных](https://github.com/LTstripes/Health-Check/pull/681),
+[занятий](https://github.com/LTstripes/Health-Check/pull/682)
+и [дат](https://github.com/LTstripes/Health-Check/pull/683) относятся к переходу на Personal.
+[Правки эксплуатационной документации](https://github.com/LTstripes/Health-Check/pull/679) вошли в main.
 
 19.12.2026 после #676 в `main` вошли ещё три изменения. Установка в Stable учитывается отдельно.
 
@@ -116,7 +134,25 @@
 Из «Обзора» убрали скрытый недельный предпросмотр и повторную обработку шагов Google.
 Старые ссылки открывают прежний «Обзор», недельный дайджест сохранён.
 
-Предыдущий релиз `38a4f57f` сократил число обращений к базе при открытии «Обзора»
+29.11.2026 на Stable установили `cf58cbf8`. Работающий интерфейс и команда ежедневного
+обновления на тот момент указывали на эту версию. Проверки запуска и автозапуска прошли. В релиз вошли
+ускорение карточки Garmin и общая проверка базы перед загрузкой из Garmin и Google.
+[#662](https://github.com/LTstripes/Health-Check/pull/662) · [Проверки релизной версии](https://github.com/LTstripes/Health-Check/actions/runs/46274032618)
+
+Медиана времени ответа «Обзора» на рабочем профиле, по 10 открытий на период в каждой версии
+после прогрева. Для обоих периодов содержимое страниц совпало побайтно.
+
+| Период | До (`38a4f57f`) | После (`cf58cbf8`) |
+| --- | --- | --- |
+| 7 дней | 1,61 с | 1,46 с |
+| 30 дней | 2,99 с | 2,18 с |
+
+В отдельном тесте с имитацией поставщиков и настоящей SQLite прежний полный цикл проверял
+все связи в базе 7 раз при загрузке шагов за одну дату и 9 раз за две даты. Новая версия
+выполнила одну проверку в каждом случае. При нарушении связей загрузка остановилась
+до авторизации. [Поля отчёта](OWNER_OPERATIONS.md#refresh--accepted-execution-layers)
+
+Релиз `38a4f57f` сократил число обращений к базе при открытии «Обзора»
 на 57 за каждый из проверенных периодов. [Замеры предыдущего релиза](https://github.com/LTstripes/Health-Check/blob/0e97bc2a4960aa5c55a6e105cecffe06a07cd6a0/docs/PROJECT_WIKI.md#установлено)
 
 Прямое подключение обычного ChatGPT отложено по решению владельца
