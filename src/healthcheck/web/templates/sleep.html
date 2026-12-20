@@ -119,14 +119,14 @@
 {% endif %}
 {% call owner_ui.technical_details('sleep-technical') %}
   <h2>Сессии выбранной даты</h2>
-  <pre class="provenance">{{ source_sleep | tojson(indent=2) }}</pre>
+  <details><summary>Исходные значения выбранной ночи</summary><pre class="provenance" data-read-json="sleep-source-night-data"></pre></details>
   <script id="sleep-source-night-data" type="application/json">{{ source_sleep | tojson }}</script>
   <h2>Garmin</h2>
   <p>Оценка сна Garmin относится к одной сессии, а не к восстановлению. Точность устройств здесь не оценивается. Длительность и оценка разрешаются независимо; несколько записей за дату не объединяются. Пропуски не заполняются.</p>
-  <pre class="provenance">{{ {'source_selection': selection, 'series': results} | tojson(indent=2) }}</pre>
+  <pre class="provenance">{{ {'source_selection': selection, 'series': results} | tojson }}</pre>
   <h2>Google</h2>
   <p>Последнее пригодное значение сохраняет собственную дату. Дневные показатели не становятся измерениями внутри сна.</p>
-  <pre class="provenance">{{ google_vitals_technical | tojson(indent=2) }}</pre>
+  <pre class="provenance">{{ google_vitals_technical | tojson }}</pre>
 {% endcall %}
 {% endif %}
 {% endblock %}

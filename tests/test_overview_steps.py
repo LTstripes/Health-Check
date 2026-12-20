@@ -43,17 +43,17 @@ def assert_steps_html(html):
 
 def assert_steps_elements(document):
     bands = document.find("section", classes={"overview-secondary", "overview-band"})
-    assert len(bands) == 2
-    recovery, activity = ([child for child in band.children
-                           if getattr(child, "tag", None) == "article"] for band in bands)
-    assert len(recovery) == len(activity) == 4
-    for column, marker in zip(recovery, ["data-overview-period-sleep", "data-overview-body-battery",
-                                        "data-overview-rhr", "data-overview-stress"]):
-        column.one(**{marker: None})
-    activity[0].one(**{"data-overview-steps": None})
-    stress = recovery[3].one(**{"data-overview-stress": None})
-    hrv = recovery[3].one(**{"data-overview-hrv": None})
-    assert recovery[3].children.index(stress) < recovery[3].children.index(hrv)
+    assert len(bands) == 3
+    main, recovery, activity = ([child for child in band.children
+                                if getattr(child, "tag", None) == "article"] for band in bands)
+    assert [len(main), len(recovery), len(activity)] == [4, 4, 3]
+    main[0].one(**{"data-overview-period-sleep": None})
+    main[1].one(**{"data-overview-rhr": None})
+    main[2].one(**{"data-overview-steps": None})
+    recovery[0].one(**{"data-overview-body-battery": None})
+    recovery[1].one(**{"data-overview-stress": None})
+    recovery[2].one(**{"data-overview-hrv": None})
+    activity[0].one(**{"data-overview-intensity": None})
     steps = document.one(**{"data-overview-steps": None})
     assert len(steps.find(**{"data-steps-reason": ""})) == 2
     # Independent synthetic arithmetic: (0+10)/2=5; (0+20+40)/3=20.
@@ -198,7 +198,7 @@ def test_zero_only_and_missing_period_are_distinct_and_google_families_never_poo
     assert ambiguous["mean_display"] is None and ambiguous["reason"] == "source_selection_required"
 
 
-def test_actual_route_shared_dates_and_four_columns_hrv_under_stress(database, monkeypatch):
+def test_actual_route_shared_dates_and_separate_hrv_card(database, monkeypatch):
     source_id, settings = seed(database)
 
     class FrozenDatetime(type(NOW)):
@@ -216,7 +216,7 @@ def test_actual_route_shared_dates_and_four_columns_hrv_under_stress(database, m
     overview = response.context["overview"]
     assert overview["steps"]["window"] == overview["completed_window"]
     columns = assert_steps_html(response.text)
-    assert "последнее среднее за неделю" in columns[3].text
+    assert "последнее среднее за неделю" in columns[2].text
     if capture_dir := os.environ.get("HC535_CAPTURE_DIR"):
         path = Path(capture_dir)
         path.mkdir(parents=True, exist_ok=True)

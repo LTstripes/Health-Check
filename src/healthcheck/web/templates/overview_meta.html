@@ -1,6 +1,7 @@
 {% import 'owner_ui.html' as owner %}
 {% macro value_meta(source, date_text=none, count=none, days=none, noun='days') -%}
-{{ owner.value_meta(source, date_text, count, days, noun, true) }}
+{{ owner.value_meta(source, date_text) }}
+{% if count is not none and days %}<span class="overview-coverage owner-meta-coverage" data-coverage-qualifier="{{ count }}/{{ days }}" title="{{ 'Ночей' if noun == 'nights' else 'Дней' }} со значением — {{ count }} из {{ days }}">{{ count }}/{{ days }}</span>{% endif %}
 {%- endmacro %}
 {% macro card_window(start, end) -%}
 {%- if start and end and not ((start|string == brief.period.start_date|string and end|string == brief.period.end_date|string) or (start|string == overview.completed_window.start_date|string and end|string == overview.completed_window.end_date|string)) -%}{{ start|owner_date }} — {{ end|owner_date }}{%- endif -%}

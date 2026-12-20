@@ -455,16 +455,10 @@ def test_compact_journal_preserves_bounded_source_records_and_period_independenc
             assert len({item["record_id"] for item in records}) == len(records)
             tree = parse_overview(page.text)
             recent = tree.one("div", id="activity-journal")
-            history = re.search(
-                r'<details class="card owner-details activity-history">(.*?)</details>',
-                page.text,
-                re.S,
-            )
-            assert history is not None  # No open attribute: native keyboard disclosure.
-            recent_rows = (tree.one("div", classes=("activity-recent",)).find("tbody")[0].find("tr")
-                           if count else [])
-            history_rows = parse_overview(history.group(1)).find("tr")[1:] if count else []
-            assert len(recent_rows) == min(count, 5)
+            tables = recent.find("table", classes=("activity-journal-table",))
+            assert len(tables) == int(bool(count))
+            history_rows = tables[0].find("tbody")[0].find("tr") if count else []
+            assert bool(recent.find("select", id="journal-filter")) == bool(count)
             assert len(history_rows) == min(count, 50)
             names = {"tennis_v2": "Теннис", "cycling": "Велосипед", "walking": "Ходьба"}
             context_query = "&amp;start_date=2098-01-01&amp;end_date=2098-01-02"
@@ -475,19 +469,17 @@ def test_compact_journal_preserves_bounded_source_records_and_period_independenc
                     f"&amp;record_id={record['record_id']}{context_query}\">"
                     f"{names[record['activity_type']]}</a>"
                 )
-                assert session_link in history.group(1)
+                assert page.text.count(session_link) == 1
                 row = history_rows[index]
                 cells = row.find("td")
                 assert cells[0].text == owner_short_date(record["source_local_date"])
                 assert cells[1].text == names[record['activity_type']]
                 # The journal DTO has no metrics: never fabricate values from other packets.
-                assert [cell.text for cell in cells[2:4]] == ["—", "—"]
+                assert len(cells) == 3 and all(cell.text != "—" for cell in cells)
                 assert row.one("input").attrs["data-activity-compare"] == record["record_id"]
-                if index < 5:
-                    assert recent_rows[index].one("a").attrs == row.one("a").attrs
             if count:
                 summary = page.text.split('<div class="activity-saved-summary">', 1)[1].split(
-                    '<div class="activity-recent">', 1
+                    '<div class="activity-filter"', 1
                 )[0]
                 assert (
                     f"<strong>{owner_activity_count(min(count, 50))}</strong>:" in summary

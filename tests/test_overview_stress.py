@@ -126,7 +126,8 @@ def assert_stress_html(html, mean):
     assert stress.one(**{"data-stress-mean": None}).text.strip() == f"{mean}"
     details = stress.one("details", classes={"overview-info"},
                          **{"data-stress-evidence": None})
-    assert details.one("summary").attrs.get("aria-label")
+    assert details.find("summary")[0].attrs.get("aria-label")
+    assert details.one("details", classes={"metric-audit"}).one("summary")
     details.one("div", role="region", tabindex="0")
 
 

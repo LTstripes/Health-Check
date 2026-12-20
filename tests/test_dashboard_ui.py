@@ -134,7 +134,7 @@ def test_empty_dashboard_does_not_fabricate_zeros(tmp_path):
         assert "text/html" in page.headers["content-type"]
         assert "Потребительский биоимпеданс" in page.text
         assert "не ставит диагнозы" in page.text
-        assert "Текущий подтверждённый вес" in page.text
+        assert "Последний подтверждённый вес" in page.text
         assert "Это не означает ноль" in page.text
         assert "Consumer bioimpedance" in page.text  # exact backend wording stays in technical JSON
         series = client.get("/api/weight/series")
@@ -154,7 +154,7 @@ def test_empty_dashboard_does_not_fabricate_zeros(tmp_path):
             "insufficient_span",
         }
         primary = page.text.split("Технические детали")[0]
-        assert "0 кг" not in primary or "Текущий подтверждённый вес" in page.text
+        assert "0 кг" not in primary or "Последний подтверждённый вес" in page.text
         assert 'data-owner-state="unavailable"' in page.text
 
 
@@ -295,7 +295,7 @@ def test_review_edit_reject_confirm_and_dashboard_points(tmp_path):
         dashboard = client.get("/weight")
         assert "80.4" in dashboard.text
         assert "21-дневное взвешенное среднее" in dashboard.text
-        assert "Текущий подтверждённый вес" in dashboard.text
+        assert "Последний подтверждённый вес" in dashboard.text
         summary = client.get("/api/weight/summary").json()
         assert summary["latest_composition"]["available"] is False
         assert summary["latest_composition"]["reason"]
@@ -333,7 +333,7 @@ def test_six_month_history_dashboard_smoke(tmp_path):
         assert "data-series" in html or "weight-chart" in html
         assert "Theil–Sen" in html or "Theil" in html
         assert "Настроенная цель" not in html
-        assert "Текущий подтверждённый вес" in html
+        assert "Последний подтверждённый вес" in html
         assert "Изменение за 90 дней" in html
         assert "Покрытие и свежесть" in html
         assert "Состав тела во времени" in html
@@ -1228,7 +1228,7 @@ def test_owner_shell_observatory_visual_system(tmp_path):
         assert "@media (prefers-color-scheme: light)" in css
         assert ':root:not([data-theme="dark"])' in css
         assert ':root[data-theme="light"]' in css
-        for token in ("--bg: #f2f4f8", "--card: #ffffff", "--ink: #142031", "--accent: #8a5a00"):
+        for token in ("--bg: #f5f3ee", "--card: #fffefa", "--ink: #242723", "--accent: #166158"):
             assert token in css
         # State fills exist in both themes.
         assert "--attention-bg: #33280f" in css and "--attention-bg: #f8eedc" in css
@@ -1307,7 +1307,7 @@ def test_owner_shell_observatory_visual_system(tmp_path):
         assert "К содержимому" in overview
         assert 'aria-label="Основные разделы"' in overview
         assert 'class="owner-page-content" lang="en"' not in weight
-        assert "Текущий подтверждённый вес" in weight
+        assert "Последний подтверждённый вес" in weight
         assert "Вес — Health-Check" in weight or "Вес</h1>" in weight
         # Algorithm/canonical banners are status, never errors.
         assert 'class="canonical-banner" role="alert"' not in weight
@@ -1607,7 +1607,7 @@ def test_weight_page_is_russian_owner_first_with_technical_disclosure(tmp_path):
         html = page.text
         # Owner-first Russian primary surface.
         for snippet in (
-            "Текущий подтверждённый вес",
+            "Последний подтверждённый вес",
             "Последнее измерение",
             "Ряд веса",
             "Подтверждённый вес · весы",
@@ -1898,3 +1898,32 @@ def test_weight_full_history_keeps_same_date_identities_and_current_correction(t
         assert "Вся сохранённая история" in html
         assert client.get("/api/weight/series").json() == full
         assert _canonical_snapshot(paths) == before
+
+
+def test_only_consecutive_successful_batches_with_same_source_are_grouped():
+    from datetime import UTC, datetime
+    from types import SimpleNamespace
+
+    from healthcheck.web.pages import _completed_import_blocks, _completed_import_groups
+
+    def row(source="a", minute=10, action=False, kind="provider_sync"):
+        batch = SimpleNamespace(
+            acquisition_source_id=source, parser_name="garmin-normalization",
+            parser_version="v1", batch_kind=kind, status="committed", received_count=1,
+            parsed_count=1, committed_count=1, failed_count=0, diagnostic_reason=None,
+        )
+        return {
+            "batch": batch, "started_at": datetime(2099, 1, 1, 10, minute, tzinfo=UTC),
+            "action_required": action,
+        }
+    original = [
+        row(), row(), row(action=True), row(), row("b"), row("b", 9),
+        row(kind="photo"), row(kind="photo"), row(None), row(None), row(), row(),
+    ]
+    groups = _completed_import_groups(original)
+    assert [len(group) for group in groups] == [2, 1, 1, 1, 1, 1, 1, 1, 2]
+    blocks = list(_completed_import_blocks(original))
+    assert [(hide, len(rows)) for hide, rows in blocks] == [(True, 2), (False, 7), (True, 2)]
+    assert [id(r) for _, rows in blocks for r in rows] == [
+        id(r) for r in original if not r["action_required"]
+    ]

@@ -201,7 +201,7 @@ def test_empty_garmin_dashboard_honest_no_data(tmp_path):
         assert "Активность — Health-Check" in page.text
         weight = client.get("/weight")
         assert weight.status_code == 200
-        assert "Текущий подтверждённый вес" in weight.text
+        assert "Последний подтверждённый вес" in weight.text
 
 
 def test_single_source_scalar_delegates_r03_01_and_preserves_hash(tmp_path):

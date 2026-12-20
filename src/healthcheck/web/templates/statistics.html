@@ -22,8 +22,8 @@
   <p id="steps-period-help" class="muted">«Вся сохранённая история» относится только к шагам Garmin до выбранной даты, не позднее вчера по МСК. Для этого режима выбери точный источник Garmin. Период остальных показателей не меняется.</p>
   <p>Garmin и Google показаны отдельно. Пропуски не равны нулю; сохранённые данные не подтверждают свежесть обновления.</p>
 
-    <p>{{ packet.requested_window.start_date }} — {{ packet.requested_window.end_date }}</p>
-    {% for side in packet.sides %}<p>{{ 'Garmin' if side.position == 'left' else 'Google' }}: {{ side.requested_dates.start_date }} — {{ side.requested_dates.end_date }}</p>{% endfor %}
+    <p>{{ packet.requested_window.start_date|owner_date }} — {{ packet.requested_window.end_date|owner_date }}</p>
+    {% for side in packet.sides %}<p>{{ 'Garmin' if side.position == 'left' else 'Google' }}: {{ side.requested_dates.start_date|owner_date }} — {{ side.requested_dates.end_date|owner_date }}</p>{% endfor %}
   <p>Дневные калории Garmin — оценка поставщика. Калории тренировок пока недоступны. Неподдерживаемые Google-показатели не занимают пустые карточки; это не нулевые значения.</p></div></details></div>
     <label>По дату включительно <input type="date" name="end_date" value="{{ control_end_date }}" required></label>
     <label{% if selected_period != 'calendar_year' %} hidden{% endif %}>Календарный год <input type="number" name="calendar_year" min="1" max="9998" value="{{ selected_year }}" required></label>
@@ -56,7 +56,7 @@
           </select>
         </label>
         <button form="statistics-controls" type="submit">Применить источники</button>
-        <details class="statistics-details"><summary>????????? ???????? ?? ??????????</summary><ul>{% for source in provider_choices %}
+        <details class="statistics-details"><summary>Доступные источники и ограничения</summary><ul>{% for source in provider_choices %}
           <li>{{ identity(source) }}: {{ source.source_id }} · {{ source.source_kind }} · {{ source.source_instance_id }} · {{ source.device_attribution_basis }} · {{ 'Устройство атрибутировано' if source.device_attributed else 'Без атрибуции устройства' }}</li>
         {% endfor %}</ul></details>
       </details>

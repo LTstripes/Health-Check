@@ -28,8 +28,7 @@
 <section class="brief-controls" aria-labelledby="brief-period-heading">
   <h2 id="brief-period-heading" class="visually-hidden">Выбранный период</h2>
   <div class="brief-period">{{ brief.period.start_date | owner_date }} — {{ brief.period.end_date | owner_date }} · {{ overview.completed_window.calendar_days }} {{ overview.completed_window.calendar_days|owner_plural("завершённый день", "завершённых дня", "завершённых дней") }}
-  <details class="overview-info"><summary aria-label="Как читать период">ⓘ</summary><div><p>Вес и активности: {{ brief.period.start_date | owner_date }} — {{ brief.period.end_date | owner_date }}.</p><p>Сон, шаги, стресс и Body Battery: {% if overview.completed_window.empty %}в выбранном периоде нет завершённых дней по МСК{% else %}{{ overview.completed_window.start_date | owner_date }} — {{ overview.completed_window.end_date | owner_date }} · завершённые дни, МСК{% endif %}.</p></div></details></div>
-  {% if comparison_items %}<p class="overview-delta-legend">Плашка под значением — разница с предыдущим периодом той же длины.</p>{% endif %}
+  <details class="overview-info"><summary aria-label="Как читать период">ⓘ</summary><div>{% if comparison_items %}<p class="overview-delta-legend">Плашка под значением — разница с предыдущим периодом той же длины.</p>{% endif %}<p>Вес и активности: {{ brief.period.start_date | owner_date }} — {{ brief.period.end_date | owner_date }}.</p><p>Сон, шаги, стресс и Body Battery: {% if overview.completed_window.empty %}в выбранном периоде нет завершённых дней по МСК{% else %}{{ overview.completed_window.start_date | owner_date }} — {{ overview.completed_window.end_date | owner_date }} · завершённые дни, МСК{% endif %}.</p></div></details></div>
   <div class="preset-links" aria-label="Быстрый выбор периода">
     <a class="button-link" href="/monthly?month={{ brief.period.end_date[:7] }}">Календарный месяц</a>
     {% for days in (7, 30, 90) %}
@@ -85,6 +84,11 @@
   </details>
   <a class="brief-source-data" href="/imports#data-status">Данные →</a>
 </section>
+{% else %}
+<div class="overview-status">
+  <span>{{ brief_source_status or "Свежесть источников неизвестна" }}</span>
+  <a class="brief-source-data" href="/imports#data-status">Обновления и источники →</a>
+</div>
 {% endif %}
   {% if urgent_actions %}<section class="card brief-priority" aria-labelledby="brief-actions-heading">
     <h2 id="brief-actions-heading">Что нужно сделать</h2>
@@ -110,26 +114,7 @@
   </section>{% endif %}
 </div>
 
-{% set temperature = overview.temperature %}
-<section class="card brief-priority" data-skin-temperature aria-labelledby="temperature-heading">
-  <h2 id="temperature-heading">Температура кожи запястья за ночь</h2>
-  <p>{% if temperature.delta is not none %}<strong>{{ temperature.delta }} °C</strong>
-    {% elif temperature.unavailable %}Не удалось проверить сохранённые данные.
-    {% elif temperature.day %}Недостаточно данных для однозначного расчёта.
-    {% else %}За выбранный период нет записей.{% endif %}
-    · Google Health{% if temperature.day %} · <time datetime="{{ temperature.day.isoformat() }}">{{ temperature.day.isoformat() | owner_date }}</time>{% endif %}</p>
-  <p class="muted">Отклонение от личной нормы Google за последнюю ночь с записью в выбранном периоде. Плюс означает выше нормы, минус — ниже. Это температура кожи, а не тела.</p>
-</section>
 
-{% if fitness_age %}
-<section class="card brief-priority" data-fitness-age aria-labelledby="fitness-age-heading">
-  <h2 id="fitness-age-heading">Фитнес-возраст (Fitness Age) · Garmin Personal</h2>
-  {% set updated = fitness_age.last_updated[:10] %}
-  {% set years = "%.1f"|format(fitness_age.years)|replace(".", ",") %}
-  <p><strong>{{ years if years != "0,0" else "<0,1" }} года</strong> · Последняя сохранённая оценка от <time datetime="{{ updated }}">{{ updated|owner_date }}</time></p>
-  <p class="muted">Garmin выражает уровень физической формы в годах. Это не биологический возраст. Оценка не зависит от выбранного периода и источника данных об активности.</p>
-</section>
-{% endif %}
 </div>
 {% endblock %}
 

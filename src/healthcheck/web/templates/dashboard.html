@@ -19,9 +19,10 @@
   <div class="weight-headline">
   <article>
     <h2>Последнее измерение</h2>
+    <a class="weight-add" href="/imports#import-queue">Добавить снимок весов →</a>
   <dl class="current">
     <div>
-      <dt>Текущий подтверждённый вес</dt>
+      <dt>Последний подтверждённый вес</dt>
       <dd>
         {% if payload.current.available %}
           {{ payload.current.value_kg|owner_number }} кг
@@ -54,6 +55,13 @@
     <p class="muted">Последнее измерение · {{ payload.current.observed_date|owner_date }}</p>
     {% for point in latest.points %}
     {% if latest.points|length > 1 %}<p class="muted">Метод {{ loop.index }}</p>{% endif %}
+    {% if point.body_fat_pct is not none and 0 <= point.body_fat_pct <= 100 and point.estimated_fat_mass_kg is not none and point.estimated_lean_mass_kg is not none %}
+    <div class="composition-share">
+      <meter min="0" max="100" value="{{ point.body_fat_pct }}" aria-label="Доля жира, остальные проценты — масса без жира"></meter>
+      <span>Жир · {{ point.estimated_fat_mass_kg|owner_number }} кг</span>
+      <span>Без жира · {{ point.estimated_lean_mass_kg|owner_number }} кг</span>
+    </div>
+    {% endif %}
     <dl class="weight-composition-values weight-latest-composition">
       {% for label, value, unit, origin in [
         ('Жир', point.body_fat_pct, '%', 'весы'),
@@ -61,7 +69,9 @@
         ('Без жира', point.estimated_lean_mass_kg, 'кг', 'расчёт'),
         ('Мышцы', point.source_muscle_mass_kg, 'кг', 'весы')
       ] %}
+      {% if origin != 'расчёт' or point.body_fat_pct is none or not (0 <= point.body_fat_pct <= 100) or point.estimated_fat_mass_kg is none or point.estimated_lean_mass_kg is none %}
       <div><dt>{{ label }} · {{ origin }}</dt><dd>{% if value is not none %}{{ value|owner_number }} {{ unit }}{% else %}—{% endif %}</dd></div>
+      {% endif %}
       {% endfor %}
     </dl>
     {% else %}<p class="muted">Нет состава тела для последнего измерения. Это не означает ноль.</p>{% endfor %}
@@ -126,13 +136,13 @@
   <p>Доступность, полнота и свежесть — разные сведения. Состояния ниже не подтверждают ежедневное покрытие.</p>
   <dl>
     <div><dt>Алгоритм тренда</dt><dd><code>{{ payload.series.trend_algorithm }}</code></dd></div>
-    <div><dt>Причина тренда</dt><dd><code>{{ payload.series.trend_reason or 'none' }}</code></dd></div>
-    <div><dt>Темп Theil–Sen</dt><dd><code>{{ payload.summary.rate.algorithm }}</code> · <code>{{ payload.summary.rate.reason or 'none' }}</code></dd></div>
-    <div><dt>Состав тела</dt><dd><code>{{ payload.summary.latest_composition.algorithm }}</code> · <code>{{ payload.summary.latest_composition.reason or 'none' }}</code></dd></div>
-    <div><dt>Похожий вес</dt><dd><code>{{ payload.summary.similar_weight.reason or 'none' }}</code></dd></div>
-    <div><dt>Канонический расчёт</dt><dd><code>{{ payload.canonical.run_id or payload.canonical.reason or 'none' }}</code> · выборок: {{ payload.canonical.selection_count }} · <code>{{ payload.canonical.warning or payload.canonical.latest_attempt_status or 'none' }}</code>{% if payload.canonical.failure_reason %} · <code>{{ payload.canonical.failure_reason }}</code>{% endif %}</dd></div>
-    <div><dt>Точная дата текущего измерения</dt><dd>{{ payload.current.observed_date or "Дата не указана" }}</dd></div>
-    <div><dt>Текущее измерение</dt><dd><code>{{ payload.current.reason or 'none' }}</code></dd></div>
+    <div><dt>Причина тренда</dt><dd><code>{{ payload.series.trend_reason or '—' }}</code></dd></div>
+    <div><dt>Темп Theil–Sen</dt><dd><code>{{ payload.summary.rate.algorithm }}</code> · <code>{{ payload.summary.rate.reason or '—' }}</code></dd></div>
+    <div><dt>Состав тела</dt><dd><code>{{ payload.summary.latest_composition.algorithm }}</code> · <code>{{ payload.summary.latest_composition.reason or '—' }}</code></dd></div>
+    <div><dt>Похожий вес</dt><dd><code>{{ payload.summary.similar_weight.reason or '—' }}</code></dd></div>
+    <div><dt>Канонический расчёт</dt><dd><code>{{ payload.canonical.run_id or payload.canonical.reason or '—' }}</code> · выборок: {{ payload.canonical.selection_count }} · <code>{{ payload.canonical.warning or payload.canonical.latest_attempt_status or '—' }}</code>{% if payload.canonical.failure_reason %} · <code>{{ payload.canonical.failure_reason }}</code>{% endif %}</dd></div>
+    <div><dt>Точная дата последнего измерения</dt><dd>{{ payload.current.observed_date or "Дата не указана" }}</dd></div>
+    <div><dt>Последнее измерение</dt><dd><code>{{ payload.current.reason or '—' }}</code></dd></div>
   </dl>
   <h3>Исключения</h3>
   {% if payload.series.exclusions %}

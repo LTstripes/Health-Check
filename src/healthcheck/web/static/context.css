@@ -40,3 +40,8 @@
   .context-note-actions { grid-column: 2; }
   .context-note-details { width: min(400px, 75vw); }
 }
+
+.context-page .context-fields { grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem),1fr)); gap: 8px 12px; }
+.context-page .context-fields > p { grid-column: 1 / -1; margin: 0; }
+.context-page .context-compose input, .context-page .context-fields :is(input, select) { min-height: 44px; max-width: 100%; }
+.context-page .context-compose textarea { min-height: 48px; }

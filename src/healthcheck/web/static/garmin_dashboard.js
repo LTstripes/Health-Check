@@ -19,6 +19,19 @@
   bindForms();
   populateActivities(state.activities);
   bindJournalComparison();
+  const filter = document.querySelectorAll(".activity-filter")[0];
+  if (filter) {
+    const control = document.getElementById("journal-filter");
+    const rows = [...document.querySelectorAll("[data-journal-type]")];
+    const apply = () => {
+      for (const row of rows) row.hidden = !!control.value && row.dataset.journalType !== control.value;
+      document.getElementById("journal-count").textContent =
+        "Показано " + rows.filter(row => !row.hidden).length + " из " + rows.length;
+    };
+    control.addEventListener("change", apply);
+    filter.hidden = false;
+    apply();
+  }
   renderMetricWording();
   showMode();
   window.addEventListener("hashchange", showMode);
