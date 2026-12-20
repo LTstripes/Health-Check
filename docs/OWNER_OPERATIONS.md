@@ -789,6 +789,26 @@ The [Steps pilot](ARCHITECTURE.md#garmin-personal-steps-in-test-667-stage-3a),
 and [separate SpO₂ pilot](ARCHITECTURE.md#separate-spo2-pilot-in-test-667)
 use a Test profile and separate commands. They do not switch these streams in Stable.
 
+<a id="test-pilot-diagnostics"></a>
+**Reading the temporary Test reports (#667)**
+
+The local Windows launchers and their offline weekly reports are separate from the
+release. In each pilot folder, open `Show-week.cmd` to read saved data without
+contacting Garmin. Compare the latest logged attempt with the confirmation time
+for each metric. A direct manual import can confirm a newer window without adding
+a launcher entry. A previous failure can remain visible after a successful retry.
+
+For new attempts, `runs.jsonl` adds elapsed time and the child exit code when
+available. Failures include a bounded stage and category. For example,
+`exchange/timeout` means the session request timed out, while `cli/process_timeout`
+applies to the entire command. The launcher keeps no raw response or exception text.
+Older rows may lack a cause. Do not infer it from a later success.
+An `ok` result with zero changed dates confirms an unchanged window.
+For `partial`, check each stream separately. A failed stream has no change count.
+When a week is incomplete, check the confirmed dates before interpreting gaps.
+
+**Combined refresh**
+
 The combined run prepares SQLite and checks all foreign keys once under the profile lock before
 contacting providers. Its collectors share the database engine and keep their own transactions.
 Each successful Steps date commits its observation and cursor together, so a later retry can

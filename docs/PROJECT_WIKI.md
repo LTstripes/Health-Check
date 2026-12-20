@@ -52,9 +52,9 @@
   приложения. Сон и пульс в закрытом блоке запрашиваются при его раскрытии.
 - Из «Обзора» можно открыть календарный месяц и сравнить его с предыдущим. Экран показывает
   вес, сон по источникам, активные дни с сохранёнными занятиями и комментарии.
-- Еженедельный дайджест доставляется внешней автоматизацией по воскресеньям
-  в **20:00 МСК**, первая доставка **25.10.2026**
-  ([результат #488](https://github.com/LTstripes/Health-Check/issues/488#issuecomment-6434398400)).
+- Для [еженедельного дайджеста #488](https://github.com/LTstripes/Health-Check/issues/488#issuecomment-6434398400)
+  была настроена внешняя доставка по воскресеньям в **20:00 МСК** с **25.10.2026**.
+  Сохранённые отчёты #708 обновляются отдельно. Их выпуск не менял расписание.
 - Настраиваемый календарный пояс владельца `HEALTHCHECK_OWNER_TIMEZONE`, по умолчанию
   Europe/Moscow ([#556](https://github.com/LTstripes/Health-Check/pull/556)).
 
@@ -77,30 +77,59 @@
   Ночи без временной шкалы могут показывать длительности фаз из сохранённого оригинала.
 - [Короткие пробуждения Google](https://github.com/LTstripes/Health-Check/pull/703) отмечаются
   поверх графика по явным интервалам бодрствования. Время сна повторно не уменьшается.
+- [История шагов Google](https://github.com/LTstripes/Health-Check/issues/522) загружена
+  пакетами без повторов дат. Позиция обычной синхронизации сохранена.
+  В «Обзоре» доступна [ночная температура кожи](https://github.com/LTstripes/Health-Check/issues/706)
+  с датой и отклонением от личной нормы.
 
 ## Дальше
+
+Состояние на 20.12.2026
 
 - [#667](https://github.com/LTstripes/Health-Check/issues/667) · в Test идёт недельная проверка
   [шагов](https://github.com/LTstripes/Health-Check/pull/690),
   [HRV, пульса и Body Battery](https://github.com/LTstripes/Health-Check/pull/691)
-  и [SpO₂](https://github.com/LTstripes/Health-Check/pull/696). Проверяем смену дат, повторы
-  и поздние исправления. Остаётся решить, как сохранить детали занятий и других неполных потоков.
+  и [SpO₂](https://github.com/LTstripes/Health-Check/pull/696) до 26 декабря.
+  В [локальных отчётах Test](OWNER_OPERATIONS.md#test-pilot-diagnostics)
+  раздельно видны результат попытки и время подтверждения данных. По итогам недели
+  сверить смену дат, повторы, пропуски и поздние исправления по каждому показателю.
+  Отдельно решить, как сохранить детали занятий и других неполных потоков.
   Доступна [ручная сверка ночных сводок](https://github.com/LTstripes/Health-Check/pull/700).
   Перевод этих потоков в Stable требует отдельного решения.
 - [#669](https://github.com/LTstripes/Health-Check/issues/669) · [чтение за 1, 7 и 30 дней](https://github.com/LTstripes/Health-Check/pull/680)
-  проверено через CLI и MCP. Codex проверен на синтетике. Остаются отдельные подключения
-  клиентов и проверка выбора инструмента в чате.
-- Для [истории шагов Google](https://github.com/LTstripes/Health-Check/issues/522) и
-  [ночной температуры кожи](https://github.com/LTstripes/Health-Check/issues/706)
-  предусмотрена проверка в Test. В установленный выпуск эти изменения не входят.
+  проверено через CLI и MCP. Для Codex [на синтетике проверены выбор инструмента
+  и обработка полного ответа](https://github.com/LTstripes/Health-Check/issues/669#issuecomment-7882503559).
+  Доступ к рабочему профилю согласован только для Codex в рамках проекта.
+  Вызов из Dot ещё предстоит проверить.
+  Открытие готового отчёта само по себе не подтверждает доступ к свежим данным.
 - Отложены [длинные периоды](https://github.com/LTstripes/Health-Check/issues/380).
   Годовое чтение сна приостановлено после таймаутов. Отдельно доступны шаги Garmin за всю историю.
-- Открыты [проверка защиты main](https://github.com/LTstripes/Health-Check/issues/126)
-  и [аудит исторических метаданных](https://github.com/LTstripes/Health-Check/issues/167).
+- После возврата к закрытому доступу повторно проверить [обязательный checks для main](https://github.com/LTstripes/Health-Check/issues/126#issuecomment-7882127307).
+  Открыт [вопрос об исторических метаданных](https://github.com/LTstripes/Health-Check/issues/167#issuecomment-7882128366).
 - Вне текущей очереди остаются идеи годового обзора, расширенной лабораторной аналитики
   и учёта препаратов и добавок.
 
 ## Установлено
+
+20.12.2026 Stable обновлён с `aa593c77` до [`546192a6`](https://github.com/LTstripes/Health-Check/commit/546192a67fd57c6c066ffa0c59d3cbbd2c879a8e)
+после [CI на main](https://github.com/LTstripes/Health-Check/actions/runs/50628764393).
+Схема сохранена. [Проверка установки](https://github.com/LTstripes/Health-Check/pull/709#issuecomment-7887382672)
+охватила обе страницы статистики на широком и узком экранах, открытие сохранённого
+отчёта и сверку локального помощника с CLI за вчера, 7 и 30 дней.
+Повторное сохранение той же сводки не создало дубликат.
+Ручная приёмка владельцем и запуск из внешнего клиента остаются отдельными проверками.
+
+После установки в main приняты [обновления зависимостей](https://github.com/LTstripes/Health-Check/pull/666)
+и [setup-uv для GitHub Actions](https://github.com/LTstripes/Health-Check/pull/657).
+Рабочая версия приложения осталась прежней.
+
+<a id="history"></a>
+## История
+
+20.12.2026 · переход с `a12755af` на [`aa593c77`](https://github.com/LTstripes/Health-Check/pull/707#issuecomment-7885795788)
+после [CI на main](https://github.com/LTstripes/Health-Check/actions/runs/50615323098).
+Проверены восстановление резервной копии, история шагов Google и первый ручной запуск
+температуры кожи. Плановый запуск Windows в эту проверку не входил.
 
 20.12.2026 Stable обновлён с `0459cad0` до [`a12755af`](https://github.com/LTstripes/Health-Check/commit/a12755af3b6e0c4e9d50398c8937753947d58bce)
 после [CI на main](https://github.com/LTstripes/Health-Check/actions/runs/50608870856).
@@ -108,9 +137,6 @@
 охватила пробное восстановление резервной копии, обе службы, проверку автозапуска,
 карточки в Chrome и сверку MCP с CLI. Повторный разбор HRV проверен отдельно от установки.
 Ручная приёмка владельцем учитывается отдельно.
-
-<a id="history"></a>
-## История
 
 20.12.2026 · в [`0459cad0`](https://github.com/LTstripes/Health-Check/pull/698#issuecomment-7882033513)
 установлен индикатор перехода между страницами. [CI](https://github.com/LTstripes/Health-Check/actions/runs/50541884664/attempts/3)
