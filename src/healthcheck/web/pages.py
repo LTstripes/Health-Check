@@ -31,6 +31,7 @@ from healthcheck.google.daily_vitals import (
     read_google_daily_vitals,
 )
 from healthcheck.google.exercise_read import read_saved_exercise
+from healthcheck.google.skin_temperature import read_temperature
 from healthcheck.ingestion.photo.errors import PhotoImportError
 from healthcheck.ingestion.photo.service import PhotoImportService, PhotoUpload
 from healthcheck.ingestion.photo.vision import UnconfiguredImageMeasurementExtractor
@@ -1137,8 +1138,12 @@ def period_brief_page(
                     evaluated_at=evaluated_at,
                 )
             with timing.block("overview"):
+                overview["temperature"] = read_temperature(
+                    session, request.app.state.runtime_paths.root, start, end,
+                )
                 known_evidence = (
-                    _brief_has_usable_evidence(result["display"])
+                    overview["temperature"].delta is not None
+                    or _brief_has_usable_evidence(result["display"])
                     or overview["period_sleep"]["mean_value"] is not None
                     or overview["period_stress"]["mean_value"] is not None
                     or bool(overview.get("history"))

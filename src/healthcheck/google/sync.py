@@ -31,6 +31,7 @@ from healthcheck.db.models import (
     SyncStreamState,
 )
 from healthcheck.db.repositories import repositories_for, restore_stored_utc
+from healthcheck.google import skin_temperature
 from healthcheck.google.auth import (
     ALLOWED_SCOPES,
     SCOPE_METRICS,
@@ -169,6 +170,12 @@ class GoogleSyncSurface:
     @property
     def code(self) -> str:
         return self.stream.value
+
+
+_TEMPERATURE = GoogleSurfaceSpec(
+    skin_temperature.STREAM, "daily-sleep-temperature-derivations", "list",
+    SCOPE_METRICS, "Daily sleep temperature", GoogleRecordType.DAILY,
+)
 
 
 PRODUCTION_SYNC_SURFACES: tuple[GoogleSyncSurface, ...] = (
@@ -528,8 +535,8 @@ def allowed_query_modes(stream: GoogleStream) -> frozenset[GoogleQueryMode]:
     return frozenset({GoogleQueryMode.LIST, GoogleQueryMode.RECONCILE})
 
 
-def page_size_for(surface: GoogleSyncSurface) -> int:
-    if surface.stream is GoogleStream.SLEEP:
+def page_size_for(surface: GoogleSyncSurface | GoogleSurfaceSpec) -> int:
+    if surface is _TEMPERATURE or surface.code == GoogleStream.SLEEP.value:
         return SLEEP_PAGE_SIZE
     return DEFAULT_PAGE_SIZE
 
@@ -917,9 +924,18 @@ class GoogleHealthSync:
         data_source_family: str | None = None,
         skip_complete: bool | None = None,
     ) -> GoogleSyncReport:
-        surfaces = parse_google_streams(streams)
         mode = parse_query_mode(query_mode)
         family = parse_data_source_family(data_source_family)
+        if streams and tuple(streams) == (_TEMPERATURE.code,):
+            if (
+                self.run_kind is not GoogleRunKind.REFRESH
+                or mode is not GoogleQueryMode.LIST or family is not None
+                or (end_exclusive - start).days > 14
+            ):
+                raise ValueError("temperature requires a 1-14 day LIST refresh")
+            surfaces = (_TEMPERATURE,)
+        else:
+            surfaces = parse_google_streams(streams)
         if skip_complete is None:
             skip = self.run_kind is not GoogleRunKind.REFRESH
         else:
@@ -940,7 +956,7 @@ class GoogleHealthSync:
         *,
         window_start: date,
         window_end_exclusive: date,
-        surfaces: tuple[GoogleSyncSurface, ...],
+        surfaces: tuple[GoogleSyncSurface, ...] | tuple[GoogleSurfaceSpec],
         query_mode: GoogleQueryMode,
         data_source_family: str | None,
         skip_complete: bool,
@@ -1035,13 +1051,15 @@ class GoogleHealthSync:
         *,
         window_start: date,
         window_end_exclusive: date,
-        surfaces: tuple[GoogleSyncSurface, ...],
+        surfaces: tuple[GoogleSyncSurface, ...] | tuple[GoogleSurfaceSpec],
         query_mode: GoogleQueryMode,
         data_source_family: str | None,
         skip_complete: bool,
         per_stream_watermark: bool = False,
         as_of: date | None = None,
     ) -> GoogleSyncReport:
+        temperature = surfaces == (_TEMPERATURE,)
+        run_stream = skin_temperature.RUN if temperature else self.run_stream
         auth_context = self._execution_auth_context()
         auth, access_token = auth_context.auth, auth_context.access_token
         assert auth is not None
@@ -1057,7 +1075,7 @@ class GoogleHealthSync:
                 else GoogleSyncStatus.FAILED
             )
             run_id = self._record_auth_failure(
-                factory,
+                factory, run_stream=run_stream,
                 status=status,
                 requested_start=requested_start,
                 requested_end=requested_end,
@@ -1084,7 +1102,7 @@ class GoogleHealthSync:
             )
             run = repositories_for(session).sync.create_run(
                 provider_id=provider.id,
-                stream_code=self.run_stream,
+                stream_code=run_stream,
                 requested_start=requested_start,
                 requested_end=requested_end,
             )
@@ -1106,6 +1124,13 @@ class GoogleHealthSync:
                         reason=abort_reason,
                     )
                 )
+                continue
+            if temperature:
+                attempts.append(self._temperature_refresh(
+                    factory, store, sync_run_id, window_start, window_end_exclusive,
+                    auth_context, budget,
+                ))
+                abort_reason = auth_context.abort_reason
                 continue
             attempt = self._ingest_surface(
                 factory,
@@ -1184,6 +1209,7 @@ class GoogleHealthSync:
         self,
         factory,
         *,
+        run_stream: str,
         status: GoogleSyncStatus,
         requested_start: datetime,
         requested_end: datetime,
@@ -1194,7 +1220,7 @@ class GoogleHealthSync:
             )
             run = repositories_for(session).sync.create_run(
                 provider_id=provider.id,
-                stream_code=self.run_stream,
+                stream_code=run_stream,
                 requested_start=requested_start,
                 requested_end=requested_end,
             )
@@ -1215,7 +1241,7 @@ class GoogleHealthSync:
 
     def _not_run_attempt(
         self,
-        surface: GoogleSyncSurface,
+        surface: GoogleSyncSurface | GoogleSurfaceSpec,
         query_mode: GoogleQueryMode,
         family: str | None,
         window_start: date,
@@ -1723,9 +1749,65 @@ class GoogleHealthSync:
             request_count=request_count,
         )
 
+    def _temperature_refresh(
+        self, factory, store, run_id: str, start: date, stop: date,
+        auth: _SyncAuthContext, budget: _RequestBudget,
+    ) -> GoogleSyncAttempt:
+        query = GoogleQueryContext(GoogleQueryMode.LIST)
+        if SCOPE_METRICS not in auth.scopes:
+            return self._not_run_attempt(
+                _TEMPERATURE, query.query_mode, None, start, stop,
+                reason="scope_required", status=GoogleSyncStatus.SCOPE_REQUIRED,
+                coverage_status="unavailable",
+            )
+        bodies: list[bytes] = []
+        count = 0
+        token = None
+        seen = set()
+        while True:
+            response, error, _ = self._provider_get(
+                _TEMPERATURE, query=query, window_start=start, window_end_exclusive=stop,
+                auth_context=auth, page_token=token, budget=budget,
+            )
+            if error:
+                break
+            assert response is not None
+            bodies.append(response.body)
+            try:
+                points, token = skin_temperature.page(response.body, start, stop)
+            except (ValueError, OverflowError, RecursionError):
+                error = GoogleSafeError("provider", "response_invalid")
+                break
+            count += len(points)
+            if not token:
+                break
+            if token in seen or len(bodies) >= MAX_PAGES_PER_FETCH:
+                error = GoogleSafeError("provider", "pagination_invalid")
+                break
+            seen.add(token)
+        if bodies:
+            with factory.begin() as session:
+                skin_temperature.save_pages(
+                    session, store, query_level_source_identity(query), run_id, bodies,
+                    complete=error is None,
+                )
+        status = GoogleSyncStatus.SUCCEEDED if count else GoogleSyncStatus.EMPTY
+        if error:
+            status = (
+                GoogleSyncStatus.REAUTH_REQUIRED if auth.abort_reason == "reauth_required"
+                else GoogleSyncStatus.FAILED
+            )
+        return GoogleSyncAttempt(
+            stream=_TEMPERATURE.code, data_type=_TEMPERATURE.data_type,
+            query_mode=query.query_mode.value, data_source_family=None,
+            window_start=start.isoformat(), window_end_exclusive=stop.isoformat(),
+            status=status, coverage_status="failed" if error else "unknown",
+            record_count=count, page_count=len(bodies), request_count=budget.used, error=error,
+        )
+
     def _provider_get(
         self,
-        surface: GoogleSyncSurface,
+        surface: GoogleSyncSurface | GoogleSurfaceSpec,
         *,
         query: GoogleQueryContext,
         window_start: date,
@@ -1849,7 +1931,7 @@ class GoogleHealthSync:
 
     def _request_page(
         self,
-        surface: GoogleSyncSurface,
+        surface: GoogleSyncSurface | GoogleSurfaceSpec,
         *,
         query: GoogleQueryContext,
         window_start: date,
