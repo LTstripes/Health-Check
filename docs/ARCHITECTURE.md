@@ -983,8 +983,12 @@ Same-epoch/unorderable divergent revisions invalidate current state; strictly la
 may replace it. Old replay never restores stale value. Provider-native Fitbit Sleep Score/Readiness is
 not established by these health records; derived scores must retain separate names.
 
-[Google Steps acquisition](GOOGLE_STEPS_ACQUISITION.md) owns exact one-day wearables
-rollup/request/consent/catch-up details. [Google exercise import](GOOGLE_EXERCISE_IMPORT.md) owns exact
+[Google Steps acquisition](GOOGLE_STEPS_ACQUISITION.md) owns the single-day wearables
+rollup, consent and catch-up rules. Manual history uses the same daily intervals in
+up to two requests of at most 90 days each. Each saved response retains its exact
+civil range. Offline verification reads the original batches and checks their
+individual days against the Statistics reader. History does not advance catch-up.
+[Google exercise import](GOOGLE_EXERCISE_IMPORT.md) owns exact
 resource/revision/pagination fields. Exercise is explicit `exercise/list/ google-wearables` over 1–14
 civil start dates, maximum four pages/twelve data attempts. Resource names identify sessions; updateTime
 orders corrections; active versus elapsed duration stays distinct. It does not pool with Garmin or
@@ -1005,6 +1009,7 @@ automatically extend cycling statistics/default streams.
 | `r297-google-daily-vitals-read-v1` | Saved daily vitals | Source/date/state/units | Not within-sleep measurements; UI clips long custom requests to trailing 400 inclusive dates with visible scope, not full Brief/Garmin period. |
 | `google-steps-countsum-v1` | Typed Steps | Exact interval/int64 | [Steps semantics](#steps). |
 | `google-steps-acquisition-v1` | Explicit acquisition | Request/raw context | Detailed contract linked above. |
+| `google-steps-acquisition-history-v1` | Explicit history | Batch request, originals, per-day intervals | No retries or inferred coverage. |
 | `google-steps-acquisition-normalization-v1` | Acquisition replay | Immutable request context | No generic timezone proof. |
 | `google-steps-owner-catchup-v1` | Owner catch-up | Bound cursor | Not pre-activation history proof. |
 | `google-exercise-acquisition-v1` | Exercise fetch | Pages/window receipt | Explicit operation. |
