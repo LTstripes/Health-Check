@@ -11,7 +11,7 @@ from healthcheck.config import Settings
 from healthcheck.garmin import sleep_original
 from healthcheck.garmin.normalization import normalize_garmin_payload
 from healthcheck.garmin.persistence import GarminCollectionScope, GarminPersistenceRepository
-from healthcheck.web import overview_history, pages, period_brief_query
+from healthcheck.web import overview_completed, overview_history, pages, period_brief_query
 from healthcheck.web.ui_app import create_ui_app
 from test_body_battery_read import seed_battery
 from test_garmin_completed_steps import ABSENT, acquire
@@ -229,3 +229,45 @@ def test_morning_does_not_use_stale_early_or_unproven_acquisitions(database, cli
     morning(database, 3, 90)
     current, html = overview(client, source)
     assert not current["body_battery"].get("wake") and "data-bb-wake" not in html
+
+
+def test_interleaved_stress_is_sorted_before_single_chart_and_keeps_precision(database, client):
+    source = daily(database, FIRST + timedelta(days=2), 16.5)
+    stress(database, FIRST + timedelta(days=1), 12, surface="stress")
+    daily(database, FIRST, 10.5)
+    # Observe input to the renderer. Its own sort must not hide an ordering bug.
+    with patch.object(
+        overview_completed, "dated_chart", wraps=overview_completed.dated_chart,
+    ) as render:
+        current, _ = overview(client, source)
+    inputs = [call.args[0] for call in render.call_args_list
+              if call.kwargs["start"] == FIRST and call.kwargs.get("zero_axis") is False]
+    rows, = inputs
+    assert [(p["date"], p["value"]) for p in rows] == [
+        ("2099-01-08", 10.5), ("2099-01-09", 12), ("2099-01-10", 16.5)]
+    assert current["period_stress"]["mean_value"] == 13
+    assert current["period_stress"]["summary_days"] == 2
+    assert [g["start"] for g in current["period_stress"]["figure"]["gaps"]] == ["2099-01-11"]
+
+
+def test_incomplete_sleep_cannot_supply_respiration_even_with_retained_points(
+    database, client, monkeypatch,
+):
+    source = sleep(database, FIRST)
+    daily(database, FIRST, 14)
+    original = overview_completed._period_mean
+
+    def fail_sleep(*args, **kwargs):
+        result = original(*args, **kwargs)
+        if kwargs["metric_code"] == "sleep_duration_seconds" and result["eligible_days"]:
+            assert result["technical"]["points"]
+            result.update(reason="read_unavailable", mean_value=None, mean_display=None)
+        return result
+
+    monkeypatch.setattr(overview_completed, "_period_mean", fail_sleep)
+    with patch.object(sleep_original, "_read_original", side_effect=AssertionError):
+        current, html = overview(client, source)
+    assert current["period_sleep"]["reason"] == "read_unavailable"
+    assert current["period_stress"]["mean_value"] == 14
+    assert not any(row["night"] for row in current["history"])
+    assert "15,5 вдохов/мин" not in html

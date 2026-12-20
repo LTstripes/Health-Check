@@ -19,7 +19,7 @@ from healthcheck.garmin.intensity_minutes import read_intensity_minutes
 from healthcheck.owner_time import owner_zone
 from healthcheck.saved_rhr_period import SavedRhrPeriodQuery, read_saved_rhr_period
 from healthcheck.saved_values import GARMIN_RHR, GOOGLE_RHR
-from healthcheck.web.overview_completed import add_summary_history, read_completed_overview
+from healthcheck.web.overview_completed import read_completed_overview
 from healthcheck.web.overview_coverage import (
     OVERVIEW_COVERAGE_THRESHOLD,
     overview_low_coverage,
@@ -190,9 +190,10 @@ def read_overview_comparison(session, settings, *, paths, overview, start, end,
             session, settings, start=date.fromisoformat(previous_window["start_date"]),
             end=date.fromisoformat(previous_window["end_date"]), preset=None,
             source_id=source_id, evaluated_at=evaluated_at,
+            paths=paths, previous=True,
+            daily_fields=prior_steps[0].get("daily_fields") if prior_steps else None,
         )
         if prior_steps:
-            add_summary_history(session, paths, previous, prior_steps[0], source_id, previous=True)
             overview["period_stress"]["previous_summary_days"] = (
                 previous["period_stress"].get("summary_days", 0)
             )

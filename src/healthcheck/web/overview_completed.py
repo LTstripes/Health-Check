@@ -41,7 +41,8 @@ def completed_overview_window(*, start: date, end: date, preset: str | None,
     }
 
 
-def _period_mean(session, settings, *, window, source_id, metric_code, cached_series=None):
+def _period_mean(session, settings, *, window, source_id, metric_code, cached_series=None,
+                 supplements=None):
     result = {
         "mean_display": None, "mean_value": None, "eligible_days": 0,
         "partial_days": 0, "days": window["calendar_days"], "figure": None,
@@ -68,14 +69,20 @@ def _period_mean(session, settings, *, window, source_id, metric_code, cached_se
         return dict(result, reason="read_unavailable", technical={"reason": exc.code})
     # Reuse the accepted one-value-per-date guard, including partial and zero.
     # A date collision never becomes an intraday mean or a latest-value fallback.
-    days = sorted({point["analytic_date"] for point in series.get("points", [])
-                   if point.get("analytic_date")
-                   and start.isoformat() <= point["analytic_date"] <= end.isoformat()})
-    rows = [{"date": day, **night_metric(series, date.fromisoformat(day))} for day in days]
-    return _aggregate(rows, start, end, metric_code, result, series)
-
-
-def _aggregate(rows, start, end, metric_code, result, series):
+    days = {point["analytic_date"] for point in series.get("points", [])
+            if point.get("analytic_date")
+            and start.isoformat() <= point["analytic_date"] <= end.isoformat()}
+    # Merge before aggregation. A dedicated row always wins, including invalid
+    # and ambiguous observations. Neither mean nor chart is built twice.
+    added = {day: value for day, value in (supplements or {}).items()
+             if day not in days and start.isoformat() <= day <= end.isoformat()}
+    if added:
+        result["summary_days"] = len(added)
+    rows = [
+        {"date": day, "value": added[day], "state": "present", "from_summary": True}
+        if day in added else {"date": day, **night_metric(series, date.fromisoformat(day))}
+        for day in sorted(days | added.keys())
+    ]
     eligible = [row for row in rows if row["value"] is not None]
     mean = None
     if eligible:
@@ -92,27 +99,17 @@ def _aggregate(rows, start, end, metric_code, result, series):
                 figure=figure, reason=None if eligible else "no_observations", technical=series)
 
 
-def add_summary_history(session, paths, overview, steps_item, source_id, *, previous=False):
+def _summary_history(session, paths, overview, fields, source_id, *, previous):
     """Only supplement the Overview's own completed-day rows, never the analytics packet."""
     window = overview["completed_window"]
     if window["empty"] or not source_id or window["calendar_days"] > MAX_SERIES_CALENDAR_DAYS:
-        return
+        return {}
     start, end = (date.fromisoformat(window[key]) for key in ("start_date", "end_date"))
-    fields = steps_item.get("daily_fields", {})
-    sleep = None if previous else overview["period_sleep"]["technical"]
+    period_sleep = overview["period_sleep"]
+    sleep = None
+    if not previous and period_sleep["reason"] in (None, "no_observations"):
+        sleep = period_sleep["technical"]
     extra = summary_gaps(session, paths, source_id, start, end, fields, sleep)
-    stress = overview["period_stress"]
-    if stress["reason"] in (None, "no_observations"):
-        rows = stress["figure"]["points"]
-        occupied = {row["date"] for row in rows}
-        added = [{"date": day, "value": value, "state": "present", "from_summary": True}
-                 for day, value in extra.get("stress", {}).items() if day not in occupied]
-        if added:
-            stress = _aggregate(rows + added, start, end, "stress_daily_average",
-                                stress, stress["technical"])
-            stress["mean_display"] = overview_whole_number(stress["mean_value"])
-            stress["summary_days"] = len(added)
-            overview["period_stress"] = stress
     if not previous:
         mornings = [(day.isoformat(), values["wake"]) for day, values in fields.items()
                     if start <= day <= end and "wake" in values]
@@ -126,10 +123,12 @@ def add_summary_history(session, paths, overview, steps_item, source_id, *, prev
              "night": key == "breathing"}
             for key, (label, unit) in labels.items() if extra.get(key)
         ]
+    return extra.get("stress", {})
 
 
 def read_completed_overview(session, settings, *, start, end, preset, source_id,
-                            evaluated_at, sleep_series=None, window_at=None):
+                            evaluated_at, sleep_series=None, window_at=None,
+                            paths=None, daily_fields=None, previous=False):
     window = completed_overview_window(start=start, end=end, preset=preset,
                                        evaluated_at=window_at or evaluated_at)
     sleep = _period_mean(session, settings, window=window, source_id=source_id,
@@ -138,10 +137,6 @@ def read_completed_overview(session, settings, *, start, end, preset, source_id,
         "sleep_duration_seconds",
         int(sleep["mean_value"].to_integral_value(rounding=ROUND_HALF_UP)),
     ) if sleep["mean_value"] is not None else None
-    stress = _period_mean(session, settings, window=window, source_id=source_id,
-                          metric_code="stress_daily_average")
-    if stress["mean_value"] is not None:
-        stress["mean_display"] = overview_whole_number(stress["mean_value"])
     if window["empty"]:
         battery = {"selected": None, "figure": None}
     else:
@@ -157,5 +152,12 @@ def read_completed_overview(session, settings, *, start, end, preset, source_id,
                                        for item in point["evidence"]) else "present"}
             for point in dto["daily_maxima"]
         ], start=lower, end=upper, include_zero=True) if dto["search"]["complete"] else None
-    return {"completed_window": window, "period_sleep": sleep,
-            "period_stress": stress, "body_battery": battery}
+    overview = {"completed_window": window, "period_sleep": sleep, "body_battery": battery}
+    additions = _summary_history(
+        session, paths, overview, daily_fields or {}, source_id, previous=previous,
+    ) if paths is not None else {}
+    stress = _period_mean(session, settings, window=window, source_id=source_id,
+                          metric_code="stress_daily_average", supplements=additions)
+    if stress["mean_value"] is not None:
+        stress["mean_display"] = overview_whole_number(stress["mean_value"])
+    return {**overview, "period_stress": stress}
