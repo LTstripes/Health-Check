@@ -266,7 +266,9 @@ Verify opens the database read-only, without credentials or HTTP. For each
 exact batch it checks the latest original acquisition, artifact size and hash,
 request and run, reproduces the initial `google-steps-history-normalization-v1`
 projection, and compares saved states, counts and observation links through
-the Statistics evaluator. A later correction that replaced those links
-prevents confirmation of the old batch. Generic offline replay applies the
+the Statistics evaluator. Tied latest receipts fail with `ambiguous_batch`.
+Invalid responses and replaced projection links fail with `response_invalid`
+and `projection_mismatch` respectively. Ordinary gaps remain partial.
+Generic offline replay applies the
 same validator and checks the original attempt before persistence. The
 Statistics page still presents Google for its usual 7- and 30-day windows.

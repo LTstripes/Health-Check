@@ -88,6 +88,9 @@ def _record(report, batch, result, current):
     if status == "ok" and report["committed_days"] == report["processed_days"]:
         report["committed_days"] += batch.days
     report["processed_days"] += batch.days
+    if result.status is GooglePayloadStatus.INVALID:
+        return "response_invalid"
+    return None if current else "projection_mismatch"
 
 
 def _apply(settings, batches, report):
@@ -122,19 +125,16 @@ def _apply(settings, batches, report):
                     return "provider_rejected"
                 if not isinstance(response.body, bytes) or len(response.body) > MAX_RESPONSE_BYTES:
                     return "response_limit"
-                result, current = _save(resources, batch, response.body)
-                _record(report, batch, result, current)
-                if result.status is GooglePayloadStatus.INVALID:
-                    return "response_invalid"
-                if not current:
-                    return "projection_mismatch"
+                reason = _record(report, batch, *_save(resources, batch, response.body))
+                if reason:
+                    return reason
     return None
 
 
-def _read_original(session, store, batch):
-    # Pick the last acquisition of exactly this page, never a replay or an older
-    # successful response in preference to a later rejected/partial one.
-    obs = session.scalar(
+def _latest_originals(session, batch):
+    # Two rows suffice to detect a tie at the latest receipt. Never prefer an
+    # older successful acquisition over a rejected or partial response.
+    return session.scalars(
         select(GooglePayloadObservation)
         .where(
             GooglePayloadObservation.source_contract_version == CONTRACT,
@@ -142,10 +142,11 @@ def _read_original(session, store, batch):
             GooglePayloadObservation.diagnostics_json.contains(canonical_json(batch.context())),
         )
         .order_by(GooglePayloadObservation.received_at.desc())
-        .limit(1)
-    )
-    if obs is None:
-        return None
+        .limit(2)
+    ).all()
+
+
+def _read_original(session, store, batch, obs):
     context = extract_context(obs.diagnostics_json, HistoryBatch.from_context)
     raw = session.get(GoogleRawPayload, obs.google_raw_payload_id)
     artifact = session.get(RawArtifact, obs.raw_artifact_id)
@@ -198,10 +199,15 @@ def _verify(settings, batches, report):
         with Session(engine) as session:
             ensure_read_snapshot(session)
             for batch in batches:
-                original = _read_original(session, store, batch)
-                if original is None:
+                latest = _latest_originals(session, batch)
+                if not latest:
                     return "batch_not_found"
-                _record(report, batch, *original)
+                if len(latest) == 2 and latest[0].received_at == latest[1].received_at:
+                    return "ambiguous_batch"
+                original = _read_original(session, store, batch, latest[0])
+                reason = _record(report, batch, *original)
+                if reason:
+                    return reason
     finally:
         engine.dispose()
     return None
