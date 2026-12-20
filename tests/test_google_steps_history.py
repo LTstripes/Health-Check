@@ -1,7 +1,8 @@
 """Manual Google Steps history. Synthetic profiles, bytes and transports only."""
 
 import json
-from datetime import date
+from datetime import UTC, date, datetime
+from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import func, select
@@ -197,7 +198,8 @@ def test_gaps_and_nonvalues_retain_other_dates(projection_database, invoke):
         "missing_buckets": 87,
         "nonvalue_buckets": 2,
     }
-    assert invoke(paths.root, days=91, mode="--verify", code=1)["batches"] == report["batches"]
+    verified = invoke(paths.root, days=91, mode="--verify", code=1)
+    assert verified["status"] == "partial" and verified["batches"] == report["batches"]
     assert session.scalar(select(func.count()).select_from(GoogleSourceRecord)) == 4
 
 
@@ -231,6 +233,8 @@ def test_rejected_page_replay_and_context_tampering(projection_database, invoke)
     bad = response(page(point(0), point(0)))
     report = invoke(paths.root, bad, code=1)
     assert report["request_count"] == 1 and report["reason"] == "response_invalid"
+    verified = invoke(paths.root, mode="--verify", code=1)
+    assert verified["status"] == "failed" and verified["reason"] == "response_invalid"
     obs = session.scalar(select(GooglePayloadObservation))
     store = ContentAddressedGooglePayloadStore(paths.root / "artifacts")
     replay = replay_google_observations(
@@ -247,6 +251,26 @@ def test_rejected_page_replay_and_context_tampering(projection_database, invoke)
     obs.source_contract_version = "offline"
     with pytest.raises(ValueError, match="source contract"):
         replay_google_observations(session, payload_store=store, observation_ids=[obs.id])
+
+
+def test_verify_fails_when_a_later_batch_replaced_a_day(projection_database, invoke):
+    _, paths = projection_database
+    invoke(paths.root, response(page(point(0), point(1))), days=2)
+    invoke(paths.root, response(page(point(1, "42"))), first=1, days=1)
+    verified = invoke(paths.root, mode="--verify", days=2, code=1)
+    assert verified["status"] == "failed" and verified["reason"] == "projection_mismatch"
+    assert verified["committed_days"] == 0
+
+
+def test_verify_rejects_tied_latest_receipts(projection_database, invoke, monkeypatch):
+    _, paths = projection_database
+    instant = datetime(2096, 2, 1, tzinfo=UTC)
+    monkeypatch.setattr(history, "datetime", SimpleNamespace(now=lambda tz: instant))
+    invoke(paths.root, response(page(point(0))), days=1)
+    invoke(paths.root, response(page()), days=1, code=1)
+    verified = invoke(paths.root, mode="--verify", days=1, code=1)
+    assert verified["status"] == "failed" and verified["reason"] == "ambiguous_batch"
+    assert verified["committed_days"] == 0
 
 
 @pytest.mark.parametrize("code", [302, 401, 403, 429, 500, 503])
