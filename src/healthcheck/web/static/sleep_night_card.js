@@ -105,6 +105,19 @@
     return Math.round(value / total * 100) + " %";
   }
 
+  function garminSummary(summary) {
+    let html = '<section class="night-card-stages" data-garmin-stage-summary>' +
+      '<h4>Стадии сна</h4><ul class="night-stage-legend">';
+    summary.rows.forEach(row => {
+      const style = row.state === "value" ? "night-stage-value" : "night-card-missing";
+      html += '<li><span class="night-stage-key night-stage-' + esc(row.key) +
+        '" aria-hidden="true"></span><span class="night-stage-name">' + esc(row.label) +
+        '</span><span class="night-stage-figures"><span class="' + style + '">' +
+        esc(row.text) + '</span></span></li>';
+    });
+    return html + '</ul><p class="night-card-note">' + esc(summary.note) + '</p></section>';
+  }
+
   function stagesBlock(session) {
     const metrics = session.metrics || {};
     const rows = STAGES.map(function (item) {
@@ -386,6 +399,10 @@
   function sessionBody(series, session, evidence) {
     const metrics = session.metrics || {};
     const need = sleepNeed(series, session);
+    if (series.provider === "garmin" && session.garmin_stage_summary) {
+      return need + windowLine(session) + garminSummary(session.garmin_stage_summary) +
+        tiles(series, session) + notes(session) + disclosures(session, "", evidence);
+    }
     const hasStages = STAGES.some(item => cellState(metrics[item[0]]) !== "missing" ||
       (((metrics[item[0]] || {}).evidence || {}).interval_snapshots || []).length);
     const hasBounds = ENDPOINTS.some(item => (metrics[item[0]] || {}).state === "value");
