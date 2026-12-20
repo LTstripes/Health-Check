@@ -626,6 +626,9 @@ main, .legal { max-width: var(--owner-content-width); }
 .night-stage-share { color: var(--muted); font-size: .875rem; font-variant-numeric: tabular-nums; }
 .night-card-stage-empty { padding: 2px 0; }
 .night-hypno { margin: 20px 0 0; }
+.night-hypno figcaption { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 16px; }
+.night-hypno [data-short-awakenings] { border-left: 3px solid var(--ink); padding-left: 6px; }
+.night-hypno-wake { fill: var(--ink); }
 .night-hypno-chart { display: grid; grid-template-columns: 116px minmax(0, 1fr); gap: 8px; margin-top: 10px; }
 .night-hypno-levels { display: grid; grid-template-rows: repeat(4, 20px); color: var(--muted); font: 400 .75rem/20px var(--owner-sans); }
 .night-hypno-plot { display: block; overflow: visible; font: 400 .75rem var(--owner-sans); }

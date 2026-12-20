@@ -30,6 +30,9 @@
     <div data-source-sleep-metric="{{ code }}"><dt>{{ name }}</dt><dd>{{ source_sleep_value(session.metrics[code], session, code) }}</dd></div>
     {% endfor %}
   </dl></div>
+  {% if provider == 'google' and session.short_awakenings %}
+  <p class="night-card-label" data-short-awakenings>Короткие пробуждения · <strong>{{ session.short_awakenings|length }}</strong></p>
+  {% endif %}
   <dl class="night-card-tiles">
     {% for code, name in [('sleep_time_in_bed_seconds', 'Время в постели')] + ([('sleep_score', 'Оценка сна Garmin')] if provider == 'garmin' else []) %}
     <div class="night-card-tile" data-source-sleep-metric="{{ code }}"><dt>{{ name }}</dt><dd data-owner-state="{{ 'present' if session.metrics[code].eligible else 'unavailable' }}">{{ source_sleep_value(session.metrics[code], session, code) }}</dd></div>

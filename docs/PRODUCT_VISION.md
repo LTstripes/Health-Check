@@ -320,6 +320,9 @@ On the 7/30-day Sleep timeline the selected source, marked with a check,
 controls the plotted selection and the night card for the same wake date.
 Preserve role, ambiguity and missing states when changing sources. Garmin
 score and sleep need belong to that Garmin night when available.
+When Google reports short awakenings for the selected wearable session, the
+hypnogram shows their count and marks them below the stages. They can overlap
+stages and never change the reported sleep duration. Missing markers imply no count.
 Google Fitbit/device and wearable-family
 aggregate identities may overlap; Sleep-only source selection cannot become a
 guessed device preference or a default for all physiology/Steps. Advanced choices
