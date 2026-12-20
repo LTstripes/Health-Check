@@ -5,6 +5,7 @@ from dataclasses import asdict
 from healthcheck import chat_evidence
 from healthcheck.chat_evidence import EvidenceError, EvidenceRequest
 from healthcheck.garmin import completed_steps_read as completed
+from healthcheck.garmin.daily_fields import SavedDailyFields
 from healthcheck.garmin.observed_steps_read import (
     MAX_CANDIDATES,
     MAX_PROVENANCE,
@@ -65,15 +66,27 @@ COMPLETED_STEPS_SCHEMA = {
 }
 
 
-def read_completed_steps(session, source_id, start, end, clock, profile):
+def read_completed_steps(session, source_id, start, end, clock, profile, *, with_wake=False):
     """Reuse v2 selection in the caller's snapshot; export only its allowlist."""
-    result = completed.read_completed_steps_window(
-        session, payload_store=ContentAddressedGarminPayloadStore(profile / "artifacts"),
-        source_id=source_id, start_date=start, end_date=end, evaluated_at=clock)
+    store = ContentAddressedGarminPayloadStore(profile / "artifacts")
+    if with_wake:
+        fields = SavedDailyFields()
+        result, = completed.read_completed_steps_windows(
+            session, payload_store=store, source_id=source_id, windows=[(start, end)],
+            evaluated_at=clock, on_original=fields.collect)
+    else:
+        result = completed.read_completed_steps_window(
+            session, payload_store=store, source_id=source_id,
+            start_date=start, end_date=end, evaluated_at=clock)
     if not result.search_complete:
         raise EvidenceError("steps_search_incomplete")
+    projected = _project(asdict(result), COMPLETED_STEPS_SCHEMA)
+    if with_wake:
+        daily = fields.select(result, source_id)
+        for cell in projected["cells"]:
+            cell["body_battery_at_wake"] = daily.get(cell["calendar_date"], {}).get("wake")
     return {
-        **_project(asdict(result), COMPLETED_STEPS_SCHEMA),
+        **projected,
         "temporal_precision": "date", "acquisition_coverage_state": "unknown",
         "meaning": "saved_completed_day_account_steps_moscow_display_policy",
         "unit": "count",

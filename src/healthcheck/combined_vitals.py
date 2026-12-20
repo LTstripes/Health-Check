@@ -9,6 +9,7 @@ from healthcheck.chat_evidence import EvidenceError
 from healthcheck.combined_metrics import SOURCE, _days
 from healthcheck.db.models import GarminRecordMetric, GarminSource, GarminSourceRecord, GoogleSource
 from healthcheck.db.repositories import restore_stored_utc
+from healthcheck.garmin.overview_hrv import read_hrv_details
 from healthcheck.garmin.overview_values import (
     latest_overview_snapshots,
     overview_metric_is_usable,
@@ -57,11 +58,13 @@ GOOGLE_POINT = {
 }
 
 
-def read_vitals(session, domain, start, end, clock, local_date, garmin_id, google_id, auto):
+def read_vitals(session, domain, start, end, clock, local_date, garmin_id, google_id,
+                auto, *, details_profile=None):
     providers = {}
     if domain == "hrv":
         if garmin_id is not None:
-            providers["garmin"] = _garmin_hrv(session, garmin_id, start, end)
+            providers["garmin"] = _garmin_hrv(
+                session, garmin_id, start, end, details_profile=details_profile)
         if google_id is not None:
             providers["google"] = _google_hrv(session, google_id, start, end)
     else:
@@ -133,7 +136,7 @@ def _google_hrv(session, source_id, start, end):
     }
 
 
-def _garmin_hrv(session, source_id, start, end):
+def _garmin_hrv(session, source_id, start, end, *, details_profile=None):
     """Bounded projection using accepted Overview snapshot eligibility and ordering.
 
     HRV is not registered as a scalar baseline metric. Never register or feed
@@ -185,6 +188,10 @@ def _garmin_hrv(session, source_id, start, end):
                 "reconciliation_version": r.reconciliation_contract_version,
             } for r, m in group],
         })
+        if details_profile is not None and eligible:
+            details = read_hrv_details(session, details_profile, record, metric)
+            points[-1]["last_night_ms"] = details.get("last_night_ms")
+            points[-1]["selected_record_id"] = record.id
     eligible = {p["source_local_date"] for p in points if p["eligible"]}
     return {
         "contract_version": CONTRACT,

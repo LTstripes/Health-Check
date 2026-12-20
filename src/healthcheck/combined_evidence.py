@@ -27,6 +27,7 @@ from healthcheck.chat_evidence import (
 )
 from healthcheck.db.models import ID_LENGTH, GarminSource
 
+ASSISTANT_DETAILS = "assistant-daily-v1"
 PACKAGE_VERSION = "health-chat-combined-evidence-v1"
 PROVENANCE_VERSION = "health-chat-combined-provenance-v1"
 COMPACT_VERSION = "health-chat-combined-compact-evidence-v1"
@@ -208,6 +209,7 @@ def _restore_compact_sleep_evidence(session, cell):
 def read_combined_evidence(
     *, profile: Path, profile_kind: str, request: CombinedEvidenceRequest,
     evaluated_at_utc: datetime, evaluation_local_date: date,
+    assistant_details: bool = False,
 ) -> dict[str, Any]:
     """Compose existing service assemblers in one transaction, without runtime startup.
 
@@ -217,12 +219,14 @@ def read_combined_evidence(
     request.validate()
     return _read_combined_evidence(
         profile=profile, profile_kind=profile_kind, request=request,
-        evaluated_at_utc=evaluated_at_utc, evaluation_local_date=evaluation_local_date)
+        evaluated_at_utc=evaluated_at_utc, evaluation_local_date=evaluation_local_date,
+        assistant_details=assistant_details)
 
 
 def _read_combined_evidence(
     *, profile: Path, profile_kind: str, request: CombinedEvidenceRequest,
     evaluated_at_utc: datetime, evaluation_local_date: date,
+    assistant_details: bool = False,
 ) -> dict[str, Any]:
     """Shared transaction after public period or bound assistant-day validation."""
     if type(profile_kind) is not str or profile_kind not in PROFILE_KINDS:
@@ -298,7 +302,8 @@ def _read_combined_evidence(
                     continue
                 sections[domain] = combined_vitals.read_vitals(
                     session, domain, activity_request.start_date, request.end_date,
-                    clock, evaluation_local_date, garmin_id, google_id, auto)
+                    clock, evaluation_local_date, garmin_id, google_id, auto,
+                    details_profile=profile if assistant_details else None)
                 vital_sources[domain] = {
                     "garmin_source_id": garmin_id, "google_source_id": google_id}
                 if auto:
@@ -308,7 +313,9 @@ def _read_combined_evidence(
                 if request.steps_view == "completed":
                     sections["steps"] = combined_movement.read_completed_steps(
                         session, request.steps_garmin_source_id,
-                        activity_request.start_date, request.end_date, clock, profile)
+                        activity_request.start_date, request.end_date, clock, profile,
+                        with_wake=(assistant_details and request.body_battery_garmin_source_id
+                                   == request.steps_garmin_source_id))
                 else:
                     sections["steps"] = combined_movement.read_steps(
                         session, request.steps_garmin_source_id,
@@ -433,6 +440,8 @@ def _read_combined_evidence(
                     for event_id, revision_id in request.context_event_revisions]
                 if "projection" in packet:
                     packet["projection"]["detailed_version"] = "health-chat-combined-evidence-v8"
+            if assistant_details:
+                packet["assistant_details_version"] = ASSISTANT_DETAILS
             packet["envelope_hash"] = hashlib.sha256(_json(packet).encode("utf-8")).hexdigest()
             encode_combined_evidence(packet)
             return packet

@@ -28,6 +28,7 @@ from zoneinfo import ZoneInfo
 from alembic.script import ScriptDirectory
 
 from healthcheck import combined_evidence as combined
+from healthcheck.assistant_daily import daily_series
 from healthcheck.chat_evidence import MAX_OUTPUT_BYTES, PROFILE_KINDS, EvidenceError, _json
 from healthcheck.sleep_evidence import _validate_calendar_window
 
@@ -116,7 +117,7 @@ class SourceBindings:
     steps_google_source_id: str | None = None
 
     def request(self, end_date: date, days: int) -> combined.CombinedEvidenceRequest:
-        # Fixed projection, caps, saved observed Steps and no automatic selection.
+        # Fixed projection, caps, completed Garmin Steps and no automatic selection.
         return combined.CombinedEvidenceRequest(
             end_date=end_date,
             days=days,
@@ -125,7 +126,7 @@ class SourceBindings:
             include_context=True,
             context_limit=CONTEXT_LIMIT,
             include_weight=True,
-            steps_view="observed",
+            steps_view="completed" if self.steps_garmin_source_id else "observed",
         )
 
 
@@ -285,10 +286,14 @@ def _validate_packet(packet: dict, request, binding, clock, local_date) -> str:
     expected_version = (
         "health-chat-combined-compact-evidence-v7"
         if (request.steps_google_source_id is not None)
+        else combined.COMPLETED_COMPACT_VERSION if request.steps_garmin_source_id
         else "health-chat-combined-compact-evidence-v4"
     )
     if (
         frozen["version"] != expected_version
+        or frozen["assistant_details_version"] != combined.ASSISTANT_DETAILS
+        or (request.steps_garmin_source_id and frozen["interpretation"]["steps_date_alignment"]
+            != "original_calendarDate_under_explicit_moscow_completion_policy")
         or frozen["provenance_version"] != combined.PROVENANCE_VERSION
         or frozen["projection"]
         != {
@@ -312,6 +317,7 @@ def _validate_packet(packet: dict, request, binding, clock, local_date) -> str:
             "effective_range": window,
             "range_truncated": False,
             "sources": expected,
+            **({"steps_view": "completed"} if request.steps_garmin_source_id else {}),
         }
         or frozen["profile"]["kind"] != binding.profile_kind
         or frozen["evaluation_clock"]
@@ -378,7 +384,8 @@ def _observations(sections: dict, *, assistant_day: bool) -> list[dict]:
                     "acquisition_coverage_state search search_complete warnings "
                     "eligible_day_count excluded_day_count missing_day_count "
                     "mean_exact mean_value mean_display window_state limits "
-                    "coverage pagination timezone finality",
+                    "coverage pagination timezone finality completed_day_count "
+                    "excluded_uncompleted_day_count effective_completed_range display_zone",
                 ),
             }
             if assistant_day:
@@ -491,6 +498,7 @@ def read_assistant_period(
         request=selected,
         evaluated_at_utc=evaluated_at_utc,
         evaluation_local_date=local,
+        assistant_details=True,
     )
     try:
         packet_json = _validate_packet(packet, selected, binding, evaluated_at_utc, local)
@@ -522,6 +530,7 @@ def read_assistant_period(
             "max_digest_bytes": MAX_DIGEST_BYTES,
             "domain_limits": {key: body.get("limits") for key, body in frozen["sections"].items()},
         },
+        "daily": daily_series(frozen),
         "observations": _observations(frozen["sections"], assistant_day=days == 1),
         "limitations": [
             "saved_presence_is_not_acquisition_completeness",
