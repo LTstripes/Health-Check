@@ -404,6 +404,7 @@ def render(history, end):
     context(data, lines)
     compare(data, lines)
     contrasts(data, lines)
+    lines.extend(history.comparisons)
     lines += [
         "## Границы анализа",
         "Пары привязаны к календарным датам без заполнения промежутков. Для корреляций "

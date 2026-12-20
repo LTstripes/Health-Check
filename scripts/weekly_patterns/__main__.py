@@ -16,12 +16,21 @@ def main():
     parser.add_argument("--google-sleep-source")
     parser.add_argument("--google-hrv-source")
     parser.add_argument("--google-exercise-source")
+    parser.add_argument(
+        "--include-comparisons",
+        action="store_true",
+        help="Add saved schedule, timed event and comparable weight summaries locally.",
+    )
     args = parser.parse_args()
     google = GoogleSources(
         args.google_sleep_source, args.google_hrv_source, args.google_exercise_source
     )
     end, history = read(
-        args.profile.resolve(strict=True), args.garmin_source, datetime.now(UTC), google=google
+        args.profile.resolve(strict=True),
+        args.garmin_source,
+        datetime.now(UTC),
+        google=google,
+        comparisons=args.include_comparisons,
     )
     sys.stdout.buffer.write(render(history, end))
 

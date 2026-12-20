@@ -30,6 +30,8 @@ class History:
         self.days = defaultdict(dict)
         self.exclusions = {}
         self.exercise_complete = True
+        self.sleep_records = {}
+        self.comparisons = []
 
     def exclude(self, day, key, reason):
         self.days[day].pop(key, None)
@@ -179,6 +181,8 @@ def garmin_rows(session, store, root, history, source, end):
             obj = original(store, root, row)
             if kind == "sleep":
                 sleep(history, day, obj, metrics)
+                if "sleep" in history.days[day]:
+                    history.sleep_records[day] = row["id"]
             elif kind == "hrv_status":
                 h = obj["hrvSummary"]
                 if h["calendarDate"] != day:
@@ -310,7 +314,7 @@ def google_rows(session, history, end, sources):
         stop = first - timedelta(days=1)
 
 
-def read(profile, source, clock, *, google=GoogleSources()):
+def read(profile, source, clock, *, google=GoogleSources(), comparisons=False):
     if not source or clock.utcoffset() is None:
         raise ValueError("exact Garmin source and aware clock required")
     end = clock.astimezone(ZoneInfo("Europe/Moscow")).date() - timedelta(days=1)
@@ -321,4 +325,8 @@ def read(profile, source, clock, *, google=GoogleSources()):
         daily_totals(session, store, history, source, clock, end)
         garmin_rows(session, store, root, history, source, end)
         google_rows(session, history, end, google)
+        if comparisons:
+            from .comparisons import describe
+
+            history.comparisons = describe(session, profile, source, clock, end, history)
     return end, history

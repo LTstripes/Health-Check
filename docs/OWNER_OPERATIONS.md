@@ -1658,7 +1658,7 @@ Owner UAT are separate evidence. Until the last steps are actually performed,
 direct access is **UNVERIFIED**, never CONNECTED.
 Canonical tool/transport and gateway auth requirements are in [Architecture](ARCHITECTURE.md#assistant-mcp). A local synthetic result does not establish a real ChatGPT connection; private connection/auth/revocation remains separately authorized.
 
-### Offline weekly analysis (#714, #715)
+### Offline weekly analysis (#714, #715, #716)
 
 Use the development environment with the locked NumPy dependency. The runtime and the
 existing scheduled publisher do not depend on this script. On a trusted local computer run
@@ -1672,6 +1672,17 @@ Activity and sleep remain dated in the source calendar. Completed totals require
 Acquisition gaps are unknown. Missing fields and conflicts exclude individual observations.
 The report shows median coverage and separates level correlation from consecutive changes.
 Treat interval agreement across overlapping windows as a descriptive sensitivity check.
+
+An optional local run with `--include-comparisons` also reads bounded confirmed weights
+and current saved events in this snapshot. It adds Garmin regularity by exact source,
+clock regime and boundary method. A change of zone and the following night are
+separate observations, with no inferred trip or location. The first eligible night
+within 24 hours of a timed event is paired before exclusions. The comparison uses
+the preceding 28 wake dates. No event text, tags or identifiers appear in this section.
+A date-only event has no usable time. Selected daily scale medians cover 30 days.
+Changes restart at method boundaries and excluded dates. The sleep and previous-day
+step columns use calendar dates only. This option does not enable any AI client fields
+or delivery job.
 
 For a recovery rehearsal, restore the code revision and lock into a clean isolated checkout,
 supply the previously preserved private history and dated reports in a separate test location,
