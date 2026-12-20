@@ -25,10 +25,15 @@
     const rows = [...document.querySelectorAll("[data-journal-type]")];
     const apply = () => {
       for (const row of rows) row.hidden = !!control.value && row.dataset.journalType !== control.value;
+      const hiddenChoices = rows.filter(row => row.hidden && row.querySelector("[data-activity-compare]:checked"));
+      const hint = hiddenChoices.length ? " · За фильтром выбрано для сравнения: " + hiddenChoices.length : "";
       document.getElementById("journal-count").textContent =
-        "Показано " + rows.filter(row => !row.hidden).length + " из " + rows.length;
+        "Показано " + rows.filter(row => !row.hidden).length + " из " + rows.length + hint;
     };
     control.addEventListener("change", apply);
+    for (const id of ["activity-a", "activity-b"]) {
+      document.getElementById(id).addEventListener("change", apply);
+    }
     filter.hidden = false;
     apply();
   }

@@ -223,9 +223,9 @@
       item.days_apart +
       " дней)</p>" +
       "<p>Вес " +
-      fmt(item.earlier_weight_kg, 1) +
+      fmt(item.earlier_weight_kg, 2) +
       " → " +
-      fmt(item.later_weight_kg, 1) +
+      fmt(item.later_weight_kg, 2) +
       " кг</p>" +
       "<p>Жир " +
       fmt(item.earlier_body_fat_pct, 1) +
@@ -336,7 +336,7 @@
       const tr = document.createElement('tr');
       tr.hidden = index >= 5;
       const point = row.composition || {};
-      [window.healthcheckOwnerShortDate(row.date), displayNumber(row.weight, 1), displayNumber(point.body_fat_pct, 1),
+      [window.healthcheckOwnerShortDate(row.date), displayNumber(row.weight, 2), displayNumber(point.body_fat_pct, 1),
         displayNumber(point.estimated_fat_mass_kg, 2), displayNumber(point.estimated_lean_mass_kg, 2),
         displayNumber(point.source_muscle_mass_kg, 1)].forEach(function (value) {
         const cell = document.createElement('td');
@@ -493,7 +493,7 @@
   function showObservation(point, detailNode) {
     const node = detailNode || document.getElementById('observation-detail');
     if (!node) return;
-    let html = '<h3>Наблюдение · ' + escapeHtml(readableDate(point.date)) + '</h3><p>Вес ' + fmt(point.value, 1) + ' кг · весы</p>';
+    let html = '<h3>Наблюдение · ' + escapeHtml(readableDate(point.date)) + '</h3><p>Вес ' + fmt(point.value, 2) + ' кг · весы</p>';
     if (point.method) html += '<p>' + escapeHtml(point.method) + '</p>';
     const items = point.composition || [];
     if (!items.length) html += '<p class="muted">Состав тела для этого наблюдения недоступен. Это не означает ноль.</p>';
@@ -715,10 +715,10 @@
       circle.setAttribute("data-evidence-id", item.id || "");
       circle.setAttribute("tabindex", "0");
       circle.setAttribute('role', 'button');
-      circle.setAttribute('aria-label', readableDate(item.date) + ' · ' + fmt(item.value, 1) + (unit || ' кг') + (item.method ? ' · ' + item.method : '') + ' · показать наблюдение');
+      circle.setAttribute('aria-label', readableDate(item.date) + ' · ' + fmt(item.value, unit ? 1 : 2) + (unit || ' кг') + (item.method ? ' · ' + item.method : '') + ' · показать наблюдение');
       circle.setAttribute('aria-controls', detailId || 'observation-detail');
       const title = document.createElementNS("http://www.w3.org/2000/svg", "title");
-      title.textContent = readableDate(item.date) + " · " + fmt(item.value, 1) + (unit || " кг");
+      title.textContent = readableDate(item.date) + " · " + fmt(item.value, unit ? 1 : 2) + (unit || " кг");
       circle.appendChild(title);
       if (onClick) {
         circle.addEventListener('focus', function () { onClick(item); });

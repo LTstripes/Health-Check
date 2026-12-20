@@ -471,7 +471,7 @@ main, .legal { max-width: var(--owner-content-width); }
 .weight-view .weight-chart-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
 .weight-view .weight-window { display: flex; flex-wrap: wrap; gap: 4px; }
 .weight-view button { min-height: 44px; }
-.weight-view .weight-window button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); }
+.weight-view .weight-window button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
 .weight-view .weight-info { position: relative; }
 .weight-view .weight-info > summary { font-size: .8125rem; font-weight: 400; }
 .weight-view .weight-info > p { margin: 0 0 12px; color: var(--muted); font-size: .875rem; }

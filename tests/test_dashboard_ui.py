@@ -698,6 +698,7 @@ def test_competing_source_heads_use_canonical_evidence_for_analytics(tmp_path):
         assert winning["provenance"]["input_method"] == "webhook"
         assert summary["canonical"]["available"] is True
         assert summary["current"]["value_kg"] == 99.25
+        assert "99,25 кг" in client.get("/weight").text
 
 
 def test_failed_canonical_recompute_marks_established_success_stale(tmp_path):

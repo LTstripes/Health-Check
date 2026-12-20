@@ -25,7 +25,7 @@
       <dt>Последний подтверждённый вес</dt>
       <dd>
         {% if payload.current.available %}
-          {{ payload.current.value_kg|owner_number }} кг
+          {{ payload.current.value_kg|owner_number(2) }} кг
           <span class="muted">Весы · {{ payload.current.observed_date|owner_date }}</span>
           <span id="weight-age" class="muted"></span>
         {% else %}

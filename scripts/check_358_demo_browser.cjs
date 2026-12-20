@@ -67,6 +67,17 @@ const git = args => execFileSync('git', args, { cwd: path.join(__dirname, '..'),
       assert.match(await weight.innerText(), /EWMA, 21 день/);
       await settle('brief');
       await shoot('demo-weight-brief');
+      await open('weight', '/weight');
+      for (const selector of ['.current dd', '#observation-detail']) {
+        assert.match(await page.locator(selector).first().innerText(), /76,25 кг/);
+      }
+      const pressed = page.locator('.weight-window button[aria-pressed="true"]');
+      assert.ok(await pressed.evaluate(el => {
+        const style = getComputedStyle(el);
+        return style.color === getComputedStyle(document.querySelector('.owner-nav a.active')).color;
+      }));
+      await settle('weight');
+      await shoot('demo-weight');
 
       // 2. Sleep timeline (default /sleep view): both fixed sources, honest gaps.
       await open('sleep timeline', '/sleep?wake_date=2026-10-10');
@@ -158,6 +169,21 @@ const git = args => execFileSync('git', args, { cwd: path.join(__dirname, '..'),
       assert.match(typeCounts, /Ходьба\s+1/);
       await settle('activity');
       await shoot('demo-activity');
+      const choices = page.locator('[data-activity-compare]');
+      await choices.nth(0).check();
+      await choices.nth(1).check();
+      const otherType = await page.locator("[data-journal-type]").evaluateAll(rows => {
+        const first = rows[0].dataset.journalType;
+        return rows.find(row => row.dataset.journalType !== first).dataset.journalType;
+      });
+      await page.selectOption('#journal-filter', otherType);
+      assert.match(await page.locator('#journal-count').innerText(), /За фильтром выбрано/);
+      await page.selectOption('#journal-filter', '');
+      await page.locator('[data-compare-selected]').first().click();
+      await page.locator('#activity-result table').waitFor({timeout: 5000});
+      assert.match(await page.locator('#activity-result').innerText(), /B минус A/);
+      await settle('activity comparison');
+      await shoot('demo-comparison');
 
       // 8. Dated Context notes with synthetic labels.
       await open('context', '/context?from_date=2026-09-11&to_date=2026-10-10');
