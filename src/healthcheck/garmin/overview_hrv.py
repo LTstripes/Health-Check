@@ -2,6 +2,7 @@
 
 import re
 from hashlib import sha256
+from pathlib import Path
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -27,6 +28,11 @@ def _milliseconds(value: object) -> int | None:
 def read_overview_hrv_details(
     session: Session, paths: RuntimePaths, record: GarminSourceRecord, metric: GarminRecordMetric,
 ) -> dict:
+    return read_hrv_details(session, paths.root, record, metric)
+
+
+def read_hrv_details(session: Session, profile: Path, record: GarminSourceRecord,
+                     metric: GarminRecordMetric) -> dict:
     """Enrich a usable weekly cell without searching other records or replacing it."""
     if (
         record.stream_code != "daily_health" or record.surface_code != "hrv_status"
@@ -58,7 +64,7 @@ def read_overview_hrv_details(
     ):
         return {}
     try:
-        root = paths.root / "artifacts"
+        root = profile / "artifacts"
         if (root / relative).resolve() != root / relative:
             return {}
         content = ContentAddressedGarminPayloadStore(root).read(relative, max_bytes=size)

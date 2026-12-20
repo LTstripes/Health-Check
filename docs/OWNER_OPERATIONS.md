@@ -1658,8 +1658,38 @@ Owner UAT are separate evidence. Until the last steps are actually performed,
 direct access is **UNVERIFIED**, never CONNECTED.
 Canonical tool/transport and gateway auth requirements are in [Architecture](ARCHITECTURE.md#assistant-mcp). A local synthetic result does not establish a real ChatGPT connection; private connection/auth/revocation remains separately authorized.
 
+### Offline weekly analysis (#714, #715)
+
+Use the development environment with the locked NumPy dependency. The runtime and the
+existing scheduled publisher do not depend on this script. On a trusted local computer run
+`uv run --locked python -m scripts.weekly_patterns --profile <profile> --garmin-source <id>`.
+It reads one saved SQLite snapshot, ending yesterday in Moscow, and emits one validated
+UTF-8 report on stdout. Keep stdout private. The selected Garmin account and the profile's
+current Google list records are used. Google main sleep must be unique by wake date.
+Activity and sleep remain dated in the source calendar. Completed totals require proof.
+Acquisition gaps are unknown. Missing fields and conflicts exclude individual observations.
+The report shows median coverage and separates level correlation from consecutive changes.
+Treat interval agreement across overlapping windows as a descriptive sensitivity check.
+
+For a recovery rehearsal, restore the code revision and lock into a clean isolated checkout,
+supply the previously preserved private history and dated reports in a separate test location,
+validate each dated file with `parse_report`, and compare two runs at the same frozen clock.
+Check the prior and proposed block with `replace_block` in memory. Keep text outside the markers
+byte-for-byte. Reject ambiguous, newer or damaged blocks. No files, backup selections, runtime
+configuration or delivery schedules are changed by this calculation. A database and originals
+backup alone cannot restore the existing report archive or external publisher.
+
 <a id="assistant-period-mcp-setup"></a>
 ### Verify the local bound reader and prepare an optional Secure MCP Tunnel
+
+When updating the local reader, regenerate the binding for the new code identity and recheck
+1/7/30 against one snapshot. Read the complete frame before using the date-aligned daily arrays.
+The three example observations are only a sample. Bound Garmin Steps now use verified completed
+days in Moscow, Google Steps remain observed. Only bind matching Garmin Steps and Body Battery
+sources if the separate morning field is intended. Weekly and last-night Garmin HRV are distinct.
+Additional Google Exercise, readiness, fitness, zones and temperature sources are outside this
+binding. Keep existing access and delivery settings until separately approved.
+
 
 This is a preparation/runbook, not a live-access receipt. The implementation adds
 one optional adapter of [the existing assistant reader](#assistant-period-runner).

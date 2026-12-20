@@ -17,6 +17,7 @@ from healthcheck.analytics.sleep_source_view import read_source_sleep_range
 from healthcheck.chat_evidence import EvidenceError, _json
 from healthcheck.db.engine import session_scope
 from healthcheck.db.models import GarminSource, SyncStreamState
+from healthcheck.garmin.storage import ContentAddressedGarminPayloadStore
 from healthcheck.google.steps_read import read_saved_steps_window
 from test_assistant_period_mcp import call
 from test_assistant_period_read import binding_file, google
@@ -26,15 +27,21 @@ from test_assistant_period_read import sleep_profile as sleep_profile
 from test_chat_evidence_mcp import client
 from test_combined_evidence import _seed_movement, _seed_vital
 from test_combined_evidence import selected_metrics as selected_metrics
+from test_garmin_completed_steps import acquire
 from test_sleep_evidence import DAY
 
 MIDNIGHT = datetime(2099, 1, 2, 21, tzinfo=UTC)  # 00:00 on Jan 3 in Moscow.
 
 
-class Clock(datetime):
+class ClockMeta(type):
+    def __instancecheck__(cls, value):
+        return isinstance(value, datetime)
+
+
+class Clock(datetime, metaclass=ClockMeta):
     @classmethod
     def now(cls, tz=None):
-        return cls.fromtimestamp(MIDNIGHT.timestamp(), tz)
+        return datetime.fromtimestamp(MIDNIGHT.timestamp(), tz)
 
 
 @pytest.mark.parametrize("days", [1, 7, 30])
@@ -50,8 +57,13 @@ def test_cli_and_mcp_identical_saved_facts(
             provider_id=session.get(GarminSource, garmin).provider_id,
             stream_code="resting_heart_rate", diagnostic_status="reauth_required",
             last_attempt_at=MIDNIGHT, last_success_at=MIDNIGHT - timedelta(days=3)))
+    _seed_movement(profile, value=0)  # keep the independent weight fixture
+    with session_scope(profile[1]) as session:
+        saved = acquire(session, ContentAddressedGarminPayloadStore(profile[0].root / "artifacts"),
+                        count=0, at=MIDNIGHT, receipt=True, account="steps-completed")
+        step_id = saved.source.id
     sources = replace(
-        bound.sources, steps_garmin_source_id=_seed_movement(profile, value=0),
+        bound.sources, steps_garmin_source_id=step_id,
         steps_google_source_id=google(profile, "3142"),
         rhr_garmin_source_id=garmin, rhr_google_source_id=other,
         hrv_garmin_source_id=_seed_vital(profile, "garmin", "hrv", value=57, account="hrv"),
@@ -93,6 +105,15 @@ def test_cli_and_mcp_identical_saved_facts(
               "precision": "inclusive_local_date"}
     assert packet["request"]["requested_range"] == packet["request"]["effective_range"] == window
     assert packet["evaluation_clock"]["local_date"] == "2099-01-03"
+    assert packet["request"]["steps_view"] == "completed"
+    daily = digest["daily"]
+    assert len(daily["dates"]) == days and daily["dates"][-1] == str(DAY)
+    series = {s["metric"]: s for s in daily["series"]}
+    assert series["completed_steps"]["values"][-1] == 0
+    assert series["completed_steps"]["days_with_value"] == 1
+    assert series["observed_steps"]["values"][-1] == 3142
+    assert series["weight_daily_median"]["values"][-1] == 80
+    assert "body_battery_at_wake" not in series
     sections = packet["sections"]
     for domain in ("sleep", "activity"):
         assert sections[domain]["limits"]["allowed_calendar_days"] == (
@@ -241,3 +262,35 @@ def test_day_with_no_measurements_does_not_inherit_earlier_values(bound, profile
     for domain in ("steps", "google_steps"):
         cell, = sections[domain]["cells"]
         assert cell["calendar_date"] == str(day) and cell["value"] is None
+
+
+@pytest.mark.parametrize("days", [1, 7, 30])
+def test_completed_only_no_projection_correction_and_optional_wake(bound, profile, days):
+    store = ContentAddressedGarminPayloadStore(profile[0].root / "artifacts")
+    with session_scope(profile[1]) as session:
+        for delta, steps, wake in [(-1, 8, 10), (0, 42, 33), (1, 35, 0)]:
+            result = acquire(session, store, steps, at=MIDNIGHT + timedelta(seconds=delta),
+                             receipt=True, account="verified",
+                             extra={"bodyBatteryAtWakeTime": wake})
+        source = result.source.id
+    request = {"end_date": str(DAY), "days": days}
+
+    def inspect(delta, with_wake):
+        selected = replace(bound.sources, steps_garmin_source_id=source,
+                           body_battery_garmin_source_id=source if with_wake else None)
+        result = runner.read_assistant_period(binding=replace(bound, sources=selected),
+            request=request, evaluated_at_utc=MIDNIGHT + timedelta(seconds=delta))
+        packet = json.loads(result.packet_json)
+        assert packet["version"] == combined.COMPLETED_COMPACT_VERSION
+        cell = packet["sections"]["steps"]["cells"][-1]
+        assert ("body_battery_at_wake" in cell) is with_wake
+        daily = runner.validate_complete_output(result.output)["daily"]
+        metrics = {s["metric"]: s for s in daily["series"]}
+        assert ("body_battery_at_wake" in metrics) is with_wake
+        if with_wake:
+            assert metrics["body_battery_at_wake"]["values"][-1] == 0
+        assert metrics["completed_steps"]["values"][-1] == cell["value"]
+        return cell["value"]
+
+    assert inspect(0, False) == 42
+    assert inspect(2, True) == 35

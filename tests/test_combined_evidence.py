@@ -2071,13 +2071,13 @@ def test_completed_steps_shares_physical_snapshot_and_context_once(profile, monk
     original = combined_movement.read_completed_steps
     sessions, contexts = [], []
 
-    def corrected_during_read(session, *arguments):
+    def corrected_during_read(session, *arguments, **kwargs):
         assert session.connection().connection.driver_connection.in_transaction
         sessions.append(session)
         from healthcheck.garmin.completed_steps_read import completion_boundary
 
         _seed_completed_steps(profile, 7, at=completion_boundary(DAY) + timedelta(minutes=3))
-        return original(session, *arguments)
+        return original(session, *arguments, **kwargs)
 
     original_context = ContextService.list
 

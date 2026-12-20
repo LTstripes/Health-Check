@@ -1680,15 +1680,22 @@ clock. Reject other dates before profile access. Both bounds equal that date, ev
 daylight saving changes. The internal single-day path shares the same snapshot and reducers.
 Sleep uses each source's wake date, Activity uses its persisted local date and current Context
 uses local interval overlap. Original endpoints can cross midnight. Missing dates stay empty.
-Keep both providers' observed Steps separate with unknown finality. The daily digest includes
+Bound Garmin Steps use the completed-day reader (#712), including its original proof,
+latest correction and Moscow boundary. Unfinished dates stay in the request with no value.
+Google Steps are separate observed values with unknown finality. Ordinary exports are unchanged. The daily digest includes
 available RHR stream refresh chronology separately from observation age and snapshot provenance.
 Public Sleep, Activity, combined and Google Steps export windows remain 7/30.
 
 Trusted operator binding fixes physical
 profile/classification/code/dependency/interpreter/schema/evaluation zone/ exact sources. Preflight
-rechecks compatibility, not authentication. It fixes compact observed semantics, including bound Google
-Steps, without auto-choice or retry. Complete packet freezes before sampled digest (at most 3
-observations); request cap 256 bytes, binding 16 KiB, digest 64 KiB, Context 50. Consumers must validate
+rechecks compatibility, not authentication. It fixes compact semantics without auto-choice or retry. Freeze the full packet before
+producing the sampled observations (at most 3) and the separate assistant-daily-v1 arrays (#713).
+Each array uses the requested calendar with explicit state, units and count. Garmin HRV retains
+its weekly points and may add last-night ms only from the selected verified HRV original.
+Morning Body Battery requires identical explicit Garmin Steps and Body Battery bindings plus
+one proven latest daily original. Keep it separate from the maximum among saved samples.
+Neither field permits automatic source extension. Keep detailed data in the full packet.
+Limits include request cap 256 bytes, binding 16 KiB, digest 64 KiB, Context 50. Consumers must validate
 entire output frame/byte length/hash/request agreement via validate_complete_output; prefix/truncated
 stdout is refusal, not evidence.
 

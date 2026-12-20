@@ -245,6 +245,7 @@ def read_completed_steps_all_time(
     source_id: str | None,
     evaluated_at: datetime,
     end_date: date | None = None,
+    on_original=None,
 ) -> CompletedStepsHistory:
     """One exact source, one snapshot, one global versioned history budget.
 
@@ -261,7 +262,7 @@ def read_completed_steps_all_time(
         session, payload_store=payload_store, source_id=source_id,
         start_date=None, end_date=min(end_date or yesterday, yesterday),
         evaluated_at=evaluated_at, _all_time=True, _started=started,
-        _requested_end_date=end_date,
+        _requested_end_date=end_date, _on_original=on_original,
     )
     if history.search_complete and history.start_date is not None:
         try:

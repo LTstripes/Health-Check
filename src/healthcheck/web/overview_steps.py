@@ -7,12 +7,12 @@ from healthcheck.garmin.completed_steps_read import (
     read_completed_steps_window,
     read_completed_steps_windows,
 )
+from healthcheck.garmin.daily_fields import SavedDailyFields
 from healthcheck.garmin.observed_steps_read import MAX_WINDOW_DAYS
 from healthcheck.garmin.steps_statistics import summarize_completed_days
 from healthcheck.garmin.storage import ContentAddressedGarminPayloadStore
 from healthcheck.google.steps_read import read_saved_steps_window, read_saved_steps_windows
 from healthcheck.google.steps_summary import summarize_saved_steps_window
-from healthcheck.web.overview_history import SavedDailyFields
 from healthcheck.web.steps_presentation import google_steps_mean_display, steps_mean_display
 
 
