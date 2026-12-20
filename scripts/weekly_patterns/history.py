@@ -9,6 +9,7 @@ from math import isfinite
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 
 from healthcheck.analytics.activity_period_sessions import SPORTS
 from healthcheck.analytics.sleep_source_view import read_source_sleep_range
@@ -19,6 +20,7 @@ from healthcheck.garmin.observed_steps import _reject_constant, _unique_object
 from healthcheck.garmin.storage import ContentAddressedGarminPayloadStore
 from healthcheck.google.daily_vitals import DailyVitalsReadCapError, read_google_daily_vitals
 from healthcheck.google.exercise_read import read_saved_exercise
+from healthcheck.web.sleep_regularity import _complete_range
 
 
 def number(value):
@@ -140,6 +142,41 @@ def sleep(history, day, obj, metrics):
     if end.date() == zero.date() and timedelta(0) < end - start < timedelta(days=1):
         history.put(day, "bed", (start - zero).total_seconds() / 3600)
         history.put(day, "up", (end - zero).total_seconds() / 3600)
+
+
+def confirmed_sleep(session, source, end, history, *, comparisons):
+    """A matching original is necessary but cannot overrule the saved quality decision."""
+    blocks = defaultdict(set)
+    for day in history.sleep_records:
+        age = (end - date.fromisoformat(day)).days
+        blocks[end - timedelta(days=30 * (age // 30))].add(day)
+    recent = (end - timedelta(days=30), end) if comparisons else ()
+    kept = {}
+    for last in sorted(set(blocks).union(recent)):
+        valid = set()
+        try:
+            packet = read_source_sleep_range(
+                session, provider="garmin", wake_date=last, days=30, source_id=source
+            )
+            if _complete_range(packet, "garmin", 30, last):
+                for series in packet["series"]:
+                    if series["source"]["source_id"] != source:
+                        continue
+                    for point in series["points"]:
+                        day = str(point["wake_date"])
+                        if (day in blocks[last] and point["state"] == "value"
+                                and point["unit"] == "seconds" and number(point["value"])
+                                and point["record_id"] == history.sleep_records[day]
+                                and history.days[day].get("sleep") == point["value"] / 3600):
+                            valid.add(day)
+                if last in recent:
+                    kept[last] = packet
+        except (ValueError, KeyError, TypeError, OverflowError, SQLAlchemyError):
+            valid.clear()
+        for day in blocks[last] - valid:
+            if "sleep" in history.days[day]:
+                history.exclude(day, "sleep", "длительность сна не подтверждена")
+    return kept
 
 
 def sports_present(sports):
@@ -324,9 +361,10 @@ def read(profile, source, clock, *, google=GoogleSources(), comparisons=False):
     with _read_session(profile) as session:
         daily_totals(session, store, history, source, clock, end)
         garmin_rows(session, store, root, history, source, end)
+        packets = confirmed_sleep(session, source, end, history, comparisons=comparisons)
         google_rows(session, history, end, google)
         if comparisons:
             from .comparisons import describe
 
-            history.comparisons = describe(session, profile, source, clock, end, history)
+            history.comparisons = describe(session, profile, source, clock, end, history, packets)
     return end, history

@@ -21,10 +21,14 @@ from test_sleep_production_shape import DAY, SOURCE, SURFACE, production_sleep
 END = date(2026, 10, 15)
 
 
-def test_optional_read_exact_garmin_source_in_same_snapshot(profile):
+@pytest.mark.parametrize("seconds,stages", [(28800, True), (28801, True), (28800, False)])
+def test_optional_read_exact_garmin_source_in_same_snapshot(profile, seconds, stages):
     paths, engine = profile[:2]
     with session_scope(engine) as session:
         raw = production_sleep()
+        raw["dailySleepDTO"]["sleepTimeSeconds"] = seconds
+        if not stages:
+            raw.pop("sleepLevels")
         normalized = normalize_garmin_payload(raw, stream="sleep", source_identity=SOURCE)
         saved = GarminPersistenceRepository(
             session, payload_store=ContentAddressedGarminPayloadStore(paths.root / "artifacts")
@@ -47,10 +51,19 @@ def test_optional_read_exact_garmin_source_in_same_snapshot(profile):
     end, extended = read(paths.root, source, clock, comparisons=True)
     assert end == DAY and extended.days == ordinary.days
     assert not ordinary.comparisons
+    if seconds > 28800:
+        assert "sleep" not in ordinary.days[str(end)]
+        assert "длительность сна не подтверждена" in extended.exclusions[str(end), "sleep"]
+        assert "Нет ночей" in " ".join(extended.comparisons)
+        return
+    assert ordinary.days[str(end)]["sleep"] == 8
     text = render(extended, end)
     parse_report(text, end)
     assert "Режим сна Garmin" in text.decode()
-    assert "UTC+01:00 | 0 | — | 1 | — | 1 | — | 0 | —" in text.decode()
+    if stages:
+        assert "UTC+01:00 | 0 | — | 1 | — | 1 | — | 0 | —" in text.decode()
+    else:
+        assert "Нет ночей" in text.decode()
     assert b"OLD_CONTEXT" not in text and b"Corrected" not in text
     assert text == render(extended, end)
     assert "Режим сна Garmin" not in render(ordinary, end).decode()
@@ -179,7 +192,7 @@ def test_unavailable_context_does_not_erase_other_sections(monkeypatch):
             "daily_series": {"rows": []},
         },
     )
-    lines = extra.describe(None, None, "synthetic", None, END, history)
+    lines = extra.describe(None, None, "synthetic", None, END, history, {})
     assert "Сравнение событий со сном недоступно." in lines
     assert "## Измерения веса за 30 дней" in lines
     assert "## Режим сна Garmin за 30 дней" in lines

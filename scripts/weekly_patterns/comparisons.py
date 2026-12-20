@@ -9,7 +9,6 @@ from types import SimpleNamespace
 
 from sqlalchemy.exc import SQLAlchemyError
 
-from healthcheck.analytics.sleep_source_view import read_source_sleep_range
 from healthcheck.chat_evidence import EvidenceError
 from healthcheck.combined_movement import read_weight
 from healthcheck.saved_sleep_analysis import (
@@ -20,7 +19,7 @@ from healthcheck.saved_sleep_analysis import (
     pair_context_nights,
 )
 from healthcheck.web.sleep_context import read_sleep_context
-from healthcheck.web.sleep_regularity import _complete_range, _source_input
+from healthcheck.web.sleep_regularity import _source_input
 from healthcheck.web.sleep_social_jetlag import travel_night_reasons
 
 from .report import dt, duration, fmt, table
@@ -36,16 +35,9 @@ UNAVAILABLE = (
 )
 
 
-def _sleep_inputs(session, source, end):
-    # An extra month covers reference nights and zone changes at the left edge.
-    months = []
-    for last in (end - timedelta(days=30), end):
-        packet = read_source_sleep_range(
-            session, provider="garmin", wake_date=last, days=30, source_id=source
-        )
-        if not _complete_range(packet, "garmin", 30, last):
-            raise ValueError("incomplete sleep range")
-        months.append(_source_input(packet, source))
+def _sleep_inputs(packets, source, end):
+    # Reuse the same verified windows without taking a second snapshot.
+    months = [_source_input(packets[d], source) for d in (end - timedelta(days=30), end)]
     months[0]["source_range"]["days"].extend(months[1]["source_range"]["days"])
     sections = {"sleep": {"providers": {"garmin": months[0]}}}
     analyze_saved_sleep(
@@ -251,16 +243,17 @@ def _weight_summary(packet, history, start, end):
     return lines
 
 
-def describe(session, profile, source, clock, end, history):
+def describe(session, profile, source, clock, end, history, packets):
     lines = []
     try:
-        inputs = _sleep_inputs(session, source, end)
+        inputs = _sleep_inputs(packets, source, end)
         verified = [
             n
             for n in inputs["nights"]
             if (
                 history.sleep_records.get(n["wake_date"]) == n["record_id"]
                 and "sleep" in history.days.get(n["wake_date"], {})
+                and n["metrics"].get("sleep_duration_asleep_seconds", {}).get("eligible") is True
             )
         ]
         changes = travel_night_reasons(inputs)
