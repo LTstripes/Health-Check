@@ -801,6 +801,35 @@ Even matching values stay preliminary. Exit 0 means the Personal window supplied
 values without a detected account conflict. Exit 1 indicates a failed, incomplete or
 conflicting read. No account or device equivalence has been established.
 
+### Garmin Personal nightly summary comparison (#667)
+
+Run `python -m healthcheck.garmin.personal_sleep [--profile PATH] compare [--source-id ID]`
+manually. One read-only snapshot selects a single Garmin source and seven completed
+Moscow dates by wake date. Select the source explicitly when there are several.
+Use the same unambiguous main sleep and verified original as the Garmin sleep card.
+An invalid linked original stops the read before key exchange. After the usual
+[Personal key exchange](#garmin-personal-api-steps-comparison-667-r1), request only
+`/sleep-service/sleep/dailySleepSummariesByDate` for that fixed range. The command
+does not refresh, write or reprocess any records.
+
+Count identical repeats once. Reject inconsistent account hints, foreign sources,
+unexpected dates, conflicting rows on a date and night IDs reused across dates.
+Only a shared positive night ID, matching calendar date and valid primary summary
+on both sides permit field comparisons. Apply the daily sleep time checks above.
+Compare GMT instants and local wall times separately, duration, stage totals, nap
+seconds, overall numeric score, mean/minimum/maximum respiration and disruption
+severity. Compare positive `sleepNeed.actual` and `nextSleepNeed.actual` minutes
+only for their respective nested calendar dates (wake date and following date).
+Never infer stage intervals, a score from a label or one recommendation from the other.
+
+The private JSON contains dates, counts and statuses only. Distinguish missing,
+null, invalid, zero and present fields. A field can show `preliminary_match`,
+`different`, `coverage_difference` or `unavailable`. Exit 0 (`compared`) means
+every date was paired and no saved wake date was missing in the bounded scan.
+Check the individual fields for discrepancies and optional gaps. Exit 1 indicates
+an incomplete comparison, identity conflict or failed read. Account binding stays
+unverified even when all fields agree.
+
 ### Garmin Personal Fitness Age (#541, #667)
 
 With a Personal key configured, `owner-refresh` makes one best-effort update of the
