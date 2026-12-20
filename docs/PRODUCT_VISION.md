@@ -316,11 +316,28 @@ Absent metrics stay blank. The global date axis does not connect incompatible
 methods; compact details retain exact rows/provenance rather than duplicating
 per-group tables.
 
-Sleep retains the exact-source 7/30 timeline, role/ambiguity/missing states, native
-Garmin score detail and secondary Compare. Google Fitbit/device and wearable-family
+On the 7/30-day Sleep timeline the selected source, marked with a check,
+controls the plotted selection and the night card for the same wake date.
+Preserve role, ambiguity and missing states when changing sources. Garmin
+score and sleep need belong to that Garmin night when available.
+Google Fitbit/device and wearable-family
 aggregate identities may overlap; Sleep-only source selection cannot become a
 guessed device preference or a default for all physiology/Steps. Advanced choices
 retain every original identity and evidence, without an R05 canonical switch.
+
+Overview shows the date of the latest saved Garmin Fitness Age independently
+of the selected period. The weekly HRV range applies to the weekly mean.
+A workout's energy breakdown, heart rate zones and VO₂ max come from that
+workout. A daily VO₂ max estimate cannot fill a missing session estimate.
+
+For default 7/30-day Statistics windows, sleep and activity can include today.
+Steps, energy and intensity use completed days through yesterday in Moscow.
+When these windows differ, show the actual dates and explain the shift.
+An explicit past end date stays fixed. Garmin snapshots carry their own dates.
+
+Slow internal page links announce loading after 180 ms. Keep the current
+page usable while waiting and clear the status on return. In-page controls,
+downloads and links opening a new tab keep their usual behavior.
 
 Statistics keeps exact selectors/provenance in native details while ambiguity and
 incomplete warnings remain visible when closed. Inventory is not proof of metric

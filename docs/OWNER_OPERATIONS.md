@@ -778,6 +778,17 @@ Under the established-runtime overlap lock the command runs:
 3. Normal Google refresh, using default production streams/list semantics unless optional CLI stream/query overrides select this layer.
 4. Fixed sleep-only Google refresh with `query_mode=reconcile` and `dataSourceFamily=google-wearables`, maintaining the R05 exploratory sleep layer.
 
+After the selected streams, optional Steps and freshness evaluation, a configured
+Garmin Personal key enables one [Fitness Age update](ARCHITECTURE.md#garmin-personal-fitness-age-541-667).
+An explicit `--date` other than today in Moscow skips it. In reports v1–v3,
+`garmin_fitness_age.status` is `updated`, `unchanged` or `failed` and is omitted on skip.
+A failed update preserves the previous snapshot and the main refresh result.
+
+The [Steps pilot](ARCHITECTURE.md#garmin-personal-steps-in-test-667-stage-3a),
+[HRV, heart rate and Body Battery pilot](ARCHITECTURE.md#garmin-personal-hrv-heart-rate-and-body-battery-in-test-667-stage-3b)
+and [separate SpO₂ pilot](ARCHITECTURE.md#separate-spo2-pilot-in-test-667)
+use a Test profile and separate commands. They do not switch these streams in Stable.
+
 The combined run prepares SQLite and checks all foreign keys once under the profile lock before
 contacting providers. Its collectors share the database engine and keep their own transactions.
 Each successful Steps date commits its observation and cursor together, so a later retry can
