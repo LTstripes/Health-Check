@@ -42,6 +42,8 @@
   {% elif report.state == 'empty' %}
     <h2>Сохранённых отчётов пока нет</h2>
     <p>После первого расчёта здесь появятся связи между сном, нагрузкой и восстановлением.</p>
+  {% elif report.state == 'invalid' %}
+    <p>Укажи одну дату в формате ГГГГ-ММ-ДД. <a href="/statistics/patterns">К списку отчётов</a></p>
   {% elif report.state == 'missing' %}
     <p>На эту дату нет отчёта. <a href="/statistics/patterns">Показать доступные отчёты</a></p>
   {% else %}

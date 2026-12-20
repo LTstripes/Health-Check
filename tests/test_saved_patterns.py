@@ -43,7 +43,10 @@ def test_profile_reports(statistics_ui):
     assert "Прошлый отчёт" not in page.text
     assert "Прошлый отчёт" in client.get(url, params={"through": "2096-02-28"}).text
     assert client.get(url, params={"through": "2096-02-27"}).status_code == 404
-    assert client.get(url, params={"through": "../other"}).is_error
+    for invalid in ["", "../other", "2096-02-30", "20960229", "2096-02-29&through=2096-02-28"]:
+        error = client.get(f"{url}?through={invalid}")
+        assert error.status_code == 400 and "Укажи одну дату" in error.text
+        assert "no-store" in error.headers["cache-control"]
     assert snapshot.read_text(encoding="utf-8") == body
     snapshot.write_text(body.removesuffix(END), encoding="utf-8")
     response = client.get(url)
@@ -56,6 +59,16 @@ def test_profile_reports(statistics_ui):
 def test_invalid_content(payload):
     with pytest.raises(ValueError):
         parse_report(MARK.encode() + payload + END.encode(), DAY)
+
+
+def test_home_server_cannot_read_any_report(statistics_ui, monkeypatch):
+    from starlette.datastructures import State
+
+    _, _, client = statistics_ui
+    monkeypatch.setattr(State, "home_server", True, raising=False)
+    for path in ("/statistics/patterns", "/statistics/patterns?through=bad"):
+        assert client.get(path).status_code == 404
+    assert "/statistics/patterns" not in client.get("/statistics").text
 
 
 def test_profile_boundary(tmp_path):

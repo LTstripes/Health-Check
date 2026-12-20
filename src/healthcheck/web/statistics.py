@@ -123,16 +123,24 @@ def statistics_energy_chart(energy: dict | None) -> dict | None:
 
 
 @router.get("/statistics/patterns")
-def patterns_page(request: Request, through: date | None = None):
+def patterns_page(request: Request):
     if getattr(request.state, "home_server", False):
         raise HTTPException(status_code=404)
-    report = saved_patterns(request.app.state.settings.data_dir, through)
+    dates = request.query_params.getlist("through")
+    try:
+        through = date.fromisoformat(dates[0]) if dates else None
+        if dates and dates != [str(through)]:
+            raise ValueError
+    except ValueError:
+        report = {"state": "invalid", "dates": []}
+    else:
+        report = saved_patterns(request.app.state.settings.data_dir, through)
     return templates.TemplateResponse(
         request=request,
         name="patterns.html",
         context={"page": "statistics", "report": report},
         headers={"Cache-Control": "private, no-store"},
-        status_code={"missing": 404, "unavailable": 503}.get(report["state"], 200),
+        status_code={"invalid": 400, "missing": 404, "unavailable": 503}.get(report["state"], 200),
     )
 
 
