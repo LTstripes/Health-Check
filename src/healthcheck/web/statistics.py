@@ -38,6 +38,7 @@ from healthcheck.web.owner_presentation import (
 )
 from healthcheck.web.pages import _persist_error, render_error
 from healthcheck.web.read_snapshot import ensure_read_snapshot
+from healthcheck.web.saved_patterns import saved_patterns
 from healthcheck.web.sleep_view import source_sleep_label
 from healthcheck.web.steps_presentation import (
     garmin_steps_view,
@@ -119,6 +120,20 @@ def statistics_energy_chart(energy: dict | None) -> dict | None:
         'bars': [{key: Decimal(str(row[key])) / top * 100 if row[key] is not None else None
                   for key in ('total', 'bmr', 'active')} for row in energy['rows']],
     }
+
+
+@router.get("/statistics/patterns")
+def patterns_page(request: Request, through: date | None = None):
+    if getattr(request.state, "home_server", False):
+        raise HTTPException(status_code=404)
+    report = saved_patterns(request.app.state.settings.data_dir, through)
+    return templates.TemplateResponse(
+        request=request,
+        name="patterns.html",
+        context={"page": "statistics", "report": report},
+        headers={"Cache-Control": "private, no-store"},
+        status_code={"missing": 404, "unavailable": 503}.get(report["state"], 200),
+    )
 
 
 @router.get("/statistics")

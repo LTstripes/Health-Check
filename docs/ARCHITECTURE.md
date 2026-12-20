@@ -1310,6 +1310,17 @@ duration independently eligible; cycling exactly `cycling`, distance independent
 complete empty coverage can yield count 0/types {}, not missing duration/distance zero. Observed records
 on confirmed-empty days retain contradictory coverage.
 
+The loopback-only Statistics view at `/statistics/patterns` reads a separate, optional
+Owner-generated report from `reports/patterns/YYYY-MM-DD.md` in the current profile.
+The date is the inclusive cutoff. One snapshot per date, latest by date unless a
+specific `through` date was requested. Never substitute another report on error.
+UTF-8 up to 128 KiB, first line `<!-- healthcheck-patterns-v1 YYYY-MM-DD -->`,
+final line `<!-- /healthcheck-patterns-v1 -->`. Supported presentation includes
+headings, bold text, bullets and simple pipe tables with a separator row.
+Render text escaped. No embedded content, remote reads, writes or recomputation.
+The report is an exploratory summary outside the measurement and evidence contracts.
+Profile backup includes the regular files. An older application can ignore them.
+
 ### Stress adapters
 
 Daily Stress uses `r03-01-v2`/applicability v1: only proven normalizer-created missing daily-mean
