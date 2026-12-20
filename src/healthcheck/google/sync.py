@@ -12,6 +12,7 @@ import json
 import re
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager, nullcontext
+from copy import copy
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from enum import StrEnum
@@ -41,7 +42,9 @@ from healthcheck.google.auth import (
     GoogleAuthStatus,
     GoogleHttpResponse,
     GoogleHttpTransport,
+    GoogleOAuthError,
     GoogleSafeError,
+    UrllibGoogleHttpTransport,
     classify_google_oauth_error,
 )
 from healthcheck.google.contracts import (
@@ -2006,6 +2009,18 @@ class GoogleHealthSync:
             f"{GOOGLE_API_ROOT}/users/me/dataTypes/{surface.data_type}/dataPoints{operation}"
             f"?{urlencode(params)}"
         )
+        if surface is _TEMPERATURE:
+            # Urllib returns limit + 1 bytes on overflow. Never journal that prefix.
+            http = self.transport
+            limit = skin_temperature.MAX_PAGE_BYTES
+            if isinstance(http, UrllibGoogleHttpTransport):
+                limit = min(limit, http.max_response_bytes or limit)
+                http = copy(http)
+                http.max_response_bytes = limit
+            response = http.request("GET", url, headers=headers)
+            if response.status < 400 and len(response.body) > limit:
+                raise GoogleOAuthError("provider", "response_limit")
+            return response
         return self.transport.request("GET", url, headers=headers)
 
     def _persist_page(

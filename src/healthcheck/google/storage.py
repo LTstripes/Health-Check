@@ -83,6 +83,8 @@ class ContentAddressedGooglePayloadStore:
         )
 
     def read(self, relative_storage_path: str, *, max_bytes: int | None = None) -> bytes:
+        if max_bytes is not None and max_bytes < 0:
+            raise ValueError("Google payload read limit must be nonnegative")
         with self._resolve(relative_storage_path).open("rb") as file:
             if max_bytes is None:
                 return file.read()

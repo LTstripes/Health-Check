@@ -1,5 +1,6 @@
 """Invented Google LIST pages only, including real refresh and Overview paths."""
 
+import io
 import json
 from datetime import date
 from types import SimpleNamespace
@@ -12,8 +13,16 @@ from sqlalchemy import select
 from healthcheck import cli, owner_refresh
 from healthcheck.config import Settings
 from healthcheck.db.models import IngestEvent, RawArtifact, SyncStreamState
-from healthcheck.google.auth import SCOPE_METRICS
-from healthcheck.google.skin_temperature import FIELD, STREAM, page, read_temperature
+from healthcheck.google import auth
+from healthcheck.google.auth import SCOPE_METRICS, UrllibGoogleHttpTransport
+from healthcheck.google.skin_temperature import (
+    FIELD,
+    MAX_PAGE_BYTES,
+    STREAM,
+    page,
+    read_temperature,
+)
+from healthcheck.google.storage import ContentAddressedGooglePayloadStore
 from healthcheck.google.sync import GoogleSyncStatus, run_google_refresh
 from healthcheck.profile_backup import create_backup, restore_profile, verify_backup
 from healthcheck.web.ui_app import create_ui_app
@@ -219,3 +228,41 @@ def test_routine_refresh_isolates_temperature_failure(monkeypatch, tmp_path, mod
     else:
         assert calls[-1] == [STREAM] and calls.count([STREAM]) == 1
         assert report.google_temperature == "failed"
+
+
+@pytest.mark.parametrize("configured", [None, MAX_PAGE_BYTES * 2, 1024])
+def test_temperature_caps_only_its_get_and_discards_overflow(tmp_path, monkeypatch, configured):
+    settings = Settings(data_dir=tmp_path / "runtime")
+    client = UrllibGoogleHttpTransport(max_response_bytes=configured)
+    limit = min(configured or MAX_PAGE_BYTES, MAX_PAGE_BYTES)
+    reads = []
+
+    class Body(io.BytesIO):
+        headers = {}
+
+        def read(self, size=-1):
+            reads.append(size)
+            return super().read(size)
+
+    first = json.dumps({"dataPoints": [_point()], "nextPageToken": "more"}).encode()
+    # Even a syntactically valid JSON prefix is not a complete original.
+    bodies = iter([first, b"{}".ljust(limit + 10), b"{}"])
+    monkeypatch.setattr(auth, "urlopen", lambda *a, **k: Body(next(bodies)))
+    report = _fetch(settings, client)
+    assert report.status == GoogleSyncStatus.FAILED
+    assert report.attempts[0].error.error_code == "response_limit"
+    assert _read(settings).day is None
+    assert [p.read_bytes() for p in (settings.data_dir / "artifacts").rglob("*.json")] == [first]
+    client.request("GET", "https://synthetic.invalid/")
+    assert reads == [limit + 1, limit + 1, -1 if configured is None else configured + 1]
+
+
+def test_temperature_rejects_oversized_injected_response_and_negative_read(tmp_path):
+    settings = Settings(data_dir=tmp_path / "runtime")
+    client = FakeGoogleHealthTransport()
+    client.queue_raw(TYPE, b"{}".ljust(MAX_PAGE_BYTES + 1))
+    assert _fetch(settings, client).status == GoogleSyncStatus.FAILED
+    assert not list((settings.data_dir / "artifacts").rglob("*.json"))
+    store = ContentAddressedGooglePayloadStore(tmp_path)
+    with pytest.raises(ValueError, match="nonnegative"):
+        store.read("missing.json", max_bytes=-1)
