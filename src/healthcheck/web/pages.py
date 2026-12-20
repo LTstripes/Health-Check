@@ -46,7 +46,7 @@ from healthcheck.web.imports import _batch_payload
 from healthcheck.web.overview_charts import read_overview_charts
 from healthcheck.web.overview_compare import previous_overview_window, read_overview_comparison
 from healthcheck.web.overview_comparison_view import build_comparison_view
-from healthcheck.web.overview_completed import read_completed_overview
+from healthcheck.web.overview_completed import completed_overview_window, read_completed_overview
 from healthcheck.web.overview_coverage import overview_low_coverage
 from healthcheck.web.overview_rhr import read_overview_rhr
 from healthcheck.web.overview_steps import read_overview_steps_pair
@@ -1097,19 +1097,24 @@ def period_brief_page(
                     selected_id=source_selection.get("selected_source_id"),
                 )
             with timing.block("completed"):
+                window = completed_overview_window(start=start, end=end, preset=selected_preset,
+                                                   evaluated_at=period_clock)
+            with timing.block("steps"):
+                overview["steps"], previous_steps = read_overview_steps_pair(
+                    session, paths=request.app.state.runtime_paths,
+                    window=window, previous_window=previous_overview_window(window),
+                    source_id=source_selection.get("selected_source_id"), evaluated_at=evaluated_at,
+                )
+            with timing.block("completed"):
                 overview.update(read_completed_overview(
                     session, request.app.state.settings, start=start, end=end,
                     preset=selected_preset, source_id=source_selection.get("selected_source_id"),
                     evaluated_at=evaluated_at, window_at=period_clock,
                     sleep_series=charts["technical"]["sleep"].get("sleep_duration_seconds"),
+                    paths=request.app.state.runtime_paths,
+                    daily_fields=overview["steps"]["items"][0].get("daily_fields"),
                 ))
             with timing.block("steps"):
-                overview["steps"], previous_steps = read_overview_steps_pair(
-                    session, paths=request.app.state.runtime_paths,
-                    window=overview["completed_window"],
-                    previous_window=previous_overview_window(overview["completed_window"]),
-                    source_id=source_selection.get("selected_source_id"), evaluated_at=evaluated_at,
-                )
                 energy_window = overview["completed_window"]
                 intensity_day = evaluated_at.astimezone(
                     owner_zone(request.app.state.settings)).date()
@@ -1136,6 +1141,8 @@ def period_brief_page(
                     _brief_has_usable_evidence(result["display"])
                     or overview["period_sleep"]["mean_value"] is not None
                     or overview["period_stress"]["mean_value"] is not None
+                    or bool(overview.get("history"))
+                    or bool(overview["body_battery"].get("wake"))
                     or bool(overview["body_battery"]["selected"]
                             and overview["body_battery"]["selected"]["mean_display"] is not None)
                     or any(item["dto"]["last_observation"] is not None

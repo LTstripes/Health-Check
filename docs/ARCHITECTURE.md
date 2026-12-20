@@ -211,6 +211,38 @@ Incomplete reads withhold means. Sleep/Stress retain 400-day/2000-point bounds; 
 Google Steps exact 7/30. Unsupported spans stay unavailable without clipping. Selected-day Stress
 baseline is separate.
 
+### Overview additions from saved Garmin summaries (#702)
+
+The completed-day Overview alone can fill dates missing a dedicated current
+record for the selected Garmin source. Any such record reserves its date,
+including a null, invalid or ambiguous measurement. This does not change the
+scalar query, source projections, Brief packets, statistics or exports.
+
+The paired Garmin Steps reader also extracts four optional numeric fields from
+the originals it already verifies. The window must complete within its existing
+1–366 day and resource limits. Only a proven latest acquisition after the Moscow
+day boundary with a single distinct original can supply a value. The step count
+itself is irrelevant. Dated `averageStressLevel` (0–100) contributes to Overview
+stress with one equal-weight value per day in both comparison periods. Its dates
+are marked in the disclosure. Existing eligible stress stays visible when no
+supplement can be proved. A failed base series cannot be replaced by summaries.
+
+The expandable list shows only added observations, with dates and units:
+`maxStressLevel` (0–100), `averageSpo2` (daily, positive through 100 percent),
+and `dailySleepDTO.averageRespirationValue` (positive breaths per minute during
+sleep). The latter requires a unique eligible sleep duration for the same wake
+date and a matching verified sleep original. Check the selected record, source,
+observation, digest, date and duration as for Sleep Need. Read only nights
+without a respiration record in the current window, at most 400 originals,
+1 MiB each and 32 MiB total. Omit the optional sleep list on budget overflow.
+An ordinary respiration snapshot is never relabelled as a nightly average.
+
+Body Battery at wake (`bodyBatteryAtWakeTime`, 0–100 points) is an independent
+daily observation. Keep all verified mornings within the selected completed
+period, including dates with intraday samples. Display the latest available
+morning and its actual date, with a dated list in the same card. Morning values
+never supply a missing daily maximum or affect the graph, mean or comparison.
+
 ### Coverage, freshness and physical snapshots
 
 Acquisition completeness, usable dates, wear coverage, local-search completeness, refresh success,
@@ -1029,6 +1061,17 @@ Both `dailySleepDTO.calendarDate` and `dailySleepDTO.sleepNeed.calendarDate` mus
 and the saved duration must agree. Only positive integer `sleepNeed.actual` minutes count, even when
 `displayedForTheDay` is false. Missing or conflicting evidence omits just the recommendation.
 Neither baseline nor next-night values fill gaps. No sleep debt is computed.
+
+The same selected-original read can supply `garmin_stage_summary` with or without
+a recommendation (#704). This card-only section is omitted if either original
+stage array or any persisted stage intervals exist, including partial ones.
+Read `dailySleepDTO` light, deep, REM and awake seconds independently as nonnegative
+int32 values within any confirmed session bound. Legacy summaries may check
+elapsed time against both original UTC endpoints. This does not establish new
+time metrics or a chronology. Keep zero distinct from missing or invalid data.
+Report discrepancies between light + deep + REM and original sleep seconds exactly,
+without adjusting either total. Awake and positive unmeasured seconds stay separate.
+No WASO, stage percentage, analysis, export, or database change follows from these totals.
 
 ### Independent sleep sources and R05 archive
 
