@@ -16,6 +16,8 @@
 .lab-analyte-table tbody th[scope="row"] { font-weight: 400; }
 .lab-table a { display: inline-flex; align-items: center; min-height: 44px; }
 .lab-reports-table { min-width: 64rem; }
+.lab-reports-table :is(th, td):is(:nth-child(5), :nth-child(6)) { overflow-wrap: normal; }
+.lab-reports-table [data-lab-status-chip] { font-size: .875rem; }
 .lab-reports-table td:nth-child(2) { min-width: 16rem; }
 .lab-flag { display: inline-block; border: 1px solid var(--line-strong); border-radius: 4px; padding: 1px 6px; color: var(--muted); background: var(--sunken); font-size: .75rem; white-space: normal; }
 .lab-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }

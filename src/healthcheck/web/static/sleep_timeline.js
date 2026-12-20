@@ -90,6 +90,8 @@
       wake_date: point.wake_date,
       source_id: series.source.source_id
     });
+    if (series.provider === "garmin" && point.record_id) params.set("sleep_need_for", point.record_id);
+    if (series.provider === "google" && point.record_id) params.set("awakenings_for", point.record_id);
     const entry = { value: undefined };
     entry.promise = fetch((data.night_endpoint || "/api/sleep/night") + "?" + params.toString(), {
       headers: { Accept: "application/json" },
@@ -114,18 +116,16 @@
     return cached ? cached.value : undefined;
   }
 
-  function sessionFor(series, point, day) {
-    if (!day || !Array.isArray(day.sources)) return null;
-    let sessions = [];
-    const source = day.sources.find(function (item) {
-      return item.source && item.source.source_id === series.source.source_id;
-    });
-    if (source) {
-      sessions = source.sessions || [];
-    } else {
-      day.sources.forEach(function (item) { sessions = sessions.concat(item.sessions || []); });
-    }
-    return sessions.find(function (item) { return item.record_id === point.record_id; }) || null;
+  function sessionFor(series, point, night) {
+    // A delayed detail response must still describe the exact plotted observation.
+    if (night.provider !== series.provider || night.wake_date !== point.wake_date ||
+        night.sources?.length !== 1) return null;
+    const source = night.sources[0];
+    if (source.source?.source_id !== series.source.source_id) return null;
+    const session = source.sessions?.find(item => item.record_id === point.record_id);
+    const duration = session?.metrics?.sleep_duration_asleep_seconds;
+    return session?.wake_date === point.wake_date && duration?.eligible &&
+      duration.value === point.value_seconds ? session : null;
   }
 
   function pointEvidence(point) {
@@ -161,10 +161,12 @@
     let html = '<nav class="night-card-navigation" aria-label="Выбор ночи">' +
       '<button type="button" data-night-step="-1"' + (markerPoints(series).length ? "" : " disabled") + '>← предыдущая</button>' +
       '<button type="button" data-night-step="1"' + (markerPoints(series).length ? "" : " disabled") + '>следующая →</button>' +
-      '<span class="night-card-sources" role="group" aria-label="Источник ночи">';
+      '<span class="night-card-sources" role="group" aria-label="Источник ночи">' +
+      '<span class="muted" aria-hidden="true">Источник ночи</span>';
     visibleSeries().forEach(item => {
       html += '<button type="button" data-night-source="' + esc(item.series_id) +
-        '" aria-pressed="' + (item === series) + '">' + esc(item.label) + '</button>';
+        '" aria-pressed="' + (item === series) + '"><span class="night-source-check" aria-hidden="true">✓</span> ' +
+        esc(item.label) + '</button>';
     });
     return html + '</span></nav>';
   }
@@ -510,6 +512,17 @@
   }
 
   function bindPoints() {
+    // Adjacent transparent hit circles can overlap. Use the same nearest point as
+    // hover, without first focusing whichever series was drawn last.
+    svg.addEventListener("mousedown", function (event) {
+      if (event.button === 0 && nearestFrom(event)) event.preventDefault();
+    });
+    svg.addEventListener("click", function (event) {
+      const node = event.detail ? nearestFrom(event) : event.target.closest(".sleep-timeline-point");
+      if (!node) return;
+      if (document.activeElement === node) showPoint(seriesFor(node), pointFor(node));
+      else node.focus({preventScroll: true});
+    });
     svg.addEventListener("pointermove", function (event) {
       const node = nearestFrom(event);
       if (!node) return;
@@ -523,7 +536,6 @@
       const point = pointFor(node);
       const series = seriesFor(node);
       node.addEventListener("focus", function () { showPoint(series, point); });
-      node.addEventListener("click", function () { showPoint(series, point); });
       node.addEventListener("keydown", function (event) {
         if (event.key === "Enter" || event.key === " ") {
           event.preventDefault();

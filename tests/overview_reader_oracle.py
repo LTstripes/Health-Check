@@ -16,11 +16,13 @@ def detailed_for_response(response):
         return read_overview_values(
             session, start=date.fromisoformat(period["start_date"]),
             end=date.fromisoformat(period["end_date"]), selected_id=source_id,
+            paths=response.context["request"].app.state.runtime_paths,
         )
 
 
-def reference_card(session, *, start, end, selected_id, known_evidence, sole_source=False):
-    full = read_overview_values(session, start=start, end=end, selected_id=selected_id)
+def reference_card(session, *, start, end, selected_id, known_evidence, sole_source=False,
+                   paths=None):
+    full = read_overview_values(session, start=start, end=end, selected_id=selected_id, paths=paths)
     present = (
         known_evidence or any(cell["value"] is not None for cell in full["garmin"].values())
         or any(cell["latest"] is not None for source in full["google"]["sources"]

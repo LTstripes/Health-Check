@@ -77,10 +77,11 @@
  </section>
 <div id="training-recovery" data-activity-panel>
  <section class="card"><h2>Нагрузка и восстановление Garmin</h2>
-  {% call owner.info_details("О показателях Garmin") %}<p>Последние снимки Garmin. Даты блоков могут различаться; это не оценка на сегодня или за выбранный период.</p><p>Производитель каждой метрики не подтверждён. Готовность и эффект сессии — разные показатели Garmin. Нагрузка Garmin и отношение ACWR — безразмерные значения источника.</p>{% endcall %}
+  {% call owner.info_details("О показателях Garmin") %}<p>Производитель каждой метрики не подтверждён. Готовность и эффект сессии — разные показатели Garmin. Нагрузка Garmin и отношение ACWR — безразмерные значения источника.</p>{% endcall %}
   {% if overview.status != 'available' %}{{ owner.state_chip('unknown' if overview.status == 'require_selection' else 'unavailable') }}<p>{% if overview.status == 'require_selection' %}Выбери источник Garmin выше.{% elif overview.status == 'no_training_evidence' %}Для этого источника пока нет сохранённых показателей тренировок и восстановления.{% else %}Показатели Garmin недоступны.{% endif %} Отсутствие данных не означает нулевую нагрузку.</p>
   {% else %}
   {% set status = overview.training_status %}{% set ready = overview.readiness %}
+  <p class="muted">Последние снимки Garmin. Дата каждого снимка указана под значением. Выбор периода ниже относится только к графику и сводке за период.</p>
   <div class="activity-training-grid">
    {{ training_tile('Острая нагрузка Garmin', status, 'dailyTrainingLoadAcute') }}
    {{ training_tile('Хроническая нагрузка Garmin', status, 'dailyTrainingLoadChronic') }}

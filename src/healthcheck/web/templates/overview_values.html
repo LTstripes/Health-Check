@@ -7,14 +7,23 @@
   <article><h3>Пульс в покое</h3>{% include 'overview_rhr.html' %}</article>
   <article>{% include 'overview_stress.html' %}
     <div class="overview-hrv" data-overview-hrv>
-      {% set code = 'hrv_weekly_average_ms' %}
-      {% set unit = 'мс' %}
-      {% set cell = overview.garmin.get(code) %}
-    <h3{% if code == 'hrv_weekly_average_ms' and cell and cell.date %} title="Последнее сохранённое среднее за неделю · {{ cell.date | owner_date }}" aria-label="HRV Garmin · последнее среднее за неделю · {{ cell.date | owner_date }}"{% endif %}>{{ 'HRV Garmin · последнее среднее за неделю' if code == 'hrv_weekly_average_ms' else 'Пульс в покое' }}</h3>
-    {% if cell and cell.value is not none %}<strong>{{ overview_number(cell.value) }} {{ unit }}</strong><p>{{ value_meta("Garmin", cell.date|owner_date if cell.date else none) }}</p>
-    {% elif source_selection.status == 'require_selection' %}<p>Выбери источник Garmin выше.</p>
-    {% else %}<p>{{ cell.note if cell and cell.note else "Нет пригодного сохранённого наблюдения." }}</p>{% endif %}
-
+      {% set cell = overview.garmin.get('hrv_weekly_average_ms') %}
+      <h3{% if cell and cell.date %} title="Последнее сохранённое среднее за неделю · {{ cell.date | owner_date }}" aria-label="HRV Garmin · последнее среднее за неделю · {{ cell.date | owner_date }}"{% endif %}>HRV Garmin · последнее среднее за неделю</h3>
+      {% if cell and cell.value is not none %}
+        <strong>{{ overview_number(cell.value) }} мс</strong>
+        {% if cell.get('weekly_range_ms') %}
+          {% set low, high = cell.weekly_range_ms %}
+          <p data-hrv-weekly-range>Личный диапазон для недельного среднего · {{ overview_number(low) }}–{{ overview_number(high) }} мс</p>
+        {% endif %}
+        <p>{{ value_meta("Garmin", cell.date|owner_date if cell.date else none) }}</p>
+        {% if cell.get('last_night_ms') is not none %}
+          <div data-hrv-night>
+            <h3>HRV за ночь · <time datetime="{{ cell.date }}">{{ cell.date | owner_date }}</time></h3>
+            <strong>{{ overview_number(cell.last_night_ms) }} мс</strong>
+          </div>
+        {% endif %}
+      {% elif source_selection.status == 'require_selection' %}<p>Выбери источник Garmin выше.</p>
+      {% else %}<p>{{ cell.note if cell and cell.note else "Нет пригодного сохранённого наблюдения." }}</p>{% endif %}
     </div>
   </article>
 {% if overview.period_sleep.figure or (overview.body_battery.figure and overview.body_battery.figure.points | selectattr('value', 'ne', none) | list) %}<p class="overview-band-hint">Выбери точку на графике, чтобы увидеть значение</p>{% endif %}

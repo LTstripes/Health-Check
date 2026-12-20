@@ -1,4 +1,4 @@
-"""Application composition shared by the two listener-specific ASGI apps."""
+"""Runtime lifespan and liveness for the dashboard."""
 
 from __future__ import annotations
 

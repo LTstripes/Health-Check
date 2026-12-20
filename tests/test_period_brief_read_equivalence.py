@@ -15,7 +15,6 @@ from sqlalchemy.orm import Session
 
 from healthcheck import source_freshness_read as freshness
 from healthcheck.analytics import garmin_baselines as baselines
-from healthcheck.analytics.sleep_agreement_report import SleepAgreementReportService
 from healthcheck.db.models import (
     Base,
     CoverageInterval,
@@ -27,6 +26,7 @@ from healthcheck.db.models import (
     SyncStreamState,
 )
 from healthcheck.source_freshness import SCOPE_BY_KEY, evaluate_scope
+from healthcheck.web.period_brief_query import PeriodBriefService
 from test_garmin_baselines_trends import _persist, _stress_payload
 from test_garmin_baselines_trends import baselines_database as baselines_database
 
@@ -300,9 +300,11 @@ def test_quality_all_clocks_tie_breaks_and_inclusive_coverage(session, window, p
         )
     session.commit()
     pairs = [(SimpleNamespace(), SimpleNamespace(wake_date=DAY))]
-    service = SleepAgreementReportService(session)
+    service = PeriodBriefService(session)
     expected = REFERENCE["_source_data_quality"](service, pairs, *window)
-    actual = service._source_data_quality(pairs, *window)
+    actual = service._source_data_quality(
+        {"garmin_connect": DAY.isoformat(), "google_health": DAY.isoformat()}, *window,
+    )
     assert actual == expected
     garmin = next(row for row in actual if row["provider_code"] == "garmin_connect")
     assert garmin["last_sync_status"] == ("running" if pending else "partial")
@@ -349,8 +351,8 @@ def test_quality_status_precedence_and_empty_providers(session, status, coverage
         )
     )
     session.commit()
-    service = SleepAgreementReportService(session)
-    result = service._source_data_quality([], DAY, DAY)
+    service = PeriodBriefService(session)
+    result = service._source_data_quality({}, DAY, DAY)
     assert result == REFERENCE["_source_data_quality"](service, [], DAY, DAY)
     assert next(row for row in result if row["provider_code"] == "garmin_connect")["state"] == state
     empty = next(row for row in result if row["provider_code"] == "empty")
@@ -438,7 +440,7 @@ def test_optimized_reads_are_select_only(session):
     event.listen(session.bind, "before_cursor_execute", capture)
     try:
         freshness._garmin_series_evidence_query(session, "p", "heart_rate")
-        SleepAgreementReportService(session)._source_data_quality([], DAY, DAY)
+        PeriodBriefService(session)._source_data_quality({}, DAY, DAY)
         session.execute(
             baselines._candidate_statement(
                 baselines.GarminSeriesQuery("stress_daily_average", DAY, DAY, "s1")
@@ -533,9 +535,9 @@ def test_quality_preserves_civil_date_for_valid_sqlite_datetime_encodings(sessio
     )
     session.commit()
     session.expire_all()
-    service = SleepAgreementReportService(session)
+    service = PeriodBriefService(session)
     before = REFERENCE["_source_data_quality"](service, [], DAY, DAY)
-    after = service._source_data_quality([], DAY, DAY)
+    after = service._source_data_quality({}, DAY, DAY)
     assert after == before
     assert (
         len(
@@ -576,10 +578,10 @@ def test_quality_malformed_datetime_outside_window_still_fails_closed(session, s
     )
     session.commit()
     session.expire_all()
-    service = SleepAgreementReportService(session)
+    service = PeriodBriefService(session)
     for function in (
         REFERENCE["_source_data_quality"],
-        SleepAgreementReportService._source_data_quality,
+        PeriodBriefService._source_data_quality,
     ):
         with pytest.raises(ValueError):
-            function(service, [], DAY, DAY)
+            function(service, {}, DAY, DAY)

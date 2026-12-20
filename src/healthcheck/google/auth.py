@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any, Protocol
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlencode, urlparse
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 from webbrowser import open as open_browser
 
 from healthcheck.config import Settings
@@ -184,15 +184,23 @@ class GoogleHttpTransport(Protocol):
         """Perform one HTTP request and return status/body."""
 
 
+class _RejectRedirects(HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
 class UrllibGoogleHttpTransport:
     """Stdlib urllib transport used only for owner-invoked live runs."""
 
-    def __init__(self, *, max_response_bytes: int | None = None) -> None:
+    def __init__(
+        self, *, max_response_bytes: int | None = None, follow_redirects: bool = True
+    ) -> None:
         if max_response_bytes is not None and (
             type(max_response_bytes) is not int or max_response_bytes < 1
         ):
             raise ValueError("response limit must be positive")
         self.max_response_bytes = max_response_bytes
+        self._opener = None if follow_redirects else build_opener(_RejectRedirects)
 
     def _read(self, response) -> bytes:
         limit = self.max_response_bytes
@@ -229,7 +237,8 @@ class UrllibGoogleHttpTransport:
         elif form is not None and "content-type" not in header_names:
             request.add_header("Content-Type", "application/x-www-form-urlencoded")
         try:
-            with urlopen(request, timeout=timeout) as response:  # noqa: S310 — owner URL constants
+            send = self._opener.open if self._opener is not None else urlopen
+            with send(request, timeout=timeout) as response:
                 body = self._read(response)
                 status = int(getattr(response, "status", 200))
                 header_map = {k: v for k, v in response.headers.items()}

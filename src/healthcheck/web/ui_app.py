@@ -28,7 +28,7 @@ from healthcheck.web.home_auth import HomeAuth, home_guard
 from healthcheck.web.imports import router as import_router
 from healthcheck.web.labs import router as labs_router
 from healthcheck.web.monthly import router as monthly_router
-from healthcheck.web.pages import html_http_error, render_error, templates
+from healthcheck.web.pages import html_http_error, render_error
 from healthcheck.web.pages import router as pages_router
 from healthcheck.web.period_brief import router as period_brief_router
 from healthcheck.web.sleep_settings import router as sleep_settings_router
@@ -36,20 +36,15 @@ from healthcheck.web.source_freshness import router as source_freshness_router
 from healthcheck.web.statistics import router as statistics_router
 from healthcheck.web.trip_passport import router as trip_passport_router
 from healthcheck.web.ui_guard import ui_guard_middleware
-from healthcheck.web.weekly_preview import weekly_preview_presentation
 from healthcheck.web.weight import router as weight_router
-from healthcheck.weekly_digest import WeeklyDigestConfig
 
 WEB_DIR = Path(__file__).resolve().parent
-templates.env.globals["weekly_preview_presentation"] = weekly_preview_presentation
 
 
 def create_ui_app(
     settings: Settings | None = None,
     *,
     photo_extractor: ImageMeasurementExtractor | None = None,
-    weekly_digest: WeeklyDigestConfig | None = None,
-    profile_kind: str | None = None,
 ) -> tuple[FastAPI, object]:
     resolved = settings or Settings()
     home_auth = HomeAuth.configure(resolved) if resolved.ui_mode == "home-server" else None
@@ -59,16 +54,6 @@ def create_ui_app(
         title="Health-Check local runtime",
     )
     app.state.home_auth = home_auth
-    if weekly_digest is not None:
-        from datetime import date
-
-        from healthcheck.chat_evidence import PROFILE_KINDS
-
-        weekly_digest.request(date(2099, 1, 4))
-        if profile_kind not in PROFILE_KINDS:
-            raise ValueError("explicit_profile_classification_required")
-    app.state.weekly_digest = weekly_digest
-    app.state.weekly_profile_kind = profile_kind
     app.state.photo_extractor = (
         photo_extractor if photo_extractor is not None else build_photo_extractor(resolved)
     )

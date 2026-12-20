@@ -1,11 +1,10 @@
 {
   "baseline": "27db271c60bf76b59234b0408561a7ed01cc77e5",
-  "note": "Captured from the pre-refactor build_parser; parser-only synthetic placeholders, no command execution.",
+  "note": "Captured from the pre-refactor build_parser; parser-only synthetic placeholders, no command execution. Retired ingest options and invocations removed in #671.",
   "defaults": {
     "app": "ui",
     "data_dir": null,
     "port": null,
-    "host": null,
     "ui_mode": null,
     "ui_host": null,
     "auth_file": null,
@@ -13,7 +12,6 @@
     "tls_keyfile": null,
     "reset": false,
     "ui_url": "http://127.0.0.1:8120",
-    "ingest_url": null,
     "timeout": 3.0,
     "output": null,
     "format": null,
@@ -62,7 +60,6 @@
     "owner_attested_date": null,
     "family": null,
     "query_mode": null,
-    "cohort": "account_wearables_sleep_observations_v1",
     "timestamp": null,
     "timezone": null,
     "text": null,
@@ -111,7 +108,6 @@
     "sync-run-recovery",
     "google-diagnose-terminal",
     "period-brief",
-    "sleep-agreement-build",
     "context-add",
     "context-list",
     "context-revise"
@@ -770,18 +766,6 @@
       }
     },
     {
-      "source": "scripts/start.ps1:46",
-      "argv": [
-        "serve",
-        "--app",
-        "ingest"
-      ],
-      "expected": {
-        "command": "serve",
-        "app": "ingest"
-      }
-    },
-    {
       "source": "scripts/uat-smoke.ps1:12 (UI)",
       "argv": [
         "smoke",
@@ -792,22 +776,6 @@
       ],
       "expected": {
         "command": "smoke"
-      }
-    },
-    {
-      "source": "scripts/uat-smoke.ps1:12 (UI+ingest)",
-      "argv": [
-        "smoke",
-        "--ui-url",
-        "http://127.0.0.1:8120",
-        "--timeout",
-        "3",
-        "--ingest-url",
-        "http://127.0.0.1:8121"
-      ],
-      "expected": {
-        "command": "smoke",
-        "ingest_url": "http://127.0.0.1:8121"
       }
     },
     {

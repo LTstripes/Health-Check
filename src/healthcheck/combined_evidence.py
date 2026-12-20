@@ -77,10 +77,13 @@ class CombinedEvidenceRequest:
         )
 
     def validate(self) -> None:
+        self._validate(assistant_day=False)
+
+    def _validate(self, *, assistant_day: bool) -> None:
         if type(self.projection) is not str or self.projection not in {"detailed", "compact"}:
             raise EvidenceError("invalid_evidence_projection")
         for request in self.domain_requests():
-            request.validate()
+            request._validate(assistant_day=assistant_day)
         saved_sleep_analysis.validate_options(self)
         if type(self.steps_view) is not str or self.steps_view not in {"observed", "completed"}:
             raise EvidenceError("invalid_steps_view")
@@ -212,6 +215,16 @@ def read_combined_evidence(
     would open independent snapshots. All source selections are validated first.
     """
     request.validate()
+    return _read_combined_evidence(
+        profile=profile, profile_kind=profile_kind, request=request,
+        evaluated_at_utc=evaluated_at_utc, evaluation_local_date=evaluation_local_date)
+
+
+def _read_combined_evidence(
+    *, profile: Path, profile_kind: str, request: CombinedEvidenceRequest,
+    evaluated_at_utc: datetime, evaluation_local_date: date,
+) -> dict[str, Any]:
+    """Shared transaction after public period or bound assistant-day validation."""
     if type(profile_kind) is not str or profile_kind not in PROFILE_KINDS:
         raise EvidenceError("explicit_profile_classification_required")
     if (not isinstance(evaluated_at_utc, datetime) or evaluated_at_utc.tzinfo is None
@@ -304,7 +317,7 @@ def read_combined_evidence(
             if request.steps_google_source_id is not None:
                 sections["google_steps"] = combined_movement.read_google_steps(
                     session, request.steps_google_source_id,
-                    activity_request.start_date, request.end_date)
+                    activity_request.start_date, request.end_date, assistant_day=request.days == 1)
                 movement_sources["google_steps"] = {
                     "google_source_id": request.steps_google_source_id}
             if request.include_weight:

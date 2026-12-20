@@ -34,9 +34,8 @@ TARGETS = {
     "ingest_events": 18_900, "garmin_daily_records": 1_700,
     "garmin_daily_summary_acquisition_receipts": 1_500,
     "garmin_sleep_records": 1_409, "sync_runs": 986, "canonical_selections": 862,
-    "garmin_training_observation_records": 729, "agreement_metric_results": 700,
+    "garmin_training_observation_records": 729,
     "garmin_training_acquisitions": 419, "garmin_training_snapshots": 180,
-    "agreement_run_pairs": 70, "agreement_run_exclusions": 240,
     "google_normalization_attempts": 4_100,
 }
 
@@ -50,15 +49,12 @@ def generate_owner_shape(root: Path, *, scale: float = 1):
     # Existing offline benchmark fixtures are deliberately synthetic. Keep this
     # tooling dependency out of product imports and share their real write spine.
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
-    from healthcheck.analytics.sleep_agreement import PersistedSleepAgreementService
-    from healthcheck.analytics.sleep_metrics import read_persisted_sleep_metric_projection
-    from healthcheck.analytics.sleep_pairing import SleepPairingQuery
     from healthcheck.garmin.normalization import garmin_source_identity, normalize_garmin_payload
     from healthcheck.garmin.persistence import GarminPersistenceRepository
     from healthcheck.garmin.training import persist_training_payload
     from test_garmin_completed_steps import acquire
     from test_garmin_training_owner_view import _status
-    from test_sleep_account_cohort import COHORT, _google
+    from test_sleep_account_cohort import _google
 
     settings = Settings(data_dir=root)
     seed_demo(settings)
@@ -93,8 +89,8 @@ def generate_owner_shape(root: Path, *, scale: float = 1):
                                "sleepScores": {"overall": {"value": 65 + offset % 30}}}}
                     repo.persist_result(normalize_garmin_payload(
                         payload, stream="sleep", source_identity=identity), payload=payload)
-                    google_saved = _google(session, paths, day, main="true",
-                                           nap="false" if offset < 70 else "true")
+                    _google(session, paths, day, main="true",
+                            nap="false" if offset < 70 else "true")
                 if offset < max(5, round(90 * scale)):
                     for repeat in range(4 if offset % 3 else 5):
                         persist_training_payload(session, store, surface="training_status",
@@ -108,29 +104,6 @@ def generate_owner_shape(root: Path, *, scale: float = 1):
             session.commit()
             session.info["shape_source"] = saved.source.id
             _domain_shape(session, paths, scale)
-            # Naps produce exclusions on both sides; keep their fanout near
-            # the requested 240 exclusions without suppressing ambiguity.
-            for lower, upper in ((0, min(history - 1, 129)),
-                                 (130, min(history - 1, 189))):
-                if upper < lower:
-                    continue
-                projection = read_persisted_sleep_metric_projection(session, SleepPairingQuery(
-                    cohort=COHORT, start_date=ANCHOR - timedelta(days=upper),
-                    end_date=ANCHOR - timedelta(days=lower),
-                    garmin_source_id=saved.source.id,
-                    google_source_ids=(google_saved.source.id,)))
-                PersistedSleepAgreementService(session).persist(
-                    projection, scope_key=f"synthetic:owner-shape:{lower}")
-            # Demo and long-history Google observations deliberately overlap on
-            # recent nights. Keep that ambiguity; add a disjoint unambiguous
-            # publication instead of rewriting source evidence to force pairing.
-            if history >= 70:
-                projection = read_persisted_sleep_metric_projection(session, SleepPairingQuery(
-                    cohort=COHORT, start_date=ANCHOR - timedelta(days=69),
-                    end_date=ANCHOR - timedelta(days=35), garmin_source_id=saved.source.id,
-                    google_source_ids=(google_saved.source.id,)))
-                PersistedSleepAgreementService(session).persist(
-                    projection, scope_key="synthetic:owner-shape:comparison")
             session.commit()
             _dense_history(session, scale)
             _auxiliary_history(session, scale)
@@ -302,7 +275,7 @@ def _auxiliary_history(session, scale):
     """Storage fanout outside the measured window; preserve FK/unique constraints.
 
     Cloned storage envelopes are synthetic load, not provider-acquisition proof.
-    The measured daily receipts and agreement runs above use actual persistence.
+    The measured daily receipts above use actual persistence.
     """
     for name in ("garmin_raw_payloads", "google_raw_payloads",
                  "garmin_payload_observations", "google_payload_observations",

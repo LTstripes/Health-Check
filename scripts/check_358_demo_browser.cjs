@@ -7,7 +7,7 @@
  * then run this script with HEALTHCHECK_BROWSER_BASE_URL=http://127.0.0.1:8126,
  * HEALTHCHECK_BROWSER_EVIDENCE_DIR=<external evidence dir> and (when needed)
  * HEALTHCHECK_BROWSER_EXECUTABLE.  All assertions and screenshots use only the
- * seeded synthetic demo profile; see docs/SYNTHETIC_DEMO.md.
+ * seeded synthetic demo profile; see docs/DEVELOPMENT_PROCESS.md.
  */
 const { chromium } = require('playwright');
 const assert = require('node:assert/strict');
@@ -72,6 +72,7 @@ const git = args => execFileSync('git', args, { cwd: path.join(__dirname, '..'),
       await open('sleep timeline', '/sleep?wake_date=2026-10-10');
       const timeline = page.locator('[data-sleep-timeline]');
       assert.equal(await timeline.count(), 1);
+      assert.equal(await page.locator('.sleep-source-switch a').count(), 3);
       assert.equal(await page.locator('.sleep-source-switch [aria-current]').innerText(), 'Ночь и динамика');
       assert.equal(await timeline.locator('[data-sleep-series-toggle]').count(), 2);
       assert.equal(await timeline.locator('[data-sleep-timeline-cell]').count(), 60);
@@ -144,18 +145,7 @@ const git = args => execFileSync('git', args, { cwd: path.join(__dirname, '..'),
       await settle('google sleep partial');
       await shoot('demo-sleep-google-partial');
 
-      // 7. Comparison: no fabricated agreement without a published run.
-      await open('sleep comparison', '/sleep?wake_date=2026-10-10&view=compare');
-      const compareText = await page.locator('main').innerText();
-      assert.match(compareText, /Нет доступного сохранённого сравнения\./);
-      assert.doesNotMatch(compareText, /\+\d+ мин \d+ с/);
-      await settle('sleep comparison');
-      await shoot('demo-sleep-compare');
-      const compareTechnical = page.locator('details.sleep-technical');
-      await compareTechnical.locator('summary').click();
-      assert.match(await compareTechnical.innerText(), /Разность: Google − Garmin/);
-
-      // 8. Activity: tennis and cycling sessions from the fixed seed.
+      // 7. Activity: tennis and cycling sessions from the fixed seed.
       await open('activity', '/garmin');
       assert.equal(await page.locator('.activity-recent tbody tr').count(), 5);
       assert.equal(await page.locator('.activity-history tbody tr').count(), 6);
@@ -166,7 +156,7 @@ const git = args => execFileSync('git', args, { cwd: path.join(__dirname, '..'),
       await settle('activity');
       await shoot('demo-activity');
 
-      // 9. Dated Context notes with synthetic labels.
+      // 8. Dated Context notes with synthetic labels.
       await open('context', '/context');
       assert.equal(await page.locator('.context-note').count(), 6);
       const firstNote = await page.locator('.context-note').first().innerText();
@@ -175,13 +165,13 @@ const git = args => execFileSync('git', args, { cwd: path.join(__dirname, '..'),
       await settle('context');
       await shoot('demo-context');
 
-      // 10. Overview: the same synthetic profile stays visually labelled data.
+      // 9. Overview: the same synthetic profile stays visually labelled data.
       await open('overview', '/');
       assert.match(await page.locator('main').innerText(), /76\.2/);
       await settle('overview');
       await shoot('demo-overview');
 
-      checks.push(`${width}px: weight brief, Garmin full/missing nights, Google full/partial nights, comparison boundary, tennis/cycling activity, dated context, overview`);
+      checks.push(`${width}px: weight brief, Garmin full/missing nights, Google full/partial nights, tennis/cycling activity, dated context, overview`);
     }
     assert.deepEqual(errors, []);
     assert.deepEqual(external, []);

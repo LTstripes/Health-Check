@@ -24,7 +24,6 @@ from healthcheck.db.models import (
     AcquisitionSource,
     AgreementCoverage,
     AgreementMetricResult,
-    AgreementRuleSet,
     AgreementRun,
     AgreementRunExclusion,
     AgreementRunPair,
@@ -2323,452 +2322,13 @@ class CanonicalSelectionRepository:
 
 
 class AgreementRunRepository:
-    """Append-only persistence adapter for bounded R05 agreement runs."""
+    """Read and validate historical R05 agreement runs."""
 
     def __init__(self, session: Session):
         self.session = session
 
     def get_by_id(self, run_id: str) -> AgreementRun | None:
         return self.session.get(AgreementRun, run_id)
-
-    def get_successful(self, identity_hash: str) -> AgreementRun | None:
-        return self.session.scalar(
-            select(AgreementRun).where(
-                AgreementRun.identity_hash
-                == _required_text(identity_hash, "agreement identity hash"),
-                AgreementRun.status == RunStatus.SUCCEEDED.value,
-            )
-        )
-
-    def get_running(self, identity_hash: str) -> AgreementRun | None:
-        return self.session.scalar(
-            select(AgreementRun).where(
-                AgreementRun.identity_hash
-                == _required_text(identity_hash, "agreement identity hash"),
-                AgreementRun.status == RunStatus.RUNNING.value,
-            )
-        )
-
-    @staticmethod
-    def _same_lineage(
-        predecessor: AgreementRun,
-        *,
-        scope_key: str,
-        scope_lineage_key: str,
-        window_key: str,
-        requested_start_date: date | None,
-        requested_end_date: date | None,
-        cohort: str,
-        pairing_version: str,
-        metric_version: str,
-        statistic_version: str,
-        rule_name: str,
-        rule_version: str,
-        epoch_id: str,
-    ) -> bool:
-        """Check the full bounded lineage, not only its derived hash."""
-
-        return (
-            predecessor.scope_key == scope_key
-            and predecessor.scope_lineage_key == scope_lineage_key
-            and predecessor.window_key == window_key
-            and predecessor.requested_start_date == requested_start_date
-            and predecessor.requested_end_date == requested_end_date
-            and predecessor.cohort == cohort
-            and predecessor.pairing_version == pairing_version
-            and predecessor.metric_version == metric_version
-            and predecessor.statistic_version == statistic_version
-            and predecessor.rule_name == rule_name
-            and predecessor.rule_version == rule_version
-            and predecessor.epoch_id == epoch_id
-        )
-
-    def latest_successful(self, scope_lineage_key: str) -> AgreementRun | None:
-        """Return only the latest successful run in one bounded lineage."""
-
-        normalized_lineage = _required_text(
-            scope_lineage_key, "agreement scope lineage key"
-        )
-        superseded_in_lineage = select(AgreementRun.supersedes_run_id).where(
-            AgreementRun.scope_lineage_key == normalized_lineage,
-            AgreementRun.status == RunStatus.SUCCEEDED.value,
-            AgreementRun.supersedes_run_id.is_not(None),
-        )
-        candidates = list(
-            self.session.scalars(
-                select(AgreementRun)
-                .where(
-                    AgreementRun.scope_lineage_key == normalized_lineage,
-                    AgreementRun.status == RunStatus.SUCCEEDED.value,
-                    ~AgreementRun.id.in_(superseded_in_lineage),
-                )
-                .order_by(AgreementRun.completed_at.desc(), AgreementRun.id.desc())
-            )
-        )
-        # Historical replays are immutable audit runs, not a refresh of the
-        # canonical current evidence.  Keep them queryable by ID while they
-        # remain outside current publication selection.
-        for candidate in candidates:
-            try:
-                snapshot = json.loads(candidate.input_snapshot_json)
-            except (TypeError, json.JSONDecodeError):
-                # A malformed successful row is never safe to publish.
-                continue
-            if isinstance(snapshot, Mapping) and isinstance(snapshot.get("replay"), Mapping):
-                continue
-            return candidate
-        return None
-
-    def get_or_create_rule_set(
-        self,
-        *,
-        rule_name: str,
-        rule_version: str,
-        definition: Any,
-    ) -> AgreementRuleSet:
-        normalized_name = _required_text(rule_name, "agreement rule name")
-        normalized_version = _required_text(rule_version, "agreement rule version")
-        definition_json = canonical_json(definition)
-        rule_hash = hash_canonical_rule(definition)
-        existing = self.session.scalar(
-            select(AgreementRuleSet).where(
-                AgreementRuleSet.rule_name == normalized_name,
-                AgreementRuleSet.rule_version == normalized_version,
-            )
-        )
-        if existing is not None:
-            if existing.rule_hash != rule_hash or existing.rule_definition_json != definition_json:
-                raise ValueError("agreement rule name/version already has a different definition")
-            return existing
-        rule_set = AgreementRuleSet(
-            rule_name=normalized_name,
-            rule_version=normalized_version,
-            rule_definition_json=definition_json,
-            rule_hash=rule_hash,
-        )
-        self.session.add(rule_set)
-        self.session.flush()
-        return rule_set
-
-    def start_or_get(
-        self,
-        *,
-        scope_key: str,
-        scope_lineage_key: str,
-        window_key: str,
-        requested_start_date: date | None,
-        requested_end_date: date | None,
-        cohort: str,
-        pairing_version: str,
-        metric_version: str,
-        statistic_version: str,
-        rule_set: AgreementRuleSet,
-        rule_version: str,
-        epoch_id: str,
-        epoch_basis_json: str,
-        input_snapshot_hash: str,
-        input_snapshot_json: str,
-        coverage_json: str,
-        identity_hash: str,
-        supersedes_run_id: str | None = None,
-    ) -> tuple[AgreementRun, bool]:
-        normalized_identity = _required_text(identity_hash, "agreement identity hash")
-        existing = self.get_successful(normalized_identity)
-        if existing is not None:
-            return existing, False
-        running = self.get_running(normalized_identity)
-        if running is not None:
-            return running, False
-        normalized_scope_lineage = _required_text(
-            scope_lineage_key, "agreement scope lineage key"
-        )
-        normalized_scope = _required_text(scope_key, "agreement scope key")
-        normalized_window = _required_text(window_key, "agreement window key")
-        normalized_cohort = _required_text(cohort, "agreement cohort")
-        normalized_pairing = _required_text(pairing_version, "agreement pairing version")
-        normalized_metric = _required_text(metric_version, "agreement metric version")
-        normalized_statistic = _required_text(
-            statistic_version, "agreement statistic version"
-        )
-        normalized_rule_version = _required_text(rule_version, "agreement rule version")
-        normalized_epoch = _required_text(epoch_id, "agreement epoch id")
-        if supersedes_run_id is not None:
-            predecessor = self.get_by_id(supersedes_run_id)
-            if predecessor is None:
-                raise KeyError(f"unknown agreement predecessor run {supersedes_run_id}")
-            if predecessor.status != RunStatus.SUCCEEDED.value:
-                raise ValueError("only a successful agreement run can be superseded")
-            if not self._same_lineage(
-                predecessor,
-                scope_key=normalized_scope,
-                scope_lineage_key=normalized_scope_lineage,
-                window_key=normalized_window,
-                requested_start_date=requested_start_date,
-                requested_end_date=requested_end_date,
-                cohort=normalized_cohort,
-                pairing_version=normalized_pairing,
-                metric_version=normalized_metric,
-                statistic_version=normalized_statistic,
-                rule_name=rule_set.rule_name,
-                rule_version=normalized_rule_version,
-                epoch_id=normalized_epoch,
-            ):
-                raise ValueError(
-                    "an agreement run can supersede only the same "
-                    "scope/window/cohort/version lineage"
-                )
-        run = AgreementRun(
-            scope_key=normalized_scope,
-            scope_lineage_key=normalized_scope_lineage,
-            window_key=normalized_window,
-            requested_start_date=requested_start_date,
-            requested_end_date=requested_end_date,
-            cohort=normalized_cohort,
-            pairing_version=normalized_pairing,
-            metric_version=normalized_metric,
-            statistic_version=normalized_statistic,
-            rule_set_id=rule_set.id,
-            rule_name=rule_set.rule_name,
-            rule_version=normalized_rule_version,
-            epoch_id=normalized_epoch,
-            epoch_basis_json=_required_text(epoch_basis_json, "agreement epoch basis"),
-            input_snapshot_hash=_required_text(input_snapshot_hash, "agreement snapshot hash"),
-            input_snapshot_json=_required_text(input_snapshot_json, "agreement snapshot"),
-            coverage_json=_required_text(coverage_json, "agreement coverage"),
-            identity_hash=normalized_identity,
-            # A construction attempt is not a published successor.  The
-            # edge is attached atomically by finish() only for success.
-            supersedes_run_id=None,
-        )
-        self.session.add(run)
-        self.session.flush()
-        return run, True
-
-    def _running(self, run_id: str) -> AgreementRun:
-        run = self.get_by_id(run_id)
-        if run is None:
-            raise KeyError(f"unknown agreement run {run_id}")
-        if run.status != RunStatus.RUNNING.value:
-            raise ValueError("only running agreement runs can receive snapshot rows")
-        return run
-
-    def add_pair(self, *, run_id: str, values: Mapping[str, Any]) -> AgreementRunPair:
-        self._running(run_id)
-        pair_key = _required_text(str(values["pair_key"]), "agreement pair key")
-        existing = self.session.scalar(
-            select(AgreementRunPair).where(
-                AgreementRunPair.run_id == run_id,
-                AgreementRunPair.pair_key == pair_key,
-            )
-        )
-        pair_json = canonical_json(values.get("pair", values))
-        eligibility_json = canonical_json(values.get("eligibility", {}))
-        if existing is not None:
-            if existing.pair_json == pair_json and existing.eligibility_json == eligibility_json:
-                return existing
-            raise ValueError("agreement pair key already has a different frozen value")
-        pair = AgreementRunPair(
-            run_id=run_id,
-            ordinal=int(values["ordinal"]),
-            pair_key=pair_key,
-            wake_date=_date_or_none(values["wake_date"], "agreement pair wake date"),
-            cohort=_required_text(str(values["cohort"]), "agreement pair cohort"),
-            source_class=_required_text(str(values["source_class"]), "agreement source class"),
-            garmin_record_id=_required_text(str(values["garmin_record_id"]), "Garmin record ID"),
-            google_record_id=_required_text(str(values["google_record_id"]), "Google record ID"),
-            garmin_source_id=_required_text(str(values["garmin_source_id"]), "Garmin source ID"),
-            google_source_id=_required_text(str(values["google_source_id"]), "Google source ID"),
-            eligibility_json=eligibility_json,
-            pair_json=pair_json,
-        )
-        self.session.add(pair)
-        self.session.flush()
-        return pair
-
-    def add_exclusion(self, *, run_id: str, values: Mapping[str, Any]) -> AgreementRunExclusion:
-        self._running(run_id)
-        exclusion_json = canonical_json(values.get("exclusion", values))
-        exclusion = AgreementRunExclusion(
-            run_id=run_id,
-            ordinal=int(values["ordinal"]),
-            wake_date=_date_or_none(values.get("wake_date"), "agreement exclusion wake date"),
-            cohort=values.get("cohort"),
-            reason=_required_text(str(values["reason"]), "agreement exclusion reason"),
-            garmin_record_ids_json=canonical_json(values.get("garmin_record_ids", [])),
-            google_record_ids_json=canonical_json(values.get("google_record_ids", [])),
-            details_json=canonical_json(values.get("details", {})),
-            exclusion_json=exclusion_json,
-        )
-        self.session.add(exclusion)
-        self.session.flush()
-        return exclusion
-
-    def add_metric_result(
-        self, *, run_id: str, pair_id: str, values: Mapping[str, Any]
-    ) -> AgreementMetricResult:
-        self._running(run_id)
-        pair = self.session.get(AgreementRunPair, pair_id)
-        if pair is None:
-            raise KeyError(f"unknown agreement pair {pair_id}")
-        if pair.run_id != run_id:
-            raise ValueError("an agreement metric result must reference a pair in its run")
-        variant = values.get("variant")
-        variant_key = (
-            "__none__" if variant is None else _required_text(str(variant), "metric variant")
-        )
-        manifest = values["manifest"]
-        result = AgreementMetricResult(
-            run_id=run_id,
-            pair_id=pair_id,
-            ordinal=int(values["ordinal"]),
-            metric_code=_required_text(str(values["metric_code"]), "agreement metric code"),
-            variant=variant,
-            variant_key=variant_key,
-            status=_required_text(str(values["status"]), "agreement metric status"),
-            comparable=bool(values["comparable"]),
-            difference_number=values.get("difference"),
-            difference_unit=_required_text(
-                str(values["difference_unit"]), "agreement difference unit"
-            ),
-            reason=values.get("reason"),
-            exclusion_basis=values.get("exclusion_basis"),
-            garmin_json=canonical_json(values["garmin"]),
-            google_json=canonical_json(values["google"]),
-            manifest_json=canonical_json(manifest),
-            manifest_hash=_required_text(str(values["manifest_hash"]), "agreement manifest hash"),
-        )
-        self.session.add(result)
-        self.session.flush()
-        return result
-
-    def add_coverage(self, *, run_id: str, values: Mapping[str, Any]) -> AgreementCoverage:
-        self._running(run_id)
-        variant = values.get("variant")
-        variant_key = (
-            "__none__" if variant is None else _required_text(str(variant), "coverage variant")
-        )
-        coverage = AgreementCoverage(
-            run_id=run_id,
-            ordinal=int(values["ordinal"]),
-            metric_code=_required_text(str(values["metric_code"]), "coverage metric code"),
-            variant=variant,
-            variant_key=variant_key,
-            comparable_count=int(values["comparable_count"]),
-            unavailable_count=int(values["unavailable_count"]),
-            excluded_count=int(values["excluded_count"]),
-            coverage_json=canonical_json(values),
-        )
-        self.session.add(coverage)
-        self.session.flush()
-        return coverage
-
-    def clone_frozen_rows(self, *, source_run_id: str, target_run_id: str) -> dict[str, int]:
-        """Copy only immutable agreement rows into a new running run.
-
-        Historical replay deliberately has no path back to Garmin/Google
-        current tables.  Child IDs are regenerated and metric pair references
-        are remapped to the target run.
-        """
-
-        source = self.get_by_id(source_run_id)
-        if source is None:
-            raise KeyError(f"unknown agreement source run {source_run_id}")
-        if source.status != RunStatus.SUCCEEDED.value:
-            raise ValueError("only a successful agreement run can be replayed")
-        self._running(target_run_id)
-
-        source_pairs = self.pairs_for_run(source_run_id)
-        pair_ids: dict[str, str] = {}
-        for item in source_pairs:
-            copied = AgreementRunPair(
-                id=new_id(),
-                run_id=target_run_id,
-                ordinal=item.ordinal,
-                pair_key=item.pair_key,
-                wake_date=item.wake_date,
-                cohort=item.cohort,
-                source_class=item.source_class,
-                garmin_record_id=item.garmin_record_id,
-                google_record_id=item.google_record_id,
-                garmin_source_id=item.garmin_source_id,
-                google_source_id=item.google_source_id,
-                eligibility_json=item.eligibility_json,
-                pair_json=item.pair_json,
-            )
-            self.session.add(copied)
-            self.session.flush()
-            pair_ids[item.id] = copied.id
-
-        source_exclusions = self.exclusions_for_run(source_run_id)
-        for item in source_exclusions:
-            self.session.add(
-                AgreementRunExclusion(
-                    id=new_id(),
-                    run_id=target_run_id,
-                    ordinal=item.ordinal,
-                    wake_date=item.wake_date,
-                    cohort=item.cohort,
-                    reason=item.reason,
-                    garmin_record_ids_json=item.garmin_record_ids_json,
-                    google_record_ids_json=item.google_record_ids_json,
-                    details_json=item.details_json,
-                    exclusion_json=item.exclusion_json,
-                )
-            )
-            self.session.flush()
-
-        source_metrics = self.metrics_for_run(source_run_id)
-        for item in source_metrics:
-            target_pair_id = pair_ids.get(item.pair_id)
-            if target_pair_id is None:
-                raise ValueError("cannot replay a metric whose frozen pair is missing")
-            self.session.add(
-                AgreementMetricResult(
-                    id=new_id(),
-                    run_id=target_run_id,
-                    pair_id=target_pair_id,
-                    ordinal=item.ordinal,
-                    metric_code=item.metric_code,
-                    variant=item.variant,
-                    variant_key=item.variant_key,
-                    status=item.status,
-                    comparable=item.comparable,
-                    difference_number=item.difference_number,
-                    difference_unit=item.difference_unit,
-                    reason=item.reason,
-                    exclusion_basis=item.exclusion_basis,
-                    garmin_json=item.garmin_json,
-                    google_json=item.google_json,
-                    manifest_json=item.manifest_json,
-                    manifest_hash=item.manifest_hash,
-                )
-            )
-            self.session.flush()
-
-        source_coverage = self.coverage_for_run(source_run_id)
-        for item in source_coverage:
-            self.session.add(
-                AgreementCoverage(
-                    id=new_id(),
-                    run_id=target_run_id,
-                    ordinal=item.ordinal,
-                    metric_code=item.metric_code,
-                    variant=item.variant,
-                    variant_key=item.variant_key,
-                    comparable_count=item.comparable_count,
-                    unavailable_count=item.unavailable_count,
-                    excluded_count=item.excluded_count,
-                    coverage_json=item.coverage_json,
-                )
-            )
-            self.session.flush()
-
-        return {
-            "pair_count": len(source_pairs),
-            "exclusion_count": len(source_exclusions),
-            "metric_count": len(source_metrics),
-            "coverage_count": len(source_coverage),
-        }
 
     @staticmethod
     def _validate_metric_side(side: Any, field_name: str) -> Mapping[str, Any]:
@@ -2935,6 +2495,19 @@ class AgreementRunRepository:
             if canonical_json(actual_mapping) != canonical_json(expected_mapping):
                 raise ValueError("agreement pair row does not match its frozen snapshot")
             _agreement_mapping(json.loads(row.eligibility_json), f"pair {row.id}.eligibility")
+            if (
+                row.pair_key != ":".join((
+                    row.wake_date.isoformat(), row.cohort,
+                    row.garmin_record_id, row.google_record_id,
+                ))
+                or row.wake_date.isoformat() != actual_mapping.get("wake_date")
+                or row.cohort != actual_mapping.get("cohort")
+                or row.source_class != actual_mapping.get("source_class")
+                or any(getattr(row, field) != actual_mapping.get(field) for field in (
+                    "garmin_record_id", "google_record_id", "garmin_source_id", "google_source_id",
+                ))
+            ):
+                raise ValueError("agreement pair fields differ from frozen input")
             pair_by_id[row.id] = actual_mapping
 
         for index, (row, expected) in enumerate(zip(exclusions, snapshot_exclusions, strict=True)):
@@ -2971,6 +2544,8 @@ class AgreementRunRepository:
             embedded_hash = manifest_body.pop("manifest_hash", None)
             if embedded_hash != manifest_hash or _agreement_hash(manifest_body) != manifest_hash:
                 raise ValueError("agreement metric manifest hash is inconsistent")
+            if expected_mapping.get("input_manifest_hash") != manifest_hash:
+                raise ValueError("agreement metric manifest differs from its projection ordinal")
             frozen = frozen_by_hash.get(manifest_hash)
             if frozen is None:
                 raise ValueError("agreement metric is missing its frozen input manifest")
@@ -2992,6 +2567,11 @@ class AgreementRunRepository:
                     raise ValueError(f"agreement metric projection field {key} is inconsistent")
             if row.run_id != run.id or row.pair_id not in pair_by_id:
                 raise ValueError("agreement metric references a pair outside its run")
+            if (
+                expected_mapping.get("pair") != pair_by_id[row.pair_id]
+                or manifest.get("pair") != pair_by_id[row.pair_id]
+            ):
+                raise ValueError("agreement metric pair differs from frozen input")
             garmin_json = _agreement_object(row.garmin_json, f"metric {row.id}.garmin")
             google_json = _agreement_object(row.google_json, f"metric {row.id}.google")
             if canonical_json(garmin_json) != canonical_json(
@@ -3005,7 +2585,7 @@ class AgreementRunRepository:
             expected_variant_key = (
                 "__none__" if manifest.get("variant") is None else manifest.get("variant")
             )
-            if row.variant_key != expected_variant_key:
+            if row.variant != manifest.get("variant") or row.variant_key != expected_variant_key:
                 raise ValueError("agreement metric variant is inconsistent")
             if row.status != manifest.get("status") or row.comparable != (
                 row.status == "comparable"
@@ -3059,101 +2639,15 @@ class AgreementRunRepository:
             }:
                 raise ValueError("agreement coverage counts are inconsistent with metrics")
 
-    def finish(
-        self,
-        run_id: str,
-        *,
-        status: str | RunStatus,
-        pair_count: int | None = None,
-        exclusion_count: int | None = None,
-        metric_count: int | None = None,
-        coverage_count: int | None = None,
-        failure_reason: str | None = None,
-        supersedes_run_id: str | None = None,
-    ) -> AgreementRun:
-        run = self.get_by_id(run_id)
-        if run is None:
-            raise KeyError(f"unknown agreement run {run_id}")
-        try:
-            normalized_status = RunStatus(str(status)).value
-        except ValueError as exc:
-            raise ValueError("agreement run status must be running, succeeded, or failed") from exc
-        if normalized_status == RunStatus.RUNNING.value:
-            raise ValueError("agreement run finish status must be succeeded or failed")
-        counts = {
-            "pair_count": pair_count,
-            "exclusion_count": exclusion_count,
-            "metric_count": metric_count,
-            "coverage_count": coverage_count,
-        }
-        for name, value in counts.items():
-            if value is not None and value < 0:
-                raise ValueError(f"{name} must be nonnegative")
-        if normalized_status == RunStatus.SUCCEEDED.value and failure_reason is not None:
-            raise ValueError("a successful agreement run cannot have a failure reason")
-        if normalized_status == RunStatus.FAILED.value and not failure_reason:
-            raise ValueError("a failed agreement run requires a failure reason")
-        if normalized_status == RunStatus.FAILED.value and supersedes_run_id is not None:
-            raise ValueError("a failed agreement run cannot supersede a predecessor")
-        if run.status != RunStatus.RUNNING.value:
-            if run.status != normalized_status:
-                raise ValueError("a terminal agreement run cannot change status")
-            if any(getattr(run, name) != value for name, value in counts.items()):
-                raise ValueError("a terminal agreement run is immutable")
-            if run.failure_reason != failure_reason:
-                raise ValueError("a terminal agreement run is immutable")
-            if run.supersedes_run_id != supersedes_run_id:
-                raise ValueError("a terminal agreement run is immutable")
-            return run
-        if normalized_status == RunStatus.SUCCEEDED.value:
-            self._validate_integrity(run, counts=counts)
-            if supersedes_run_id is not None:
-                predecessor = self.get_by_id(supersedes_run_id)
-                if predecessor is None:
-                    raise KeyError(f"unknown agreement predecessor run {supersedes_run_id}")
-                if predecessor.status != RunStatus.SUCCEEDED.value:
-                    raise ValueError("only a successful agreement run can be superseded")
-                if not self._same_lineage(
-                    predecessor,
-                    scope_key=run.scope_key,
-                    scope_lineage_key=run.scope_lineage_key,
-                    window_key=run.window_key,
-                    requested_start_date=run.requested_start_date,
-                    requested_end_date=run.requested_end_date,
-                    cohort=run.cohort,
-                    pairing_version=run.pairing_version,
-                    metric_version=run.metric_version,
-                    statistic_version=run.statistic_version,
-                    rule_name=run.rule_name,
-                    rule_version=run.rule_version,
-                    epoch_id=run.epoch_id,
-                ):
-                    raise ValueError(
-                        "an agreement run can supersede only the same "
-                        "scope/window/cohort/version lineage"
-                    )
-        run.status = normalized_status
-        run.pair_count = pair_count
-        run.exclusion_count = exclusion_count
-        run.metric_count = metric_count
-        run.coverage_count = coverage_count
-        run.failure_reason = failure_reason
-        run.supersedes_run_id = (
-            supersedes_run_id if normalized_status == RunStatus.SUCCEEDED.value else None
-        )
-        run.completed_at = utc_now()
-        self.session.flush()
-        return run
-
     def validate_published(self, run_id: str) -> AgreementRun:
-        """Validate an already successful run before exposing it for replay."""
+        """Validate the stored run and its children before archive access."""
 
         validated = validated_runs(self.session, run_id)
         run = self.get_by_id(run_id)
         if run is None:
             raise KeyError(f"unknown agreement run {run_id}")
         if run.status != RunStatus.SUCCEEDED.value:
-            raise ValueError("only a completed successful agreement run can be replayed")
+            raise ValueError("only successful agreement runs are archived")
         if validated is not None and run_id in validated:
             return run
         self._validate_integrity(

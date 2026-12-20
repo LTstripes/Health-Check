@@ -27,7 +27,7 @@
   --trend: var(--series-2);
   --goal: var(--series-3);
   --owner-content-width: 1320px;
-  --owner-rail-width: 232px;
+  --owner-rail-width: max(232px, 9.25rem);
   --owner-focus: var(--accent);
   --owner-sans: "Segoe UI Variable Text", "Segoe UI", "Helvetica Neue", Arial, sans-serif;
   --owner-heading-font: "Segoe UI Variable Display", "Segoe UI", "Helvetica Neue", Arial, sans-serif;
@@ -72,6 +72,42 @@ code, .provenance, .garmin-table td.code {
   font-size: 0.8125rem;
 }
 
+/* Keep the live region in the accessibility tree while it is empty. */
+.page-loading {
+  position: fixed;
+  z-index: 10;
+  bottom: 1rem;
+  left: 50%;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+.page-loading:not(:empty) {
+  display: flex;
+  align-items: center;
+  gap: .625rem;
+  width: max-content;
+  max-width: calc(100% - 2rem);
+  padding: .5rem .875rem;
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--ink);
+  font-weight: 600;
+}
+.page-loading:not(:empty)::before {
+  content: "";
+  flex: none;
+  width: 1em;
+  height: 1em;
+  border: .15em solid var(--accent);
+  border-right-color: transparent;
+  border-radius: 50%;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .page-loading:not(:empty)::before { animation: page-spin .85s linear infinite; }
+}
+@keyframes page-spin { to { transform: rotate(1turn); } }
+
 /* Sticky paper navigation with hairline. */
 .top {
   position: sticky;
@@ -115,7 +151,7 @@ main { max-width: 1100px; margin: 0 auto; padding: 16px; }
 .legal { max-width: 1100px; margin: 0 auto 32px; padding: 0 16px; color: var(--muted); font-size: 0.9rem; }
 
 /* Three surfaces only: canvas / card / sunken. No shadows, gradients, or accent stripes. */
-.card, .hero, .bia-banner, .algorithm-banner, .canonical-banner, .agreement-banner {
+.card, .hero, .bia-banner, .algorithm-banner, .canonical-banner {
   background: var(--card);
   border: 1px solid var(--line);
   border-radius: 14px;
@@ -196,15 +232,6 @@ input[type="file"]::file-selector-button { margin-right: 10px; padding: 8px 12px
 .error-card { background: var(--error-bg); border-color: var(--error-ink); color: var(--error-ink); }
 .brief-empty-state { background: var(--unavailable-bg); border-color: var(--unavailable-ink); color: var(--unavailable-ink); }
 .brief-empty-state .muted { color: var(--unavailable-ink); }
-.agreement-groups { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
-.agreement-group { min-width: 0; }
-.agreement-group header { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
-.agreement-group header h2 { margin: 0; }
-.agreement-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
-.agreement-metrics dt { color: var(--muted); font-size: 0.75rem; font-weight: 600; }
-.agreement-metrics dd { margin: 0; font: 300 2rem/1.15 var(--owner-heading-font); font-variant-numeric: tabular-nums; }
-.agreement-chart { min-height: 150px; overflow-x: auto; }
-.agreement-chart svg { width: 100%; min-width: 500px; height: 150px; }
 
 /* Chips are 4px, never full pills. Frozen ten-state treatments win for owner-state. */
 .status-chip, .owner-state {
@@ -391,11 +418,11 @@ main, .legal { max-width: var(--owner-content-width); }
 .owner-rail-end { display: grid; gap: 12px; }
 .owner-theme { font-size: .8125rem; color: var(--muted); }
 .owner-theme-hint { display: block; font-size: .75rem; }
-.owner-theme-choices { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; margin-top: 8px; }
+.owner-theme-choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 3.6rem), 1fr)); gap: 4px; margin-top: 8px; }
 .owner-theme-choices button { min-height: 44px; min-width: 0; padding: 6px 4px; border-radius: 8px; border: 1px solid var(--line-strong); background: transparent; color: var(--ink); font-weight: 400; font-size: .8125rem; }
 .owner-theme-choices button[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); font-weight: 600; }
 @media (min-width: 1024px) and (max-width: 1279px) {
-  :root { --owner-rail-width: 200px; }
+  :root { --owner-rail-width: max(200px, 9.25rem); }
   main { padding: 28px 28px 16px; }
   .legal { padding: 16px 28px 0; }
   .top { padding: 20px 10px; }
@@ -417,16 +444,14 @@ main, .legal { max-width: var(--owner-content-width); }
   .grid, .brief-grid, .brief-overview-list, .data-queue-facts { grid-template-columns: minmax(0, 1fr); }
   .owner-nav { width: 100%; flex-wrap: nowrap; overflow-x: auto; }
   .top { flex-direction: column; align-items: flex-start; }
-  .agreement-group header, .section-heading { flex-wrap: wrap; }
+  .section-heading { flex-wrap: wrap; }
   .brief-provenance dl div { grid-template-columns: minmax(0, 1fr); gap: 4px; }
-  .agreement-metrics { grid-template-columns: 1fr 1fr; }
   .event-head img { max-width: 100%; }
 }
 @media (max-width: 480px) {
   main { padding: 12px; }
   .top { padding: 12px; }
   .card, .hero { padding: 12px; }
-  .agreement-metrics { grid-template-columns: minmax(0, 1fr); }
   .inline-edit label, .upload label { max-width: 100%; }
   button, .button-link, input:not([type="checkbox"]):not([type="radio"]), select { min-height: 44px; }
 }
@@ -453,7 +478,7 @@ main, .legal { max-width: var(--owner-content-width); }
 .weight-view .weight-pending { margin: 12px 0 0; }
 .weight-view .current dd .muted { display: block; font: 400 0.875rem/1.5 var(--owner-sans); }
 .weight-view .chart { min-height: 0; }
-.weight-view .legend { font-size: .8125rem; gap: 8px 16px; margin: 8px 0; }
+.weight-view .legend { font-size: .875rem; gap: 8px 16px; margin: 8px 0; }
 .weight-view #weight-chart-period { margin: 8px 0; font-size: .8125rem; }
 .weight-view .chart svg { display: block; width: 100%; min-width: 260px; height: auto; }
 .weight-view .weight-axis { fill: var(--muted); font: 13px "Segoe UI", sans-serif; }
@@ -496,11 +521,6 @@ main, .legal { max-width: var(--owner-content-width); }
 .sleep-night-table th, .sleep-night-table td, .sleep-history th, .sleep-history td { width: 33.33%; vertical-align: top; }
 .sleep-night-table td { font-size: 1.125rem; }
 .sleep-night-table td p, .sleep-history td p { font-size: .8125rem; margin: 8px 0 0; }
-.sleep-comparison-chart { margin: 16px 0; }
-.sleep-comparison-plot { overflow-x: auto; max-width: 100%; }
-.sleep-comparison-chart svg { display: block; width: 100%; min-width: 700px; height: auto; }
-.sleep-chart-axis { fill: var(--muted); font: 16px "Segoe UI", sans-serif; }
-.sleep-chart-values table { min-width: 320px; }
 
 /* Statistics B2: independent paired sources in the accepted A+ desktop shell. */
 .statistics-controls { display: flex; align-items: end; flex-wrap: wrap; gap: 16px; }
@@ -579,6 +599,8 @@ main, .legal { max-width: var(--owner-content-width); }
 .night-card-source { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: .875rem; }
 .night-card-source .swatch { margin: 0; border-radius: 50%; }
 .night-card-duration { margin-top: 14px; }
+.night-card .night-card-need { grid-column: 1; margin-top: 6px; font-size: .9375rem; }
+.night-card-need time { color: var(--muted); }
 .night-card-label, .night-card-tiles dt, .night-card-stages h4 { margin: 0; color: var(--muted); font: 600 .75rem/1.4 var(--owner-sans); }
 .night-card-figure { font: 200 3rem/1.1 var(--owner-heading-font); font-variant-numeric: tabular-nums; }
 .night-card-unit { margin: 0 4px 0 3px; color: var(--muted); font: 400 1.125rem var(--owner-sans); }
@@ -604,6 +626,9 @@ main, .legal { max-width: var(--owner-content-width); }
 .night-stage-share { color: var(--muted); font-size: .875rem; font-variant-numeric: tabular-nums; }
 .night-card-stage-empty { padding: 2px 0; }
 .night-hypno { margin: 20px 0 0; }
+.night-hypno figcaption { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 16px; }
+.night-hypno [data-short-awakenings] { border-left: 3px solid var(--ink); padding-left: 6px; }
+.night-hypno-wake { fill: var(--ink); }
 .night-hypno-chart { display: grid; grid-template-columns: 116px minmax(0, 1fr); gap: 8px; margin-top: 10px; }
 .night-hypno-levels { display: grid; grid-template-rows: repeat(4, 20px); color: var(--muted); font: 400 .75rem/20px var(--owner-sans); }
 .night-hypno-plot { display: block; overflow: visible; font: 400 .75rem var(--owner-sans); }
@@ -736,15 +761,17 @@ main, .legal { margin-inline: auto; }
 .top .owner-nav a:last-child { margin-top: 8px; border-top: 1px solid var(--line); }
 @media (min-width: 1025px) {
   .legal .owner-theme { position: fixed; z-index: 6; left: 24px; bottom: 24px; width: calc(var(--owner-rail-width) - 48px); }
-  .owner-rail-end { margin-bottom: 60px; }
+  .owner-rail-end { margin-bottom: 4rem; }
 }
 @media (max-width: 1024px) {
   body { display: block; background: var(--bg); }
-  .top { position: sticky; height: 56px; padding: 6px 16px; display: flex; flex-direction: row; flex-wrap: nowrap; align-items: center; gap: 12px; overflow: hidden; }
+  .top { position: sticky; height: auto; min-height: 56px; padding: 6px 16px; display: flex; flex-direction: row; flex-wrap: nowrap; align-items: center; gap: 12px; overflow: hidden; }
   .brand { flex: none; margin: 0; }
   .top .owner-nav { display: flex; flex-direction: row; flex-wrap: nowrap; overflow-x: auto; width: auto; flex: 1; }
+  .top .owner-nav a { flex: none; }
   .top .owner-nav a:last-child { margin-top: 0; border-top: 0; border-left: 1px solid var(--line); }
   .owner-rail-end { flex: none; }
+  .owner-rail-end:not(:has(*)) { display: none; }
   .legal .owner-theme { max-width: 240px; margin-top: 12px; }
 }
 
@@ -759,25 +786,32 @@ main, .legal { margin-inline: auto; }
 
 .owner-meta .overview-coverage::before { content: none; }
 
-/* Shared owner chart geometry: labels remain HTML at a fixed readable size. */
-.owner-chart-frame { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 8px; color: var(--muted); font-size: 12px; }
+/* Shared HTML chart labels follow the reader’s text size. */
+.owner-chart-frame { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 8px; color: var(--muted); font-size: .875rem; }
 .owner-chart-y { display: flex; flex-direction: column; justify-content: space-between; align-items: end; line-height: 1; }
 .owner-chart-plot { min-width: 0; height: 110px; }
 .owner-chart-plot svg { display: block; width: 100%; height: 100%; overflow: visible; }
 .owner-chart-plot svg line, .owner-chart-plot svg path { vector-effect: non-scaling-stroke; }
 .owner-chart-x { grid-column: 2; display: flex; justify-content: space-between; }
-.owner-chart-legend, .owner-chart-selection { font-size: 12px; color: var(--muted); margin: 4px 0; }
+.owner-chart-legend, .owner-chart-selection { font-size: .875rem; color: var(--muted); margin: 4px 0; }
 .owner-chart-hatch { display: inline-block; width: 12px; height: 12px; background: repeating-linear-gradient(45deg, transparent 0 3px, var(--line-strong) 3px 4px); }
 
 .overview-figure .owner-chart-plot svg { height: 100%; }
 
-.owner-chart-y .steps-tick { font-size: 12px; }
+.owner-chart-y .steps-tick { font-size: inherit; }
 .owner-chart-plot .steps-daily-chart { min-height: 0; }
 
-/* Fixed-size HTML labels over the dynamic chart geometry. */
-.owner-dynamic-chart { position: relative; }
-.owner-chart-overlay { position: absolute; inset: 0; pointer-events: none; color: var(--muted); font: 12px var(--owner-sans); }
+/* HTML labels over dynamic chart geometry. */
+.owner-dynamic-chart {
+  /* SVG reserves a fixed gutter. Grow the surrounding box with HTML labels. */
+  --chart-top: max(0px, 1.2rem - 12px);
+  --chart-left: max(0px, 3.5rem - 48px);
+  position: relative;
+  padding: var(--chart-top) 0 0 var(--chart-left);
+}
+.owner-chart-overlay { position: absolute; inset: var(--chart-top) 0 0 var(--chart-left); pointer-events: none; color: var(--muted); font: .875rem/1.15 var(--owner-sans); }
 .owner-chart-overlay-label { position: absolute; white-space: nowrap; }
+.owner-chart-overlay-label[data-axis="x"] { margin-top: max(0px, 1.2rem - 16px); }
 
 /* Source-local sleep schedule: fixed HTML type, shared chart legend/hatching. */
 .sleep-schedule { --schedule-label: 104px; display: grid; grid-template-columns: 1fr 1fr 2fr; column-gap: 12px; padding: 8px 12px; font-size: 12px; line-height: 1.25; }
@@ -817,7 +851,7 @@ main, .legal { margin-inline: auto; }
 .sleep-schedule-legend .owner-chart-hatch, .sleep-schedule-free-key { width: 12px; height: 12px; display: inline-block; }
 .sleep-schedule-free-key { background: var(--sunken); border: 1px solid var(--line-strong); }
 .sleep-schedule-free { font-size: 12px; margin-left: 3px; }
-.sleep-schedule-detail { font-size: 12px; margin: 2px 0; min-height: 15px; }
+.sleep-schedule-detail { font-size: .875rem; margin: 2px 0; min-height: 15px; }
 .sleep-schedule-event { position: absolute; transform: translateY(-100%); font-size: 12px; line-height: 12px; }
 .sleep-context th { font-weight: 400; text-align: left; }
 .sleep-context-table { min-width: 800px; table-layout: fixed; }

@@ -23,7 +23,7 @@
         {% else %}<p class="uncertainty-note">Роль основного сна не подтверждена; запись не становится основной ночью.</p>{% endif %}
       {% endif %}
       {% set notes = namespace(seen=[]) %}
-      {% for code, cell in session.metrics.items() %}
+      {% for code, cell in session.metrics.items() if not (session.garmin_stage_summary and cell.state in ('missing', 'null')) %}
         {% set note = source_sleep_note(cell) %}
         {% if note and note not in notes.seen %}<p class="muted source-sleep-note">{{ note }}</p>{% set notes.seen = notes.seen + [note] %}{% endif %}
       {% endfor %}

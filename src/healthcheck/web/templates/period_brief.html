@@ -110,6 +110,26 @@
   </section>{% endif %}
 </div>
 
+{% set temperature = overview.temperature %}
+<section class="card brief-priority" data-skin-temperature aria-labelledby="temperature-heading">
+  <h2 id="temperature-heading">Температура кожи запястья за ночь</h2>
+  <p>{% if temperature.delta is not none %}<strong>{{ temperature.delta }} °C</strong>
+    {% elif temperature.unavailable %}Не удалось проверить сохранённые данные.
+    {% elif temperature.day %}Недостаточно данных для однозначного расчёта.
+    {% else %}За выбранный период нет записей.{% endif %}
+    · Google Health{% if temperature.day %} · <time datetime="{{ temperature.day.isoformat() }}">{{ temperature.day.isoformat() | owner_date }}</time>{% endif %}</p>
+  <p class="muted">Отклонение от личной нормы Google за последнюю ночь с записью в выбранном периоде. Плюс означает выше нормы, минус — ниже. Это температура кожи, а не тела.</p>
+</section>
+
+{% if fitness_age %}
+<section class="card brief-priority" data-fitness-age aria-labelledby="fitness-age-heading">
+  <h2 id="fitness-age-heading">Фитнес-возраст (Fitness Age) · Garmin Personal</h2>
+  {% set updated = fitness_age.last_updated[:10] %}
+  {% set years = "%.1f"|format(fitness_age.years)|replace(".", ",") %}
+  <p><strong>{{ years if years != "0,0" else "<0,1" }} года</strong> · Последняя сохранённая оценка от <time datetime="{{ updated }}">{{ updated|owner_date }}</time></p>
+  <p class="muted">Garmin выражает уровень физической формы в годах. Это не биологический возраст. Оценка не зависит от выбранного периода и источника данных об активности.</p>
+</section>
+{% endif %}
 </div>
 {% endblock %}
 

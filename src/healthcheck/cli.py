@@ -13,13 +13,6 @@ from pathlib import Path
 import uvicorn
 from sqlalchemy.exc import SQLAlchemyError
 
-from healthcheck.analytics.sleep_agreement import PersistedSleepAgreementService
-from healthcheck.analytics.sleep_agreement_report import SleepAgreementReportService
-from healthcheck.analytics.sleep_metrics import read_persisted_sleep_metric_projection
-from healthcheck.analytics.sleep_pairing import (
-    ACCOUNT_WEARABLES_SLEEP_OBSERVATIONS,
-    SleepPairingQuery,
-)
 from healthcheck.collection_policy import (
     COLLECTION_POLICY_CONTRACT_VERSION,
     CollectionPolicyBusyError,
@@ -87,7 +80,6 @@ from healthcheck.google.sync import (
     GoogleSyncStatus,
     run_google_refresh,
 )
-from healthcheck.ingestion.openscale.binding import evaluate_ingest_binding
 from healthcheck.logging import configure_logging, log_event
 from healthcheck.offsite_backup import OffsiteConfig, list_backups, publish_backup, recover_backup
 from healthcheck.offsite_fs import OffsiteError
@@ -115,7 +107,6 @@ from healthcheck.sync_run_recovery import (
     recover_stale_sync_runs,
 )
 from healthcheck.uat import format_smoke_results, run_smoke, smoke_exit_code
-from healthcheck.web.ingest_app import create_ingest_app
 from healthcheck.web.ui_app import create_ui_app
 
 # Keep option types, actions and defaults identical to the original CLI. Some
@@ -123,10 +114,9 @@ from healthcheck.web.ui_app import create_ui_app
 # commands; retain those as hidden compatibility options rather than changing
 # successful invocations or structured product errors during this parser refactor.
 _CLI_OPTIONS = {
-    "app": {"choices": ("ui", "ingest"), "default": "ui"},
+    "app": {"choices": ("ui",), "default": "ui"},
     "data-dir": {},
     "port": {"type": int},
-    "host": {},
     "ui-mode": {"choices": ("loopback", "home-server")},
     "ui-host": {},
     "auth-file": {"type": Path},
@@ -134,7 +124,6 @@ _CLI_OPTIONS = {
     "tls-keyfile": {"type": Path},
     "reset": {"action": "store_true"},
     "ui-url": {"default": "http://127.0.0.1:8120"},
-    "ingest-url": {},
     "timeout": {"type": float, "default": 3.0},
     "output": {"help": "output path"},
     "format": {
@@ -192,10 +181,6 @@ _CLI_OPTIONS = {
     },
     "family": {},
     "query-mode": {},
-    "cohort": {
-        "default": ACCOUNT_WEARABLES_SLEEP_OBSERVATIONS,
-        "help": "sleep pairing cohort (default: account_wearables_sleep_observations_v1)",
-    },
     "timestamp": {},
     "timezone": {},
     "text": {},
@@ -213,10 +198,10 @@ _CLI_OPTIONS = {
 _COMMAND_OPTIONS = {
     "prepare-runtime": [],
     "migrate": [],
-    "serve": "app port host ui-mode ui-host auth-file tls-certfile tls-keyfile".split(),
+    "serve": "app port ui-mode ui-host auth-file tls-certfile tls-keyfile".split(),
     "ui-password": "auth-file replace".split(),
     "seed-demo": "reset".split(),
-    "smoke": "ui-url ingest-url timeout".split(),
+    "smoke": "ui-url timeout".split(),
     "backup-profile": "output".split(),
     "verify-backup": "backup".split(),
     "restore-profile": "backup target-dir replace".split(),
@@ -259,7 +244,6 @@ _COMMAND_OPTIONS = {
     "sync-run-recovery": "cutoff dry-run apply".split(),
     "google-diagnose-terminal": "stream".split(),
     "period-brief": "start end output format".split(),
-    "sleep-agreement-build": "start end cohort".split(),
     "context-add": (
         "date timestamp start end timezone text tag source event-id operation-id"
     ).split(),
@@ -344,9 +328,7 @@ def _settings(args: argparse.Namespace) -> Settings:
     if args.data_dir is not None:
         values["data_dir"] = args.data_dir
     if args.port is not None:
-        values["ui_port" if args.app == "ui" else "ingest_port"] = args.port
-    if args.host is not None:
-        values["ingest_host"] = args.host
+        values["ui_port"] = args.port
     return Settings(**values)
 
 
@@ -376,7 +358,6 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 2
         results = run_smoke(
             ui_url=args.ui_url,
-            ingest_url=args.ingest_url,
             timeout=args.timeout,
         )
         print(format_smoke_results(results))
@@ -460,8 +441,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _run_garmin_redact(args)
     if args.command == "period-brief":
         return _run_period_brief(args)
-    if args.command == "sleep-agreement-build":
-        return _run_sleep_agreement_build(args, _settings(args))
     if args.command in {"context-add", "context-list", "context-revise"}:
         return _run_context(args, _settings(args))
 
@@ -525,7 +504,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
 
     home_app = None
-    if args.command == "serve" and args.app == "ui" and settings.ui_mode == "home-server":
+    if args.command == "serve" and settings.ui_mode == "home-server":
         from healthcheck.web.home_auth import HomeServerError
 
         if not args.data_dir or not Path(args.data_dir).is_absolute():
@@ -549,39 +528,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         log_event("runtime_migration_ready", operation="migrate", status="ok")
         return 0
 
-    if args.app == "ui":
-        app = home_app if home_app is not None else create_ui_app(settings)[0]
-        host = settings.ui_host
-        port = settings.ui_port
-        service = "home-server-ui" if home_app is not None else "loopback-ui"
-    else:
-        decision = evaluate_ingest_binding(
-            settings.ingest_host,
-            trusted_private_lan_http=settings.trusted_private_lan_http,
-        )
-        if not decision.allowed:
-            log_event(
-                "ingest_bind_rejected",
-                operation="serve",
-                service="ingest",
-                status="error",
-                reason=decision.reason_code,
-            )
-            print(decision.message, file=sys.stderr)
-            return 1
-        if decision.requires_plain_http_warning:
-            log_event(
-                "ingest_plain_http_warning",
-                operation="serve",
-                service="ingest",
-                status="ok",
-                reason=decision.reason_code,
-            )
-            print(decision.message, file=sys.stderr)
-        app, _ = create_ingest_app(settings)
-        host = settings.ingest_host
-        port = settings.ingest_port
-        service = "ingest"
+    app = home_app if home_app is not None else create_ui_app(settings)[0]
+    service = "home-server-ui" if home_app is not None else "loopback-ui"
     log_event("runtime_starting", operation="serve", service=service, status="ok")
     tls_options = {}
     if home_app is not None:
@@ -591,7 +539,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             "proxy_headers": False,
             "access_log": False,
         }
-    uvicorn.run(app, host=host, port=port, log_config=None, **tls_options)
+    uvicorn.run(
+        app, host=settings.ui_host, port=settings.ui_port, log_config=None, **tls_options
+    )
     return 0
 
 
@@ -1853,127 +1803,6 @@ def _run_period_brief(args: argparse.Namespace) -> int:
     return 0
 
 
-def _sleep_agreement_build_error_payload(error_code: str, error_class: str) -> dict[str, object]:
-    return {
-        "contract_version": "r05-06-sleep-agreement-build-v1",
-        "operation": "sleep-agreement-build",
-        "status": "failed",
-        "error": {
-            "error_class": error_class,
-            "error_code": error_code,
-            "http_status": None,
-        },
-        "privacy": {
-            "raw_values_emitted": False,
-            "private_identifiers_emitted": False,
-            "tokens_emitted": False,
-        },
-    }
-
-
-def _sleep_agreement_scope_key(query: SleepPairingQuery) -> str:
-    """Build a stable, non-secret persistence identity from explicit command inputs."""
-
-    return (
-        "r05-sleep-agreement-build:"
-        f"{query.cohort}:{query.start_date.isoformat()}:{query.end_date.isoformat()}"
-    )
-
-
-def _run_sleep_agreement_build(args: argparse.Namespace, settings: Settings) -> int:
-    engine = None
-    try:
-        if not args.start or not args.end:
-            raise ValueError("sleep-agreement-build requires --start and --end")
-        start_date = date.fromisoformat(args.start)
-        end_date = date.fromisoformat(args.end)
-        query = SleepPairingQuery(
-            start_date=start_date,
-            end_date=end_date,
-            cohort=args.cohort,
-        )
-        paths = require_established_runtime(settings)
-        engine = create_sqlite_engine(paths)
-        scope_key = _sleep_agreement_scope_key(query)
-        with session_scope(engine) as session:
-            projection = read_persisted_sleep_metric_projection(session, query)
-            persisted = PersistedSleepAgreementService(session).persist(
-                projection,
-                scope_key=scope_key,
-            )
-            report = SleepAgreementReportService(session).report(
-                start_date=start_date,
-                end_date=end_date,
-                cohort=query.cohort,
-                run_id=persisted.id,
-            )
-            if not report.get("runs"):
-                raise ValueError("sleep-agreement-build could not verify persisted report")
-    except OwnerRefreshRuntimeError as exc:
-        print(
-            json.dumps(
-                _sleep_agreement_build_error_payload(exc.error_code, "runtime"), sort_keys=True
-            )
-        )
-        return 2
-    except (OSError, SQLAlchemyError, ValueError) as exc:
-        error_code = "invalid_build_request" if isinstance(exc, ValueError) else "build_unavailable"
-        error_class = "input" if isinstance(exc, ValueError) else "runtime"
-        print(
-            json.dumps(
-                _sleep_agreement_build_error_payload(error_code, error_class), sort_keys=True
-            )
-        )
-        return 2
-    finally:
-        if engine is not None:
-            engine.dispose()
-
-    mode = report["mode"]
-    status = (
-        "succeeded"
-        if mode == "exploratory"
-        else "insufficient"
-        if mode == "accumulating"
-        else "unavailable"
-    )
-    payload = {
-        "contract_version": "r05-06-sleep-agreement-build-v1",
-        "operation": "sleep-agreement-build",
-        "status": status,
-        "created": persisted.created,
-        "run_status": persisted.status,
-        "cohort": query.cohort,
-        "window": {"start_date": start_date.isoformat(), "end_date": end_date.isoformat()},
-        "pair_count": persisted.run.pair_count,
-        "exclusion_count": persisted.run.exclusion_count,
-        "metric_count": persisted.run.metric_count,
-        "coverage_count": persisted.run.coverage_count,
-        "exploratory_only": query.cohort == ACCOUNT_WEARABLES_SLEEP_OBSERVATIONS,
-        "canonical_eligible": False
-        if query.cohort == ACCOUNT_WEARABLES_SLEEP_OBSERVATIONS
-        else None,
-        "report_verification": {
-            "status": "verified",
-            "contract_version": report["contract_version"],
-            "mode": mode,
-            "available": report["available"],
-            "group_count": len(report["groups"]),
-        },
-        "privacy": {
-            "raw_values_emitted": False,
-            "private_identifiers_emitted": False,
-            "tokens_emitted": False,
-        },
-    }
-    print(json.dumps(payload, sort_keys=True))
-    return 0 if status == "succeeded" else 1
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())
-
-
 def _run_offsite(args: argparse.Namespace) -> int:
     try:
         if args.replace:
@@ -2023,3 +1852,7 @@ def _run_offsite(args: argparse.Namespace) -> int:
         report = {"status": "failed", "action_required": ["invalid_offsite_request"]}
     print(json.dumps(report, sort_keys=True))
     return 0 if report["status"] == "succeeded" else 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

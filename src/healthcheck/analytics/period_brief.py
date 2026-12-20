@@ -1,4 +1,4 @@
-"""Deterministic period brief v1 — evidence packet + thin rendering (#119).
+"""Deterministic period brief v3 — evidence packet + thin rendering (#119).
 
 Assembles one versioned evidence packet over existing analytics contracts.
 Does not reimplement weight/sleep/activity/coverage formulas. Renderers must
@@ -25,11 +25,6 @@ from healthcheck.analytics.garmin_baselines import (
     R03_01_ALGORITHM,
     R03_01_RULE_VERSION,
 )
-from healthcheck.analytics.sleep_agreement_report import (
-    ACCOUNT_UNCERTAINTY_NOTICE,
-    REPORT_CONTRACT_VERSION,
-)
-from healthcheck.analytics.sleep_pairing import ACCOUNT_WEARABLES_SLEEP_OBSERVATIONS
 from healthcheck.analytics.weight import (
     BODY_COMPOSITION_ALGORITHM,
     WEIGHT_ANALYTICS_VERSION,
@@ -38,17 +33,15 @@ from healthcheck.analytics.weight import (
 )
 from healthcheck.garmin.analytic_contract import stable_manifest_hash
 
-PERIOD_BRIEF_CONTRACT_VERSION = "period-brief-v2"
-PERIOD_BRIEF_ALGORITHM = "period_brief_assemble_v2"
+PERIOD_BRIEF_CONTRACT_VERSION = "period-brief-v3"
+PERIOD_BRIEF_ALGORITHM = "period_brief_assemble_v3"
 PERIOD_BRIEF_ACTIVITY_SELECTION_POLICY = "same_type_period_window_v1"
 PERIOD_BRIEF_BASELINE_MAX_CALENDAR_DAYS = 180
 PERIOD_BRIEF_BASELINE_WINDOW_POLICY = "period_brief_trailing_180_calendar_days_v1"
 PERIOD_BRIEF_BASELINE_WINDOW_LIMIT_REASON = (
     "requested_window_capped_to_trailing_180_calendar_days"
 )
-# Primary persisted sleep evidence for the Overview summary. The exploratory
-# Sleep Agreement remains a secondary diagnostic and never determines whether
-# primary sleep evidence exists (#291).
+# Garmin baseline metrics keep their own coverage and acquisition status (#291).
 _PRIMARY_SLEEP_METRIC_CODES = ("sleep_duration_seconds", "sleep_score")
 
 SECTION_STATES = (
@@ -336,88 +329,13 @@ def _weight_section_from_summary(
     }
 
 
-def _sleep_section_from_report(
+def _sleep_section(
     *,
     period: PeriodWindow,
-    report: Mapping[str, Any],
+    source_dq: Sequence[Mapping[str, Any]],
     baseline_summaries: Sequence[Mapping[str, Any]] = (),
     sleep_acquisition_state: str | None = None,
 ) -> dict[str, Any]:
-    groups = report.get("groups") if isinstance(report.get("groups"), list) else []
-    source_dq = (
-        report.get("source_data_quality")
-        if isinstance(report.get("source_data_quality"), list)
-        else []
-    )
-    exploratory_cohorts: list[str] = []
-    compact_groups: list[dict[str, Any]] = []
-    for group in groups:
-        if not isinstance(group, Mapping):
-            continue
-        cohort = group.get("cohort")
-        source_attr = (
-            group.get("source_attribution")
-            if isinstance(group.get("source_attribution"), Mapping)
-            else {}
-        )
-        label = source_attr.get("cohort_label") or cohort
-        uncertainty_notice = group.get("uncertainty_notice")
-        if cohort == ACCOUNT_WEARABLES_SLEEP_OBSERVATIONS:
-            exploratory_cohorts.append(str(cohort))
-            label = f"{label} (exploratory-only / uncertain attribution)"
-            if not uncertainty_notice:
-                uncertainty_notice = ACCOUNT_UNCERTAINTY_NOTICE
-        progress = group.get("progress") if isinstance(group.get("progress"), Mapping) else {}
-        gate = progress.get("gate") if isinstance(progress.get("gate"), Mapping) else {}
-        stats = (
-            group.get("accepted_statistics")
-            if isinstance(group.get("accepted_statistics"), Mapping)
-            else None
-        )
-        n = group.get("n")
-        if n is None:
-            n = progress.get("n")
-        paired_nights = group.get("paired_nights")
-        compact_groups.append(
-            {
-                "run_id": group.get("run_id"),
-                "cohort": cohort,
-                "cohort_label": label,
-                "metric_code": group.get("metric_code"),
-                "variant": group.get("variant"),
-                "exploratory_label_required": cohort == ACCOUNT_WEARABLES_SLEEP_OBSERVATIONS,
-                "uncertainty_notice": uncertainty_notice,
-                "n": n,
-                "paired_nights": paired_nights,
-                "progress": {
-                    "n": progress.get("n", n),
-                    "required_n": progress.get("required_n"),
-                    "remaining_n": progress.get("remaining_n"),
-                    "status": progress.get("status"),
-                    "exploratory_available": progress.get("exploratory_available"),
-                    "gate": {
-                        "exploratory": gate.get("exploratory"),
-                        "provisional": gate.get("provisional"),
-                        "canonical_proposal_eligible": gate.get("canonical_proposal_eligible"),
-                        "canonical_switch_applied": gate.get("canonical_switch_applied"),
-                        "reason_codes": list(gate.get("reason_codes") or []),
-                    },
-                },
-                "statistics_available": stats is not None,
-                "bias": stats.get("bias") if stats else None,
-                "mae": stats.get("mae") if stats else None,
-                "accepted_statistics_n": stats.get("n") if stats else None,
-            }
-        )
-    if not report.get("available"):
-        agreement_state = (
-            "unavailable" if report.get("mode") == "unavailable" else "insufficient"
-        )
-    elif compact_groups:
-        agreement_state = "present"
-    else:
-        agreement_state = "insufficient"
-
     primary_metrics: list[dict[str, Any]] = []
     for item in baseline_summaries:
         if not isinstance(item, Mapping):
@@ -453,7 +371,7 @@ def _sleep_section_from_report(
         state = "present"
     elif not primary_metrics:
         # No primary sleep input was assembled; an explicit persisted-source
-        # disposition may classify the window, but Agreement never does.
+        # disposition may classify the window.
         if sleep_acquisition_state == "unavailable":
             state = "unavailable"
         elif sleep_acquisition_state == "confirmed_empty":
@@ -473,33 +391,16 @@ def _sleep_section_from_report(
             state = "unavailable"
         else:
             state = "unknown"
-    facts: list[dict[str, Any]] = [
-        {
-            "code": "sleep_agreement_mode",
-            "value": report.get("mode"),
-            "unit": None,
-            "availability": "present" if report.get("mode") else "unknown",
-        },
-        {
-            "code": "sleep_agreement_available",
-            "value": bool(report.get("available")),
-            "unit": None,
-            "availability": "present" if report.get("available") else "unavailable",
-            "reason": report.get("reason"),
-        },
-        {
-            "code": "sleep_agreement_group_count",
-            "value": len(compact_groups),
-            "unit": "count",
-            "availability": "present",
-        },
-        {
-            "code": "sleep_exploratory_uncertain_cohort_present",
-            "value": bool(exploratory_cohorts),
-            "unit": None,
-            "availability": "present" if exploratory_cohorts else "absent",
-        },
-    ]
+    primary_state = state
+    sources = [item["sleep"] for item in source_dq if item.get("sleep")]
+    if any(source.get("eligible_nights") for source in sources):
+        state = "present"
+    elif not usable_nights and any(
+        source.get("state") in {"selection_required", "search_incomplete", "window_limit_exceeded"}
+        for source in sources
+    ):
+        state = "unknown"
+    facts: list[dict[str, Any]] = []
     for metric in primary_metrics:
         code = str(metric.get("metric_code") or "")
         usable_count = int(metric.get("usable_count") or 0)
@@ -577,7 +478,6 @@ def _sleep_section_from_report(
         "section": "sleep",
         "state": state,
         "contracts": {
-            "sleep_agreement_report": REPORT_CONTRACT_VERSION,
             "garmin_baselines": {
                 "algorithm": R03_01_ALGORITHM,
                 "rule_version": R03_01_RULE_VERSION,
@@ -595,20 +495,15 @@ def _sleep_section_from_report(
                         "last_actual_measurement_or_evidence_date"
                     ),
                     "coverage_state_counts": item.get("coverage_state_counts") or {},
+                    "sleep": item.get("sleep"),
                 }
                 for item in source_dq
                 if isinstance(item, Mapping)
             ],
             "primary": {
-                "state": state,
+                "state": primary_state,
                 "acquisition_state": sleep_acquisition_state,
                 "metrics": [dict(metric) for metric in primary_metrics],
-            },
-            "agreement": {
-                "state": agreement_state,
-                "available": bool(report.get("available")),
-                "mode": report.get("mode"),
-                "group_count": len(compact_groups),
             },
             "period": period.as_dict(),
             "sync_vs_measurement_note": (
@@ -616,15 +511,7 @@ def _sleep_section_from_report(
             ),
         },
         "summary_facts": facts,
-        "groups": compact_groups,
-        "claims": dict(report.get("claims") or {}),
-        "exploratory_uncertain_cohorts": sorted(set(exploratory_cohorts)),
         "analytics_snapshot": {
-            "report_contract_version": report.get("contract_version"),
-            "mode": report.get("mode"),
-            "available": bool(report.get("available")),
-            "reason": report.get("reason"),
-            "threshold": dict(report.get("threshold") or {}),
             "baseline_summaries": [dict(item) for item in baseline_summaries],
         },
     }
@@ -921,35 +808,6 @@ def _notable_changes(
                     "contract": WEIGHT_TREND_ALGORITHM,
                 }
             )
-    for group in sleep_section.get("groups") or []:
-        if not isinstance(group, Mapping):
-            continue
-        progress = group.get("progress") or {}
-        if progress.get("exploratory_available"):
-            notes.append(
-                {
-                    "section": "sleep",
-                    "code": "sleep_exploratory_agreement",
-                    "summary": "Exploratory sleep agreement threshold met for a metric group.",
-                    "cohort": group.get("cohort"),
-                    "metric_code": group.get("metric_code"),
-                    "exploratory_label_required": group.get("exploratory_label_required"),
-                    "contract": REPORT_CONTRACT_VERSION,
-                }
-            )
-        if group.get("exploratory_label_required"):
-            notes.append(
-                {
-                    "section": "sleep",
-                    "code": "uncertain_account_cohort",
-                    "summary": (
-                        "Exploratory uncertain account/wearable cohort present; "
-                        "not device agreement and not canonical-eligible."
-                    ),
-                    "cohort": group.get("cohort"),
-                    "contract": REPORT_CONTRACT_VERSION,
-                }
-            )
     for fact in list(sleep_section.get("summary_facts") or []) + list(
         activity_section.get("summary_facts") or []
     ):
@@ -1077,7 +935,7 @@ def build_period_brief_packet(
     *,
     period: PeriodWindow,
     weight_summary: Mapping[str, Any],
-    sleep_report: Mapping[str, Any],
+    sleep_sources: Sequence[Mapping[str, Any]] = (),
     activities: Sequence[Mapping[str, Any]] = (),
     activity_comparison: Mapping[str, Any] | None = None,
     activity_selection_policy: str | None = None,
@@ -1092,9 +950,9 @@ def build_period_brief_packet(
     """Assemble one deterministic period-brief evidence packet from frozen inputs."""
 
     weight_section = _weight_section_from_summary(period=period, summary=weight_summary)
-    sleep_section = _sleep_section_from_report(
+    sleep_section = _sleep_section(
         period=period,
-        report=sleep_report,
+        source_dq=sleep_sources,
         baseline_summaries=sleep_baselines,
         sleep_acquisition_state=sleep_acquisition_state,
     )
@@ -1121,7 +979,6 @@ def build_period_brief_packet(
         "weight_rate_algorithm": WEIGHT_RATE_ALGORITHM,
         "body_composition_algorithm": BODY_COMPOSITION_ALGORITHM,
         "coverage_rule_version": COVERAGE_RULE_VERSION,
-        "sleep_agreement_report": REPORT_CONTRACT_VERSION,
         "garmin_baselines_algorithm": R03_01_ALGORITHM,
         "garmin_baselines_rule_version": R03_01_RULE_VERSION,
         "garmin_activity_comparison_algorithm": R03_02_ALGORITHM,
@@ -1228,11 +1085,20 @@ def render_period_brief_text(packet: Mapping[str, Any]) -> str:
             extra = f" ({reason})" if reason else ""
             lines.append(f"- {fact.get('code')}: {value}{unit_s} [{avail}]{extra}")
         if key == "sleep":
-            for cohort in section.get("exploratory_uncertain_cohorts") or []:
-                lines.append(
-                    f"- exploratory/uncertain cohort in use: {cohort} "
-                    "(not device agreement; not canonical-eligible)"
-                )
+            for source in (section.get("coverage") or {}).get("source_data_quality") or []:
+                sleep = source.get("sleep")
+                if sleep:
+                    value = sleep.get("mean_duration_seconds")
+                    if value is not None:
+                        summary = (
+                            f"{value:g} seconds, {sleep['eligible_nights']} nights, "
+                            f"last {sleep['last_eligible_date']}"
+                        )
+                    elif sleep.get("state") == "no_eligible_values":
+                        summary = "no eligible duration"
+                    else:
+                        summary = "duration undetermined"
+                    lines.append(f"- {source['provider_code']}: {summary} [{sleep.get('state')}]")
         lines.append("")
     lines.append("## notable_changes")
     notes = packet.get("notable_changes") or []

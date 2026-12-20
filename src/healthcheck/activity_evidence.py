@@ -31,7 +31,7 @@ from healthcheck.db.models import ID_LENGTH, GarminSource, GarminSourceRecord
 from healthcheck.db.repositories import restore_stored_utc
 from healthcheck.garmin.analytic_contract import project_analytic_temporal
 from healthcheck.garmin.normalization import GarminTemporalDTO, GarminTemporalPrecision
-from healthcheck.sleep_evidence import CONTEXT, _fields, _project
+from healthcheck.sleep_evidence import CONTEXT, _fields, _project, _validate_calendar_window
 
 PACKAGE_VERSION = "health-chat-activity-evidence-v1"
 PROVENANCE_VERSION = "health-chat-activity-provenance-v1"
@@ -54,12 +54,10 @@ class ActivityEvidenceRequest:
         return self.end_date - timedelta(days=self.days - 1)
 
     def validate(self) -> None:
-        if type(self.end_date) is not date:
-            raise EvidenceError("invalid_calendar_date")
-        if type(self.days) is not int or self.days not in {7, 30}:
-            raise EvidenceError("exact_7_or_30_days_required")
-        if self.end_date == date.max or self.end_date.toordinal() < self.days:
-            raise EvidenceError("range_out_of_bounds")
+        self._validate(assistant_day=False)
+
+    def _validate(self, *, assistant_day: bool) -> None:
+        _validate_calendar_window(self.end_date, self.days, assistant_day=assistant_day)
         if (type(self.garmin_source_id) is not str or not self.garmin_source_id.strip()
                 or len(self.garmin_source_id) > ID_LENGTH):
             raise EvidenceError("explicit_garmin_source_required")
@@ -467,7 +465,8 @@ def _assemble(session, request, profile_kind, clock, local_date):
             "requested_range": window, "effective_range": dict(window), "range_truncated": False,
         },
         "limits": {
-            "allowed_calendar_days": [7, 30], "context_limit": request.context_limit,
+            "allowed_calendar_days": [1] if request.days == 1 else [7, 30],
+            "context_limit": request.context_limit,
             "max_context_rows": MAX_ROWS, "max_output_bytes": MAX_OUTPUT_BYTES,
             "max_sql_steps": MAX_SQL_STEPS, "read_timeout_seconds": READ_TIMEOUT_SECONDS,
             "summary_read": {key: reader_limits[key] for key in (

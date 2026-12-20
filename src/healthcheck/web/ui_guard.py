@@ -11,7 +11,6 @@ from healthcheck.logging import log_event
 
 ALLOWED_UI_HOSTS = frozenset({"127.0.0.1", "localhost"})
 UNSAFE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
-COMPAT_INGEST_PROBE_PATH = "/api/ingest/openscale"
 
 _HOST_FORBIDDEN = "host_forbidden"
 _ORIGIN_FORBIDDEN = "origin_forbidden"
@@ -154,10 +153,6 @@ async def ui_guard_middleware(request: Request, call_next):  # type: ignore[no-u
     method = str(request.scope.get("method", "")).upper()
     if method not in UNSAFE_METHODS:
         return await call_next(request)
-    path = str(request.scope.get("path", ""))
-    if method == "POST" and path == COMPAT_INGEST_PROBE_PATH:
-        return await call_next(request)
-
     if counts.get("origin", 0) != 1:
         return _forbidden(_ORIGIN_FORBIDDEN)
     if counts.get("sec-fetch-site", 0) > 1:

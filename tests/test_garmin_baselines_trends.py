@@ -624,6 +624,35 @@ def test_trailing_spo2_not_substituted_for_daily(baselines_database) -> None:
     assert trailing.points[0].value == 97
 
 
+def test_stress_codes_are_evidence_but_not_readings(baselines_database):
+    _, session, store = baselines_database
+    start = date(2099, 5, 1)
+    for offset, sample in enumerate((-1, 101, 0, 50, 100, None)):
+        day = start + timedelta(days=offset)
+        _persist(session, store, _stress_payload(str(day), sample=sample))
+    session.commit()
+    source = _source_id(session)
+
+    def series(metric, length):
+        return compute_garmin_scalar_series(
+            session, metric_code=metric, start_date=start,
+            end_date=start + timedelta(days=length - 1), garmin_source_id=source,
+        )
+
+    result = series("stress_sample", 6)
+    assert [point.value for point in result.points] == [None, None, 0, 50, 100, None]
+    assert [point.exclusion_reason for point in result.points[:2]] == [
+        "stress_sample_out_of_range", "stress_sample_out_of_range",
+    ]
+    assert result.availability.zero_count == 1
+    assert result.availability.missing_count == 1
+    assert result.baseline.count == 3
+    assert result.baseline.mean == 50
+    assert not series("stress_sample", 2).baseline.available
+    assert series("stress_daily_average", 6).baseline.mean == 25
+    assert {item["selected"]["value"] for item in result.frozen_inputs} >= {-1, 101}
+
+
 def test_selected_point_cap_constant_is_documented_v1_bound() -> None:
     assert MAX_SERIES_SELECTED_POINTS == 2000
     assert MAX_SERIES_SELECTED_POINTS > MAX_SERIES_CALENDAR_DAYS

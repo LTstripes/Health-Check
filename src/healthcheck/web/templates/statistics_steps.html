@@ -9,6 +9,7 @@
     </fieldset>
     <button form="statistics-controls" type="submit">Показать шаги</button>
   </div>
+  {% if compact_steps and shifted_to_yesterday %}<p class="muted">Для обоих источников выбраны только завершённые дни по Москве. Полнота данных зависит от источника.</p>{% endif %}
   <div class="statistics-steps-panels{% if compact_steps %} statistics-steps-panels--compact{% endif %}">
   <div class="statistics-garmin-steps">
   <div class="metric-heading"><h3>Garmin</h3>
@@ -18,7 +19,7 @@
     {% if steps.cells %}
   <div class="table-scroll statistics-steps-table" tabindex="0" role="region" aria-label="Шаги Garmin по завершённым дням">
     <table>
-      <caption>{{ steps.start_date|owner_date }} — {{ steps.end_date|owner_date }}. Сегодняшний и будущие дни исключены.</caption>
+      <caption>{{ steps.start_date|owner_date }} — {{ steps.cells[-1].calendar_date|owner_date }}. Сегодняшний и будущие дни исключены.</caption>
       <thead><tr><th scope="col">День</th><th scope="col">Шаги Garmin</th><th scope="col">Состояние и происхождение</th></tr></thead>
       <tbody>
         {% for cell in steps.cells %}
@@ -65,6 +66,7 @@
     {% include "statistics_steps_all_time.html" %}
   {% else %}
   {% if garmin_steps_view and garmin_steps_view.assessed %}<p>{{ value_meta(garmin_steps_view.provider, garmin_steps_view.start|owner_date ~ " — " ~ garmin_steps_view.end|owner_date, garmin_steps_view.count, garmin_steps_view.days) }}</p>{% endif %}
+  {% if compact_steps and garmin_steps_view.assessed and steps.cells and steps.cells[-1].calendar_date < steps.end_date %}<p class="muted">Последний завершённый день по Москве — {{ steps.cells[-1].calendar_date|owner_date }}. Покрытие указано за весь выбранный период.</p>{% endif %}
   {% if compact_steps %}{% with view=garmin_steps_view %}{% include "statistics_steps_chart.html" %}{% endwith %}{% endif %}
   {% if steps.reason in ['source_selection_required', 'source_not_evidenced', 'source_not_found'] %}
   <p data-steps-selection="required">{% if steps.source_choices %}Выбери источник Garmin для шагов.{% else %}Нет подтверждённого источника Garmin за выбранный период.{% endif %}</p>

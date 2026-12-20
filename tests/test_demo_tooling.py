@@ -10,11 +10,7 @@ import pytest
 from sqlalchemy import func, select
 
 from healthcheck.analytics.period_summary import SLEEP_CODE, PeriodSummaryService
-from healthcheck.analytics.sleep_pairing import (
-    FAMILY_PAIR,
-    SleepPairingQuery,
-    read_persisted_sleep_pairing,
-)
+from healthcheck.analytics.sleep_source_view import read_source_sleep_range
 from healthcheck.config import Settings
 from healthcheck.context import ContextService
 from healthcheck.db.engine import create_sqlite_engine, migrate_database, session_scope
@@ -271,13 +267,20 @@ def test_seed_demo_keeps_missing_and_partial_days_honest(tmp_path: Path) -> None
                 GoogleRecordMetric.metric_code == "sleep_metadata_main_sleep",
             )) == 0
 
-            pairing = read_persisted_sleep_pairing(
-                session, SleepPairingQuery(cohort=FAMILY_PAIR)
-            )
-            assert len(pairing.pairs) == 19
-            assert any(pair.google_manually_edited is True for pair in pairing.pairs)
-            reasons = {exclusion.reason for exclusion in pairing.exclusions}
-            assert {"missing_garmin_main", "missing_google_main", "google_nap_only"} <= reasons
+            for provider in ("garmin", "google"):
+                sleep = read_source_sleep_range(
+                    session, provider=provider, wake_date=DEMO_ANCHOR_DATE, days=30,
+                )
+                assert sleep["observed_dates"] and sleep["missing_dates"]
+                points = sleep["series"][0]["points"]
+                eligible = [point for point in points if point["state"] == "value"]
+                assert len(eligible) == (25 if provider == "garmin" else 23)
+                if provider == "google":
+                    assert any(point["reason"] == "google_nap_only" for point in points)
+            assert session.scalar(select(func.count()).select_from(GoogleRecordMetric).where(
+                GoogleRecordMetric.metric_code == "sleep_metadata_manually_edited",
+                GoogleRecordMetric.value_text == "true",
+            )) > 0
 
             for days, expected_sessions, expected_missing in ((7, 2, 1), (30, 6, 5)):
                 packet = PeriodSummaryService(session).build(
@@ -578,7 +581,7 @@ def test_seed_demo_reset_refuses_foreign_marker(tmp_path: Path) -> None:
     assert database.read_bytes() == saved_database
 
 
-def test_smoke_reports_pass_skip_and_never_prints_response_body(
+def test_smoke_checks_retired_route_and_never_prints_response_body(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     secret = b"Bearer private-token; 80.00 kg"
@@ -608,41 +611,14 @@ def test_smoke_reports_pass_skip_and_never_prints_response_body(
 
     assert smoke_exit_code(results) == 0
     assert "OVERALL PASS" in rendered
-    assert "SKIP /ingest/healthz" in rendered
+    assert "PASS /api/ingest/openscale" in rendered
+    assert "SKIP" not in rendered
     assert "private-token" not in rendered
     assert "80.00" not in rendered
 
-
-def test_smoke_checks_ingest_liveness_and_route_isolation(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    responses = {
-        ("http://ui/healthz", "GET"): _HttpResult(
-            200, "application/json", b'{"status":"ok","service":"loopback-ui"}'
-        ),
-        ("http://ui/", "GET"): _HttpResult(200, "text/html", b"synthetic dashboard"),
-        ("http://ui/api/weight/series", "GET"): _HttpResult(
-            200, "application/json", b'{"raw_points":[],"composition_by_group":{}}'
-        ),
-        ("http://ui/api/weight/summary", "GET"): _HttpResult(
-            200, "application/json", b'{"trend":{},"latest_composition":{},"coverage":null}'
-        ),
-        ("http://ui/api/ingest/openscale", "POST"): _HttpResult(404, "", b""),
-        ("http://ingest/healthz", "GET"): _HttpResult(
-            200, "application/json", b'{"status":"ok","service":"ingest"}'
-        ),
-        ("http://ingest/", "GET"): _HttpResult(404, "", b""),
-        ("http://ingest/api/weight/series", "GET"): _HttpResult(404, "", b""),
-        ("http://ingest/static/dashboard.js", "GET"): _HttpResult(404, "", b""),
-    }
-
-    def fake_request(url: str, *, method: str = "GET", timeout: float) -> _HttpResult:
-        del timeout
-        return responses[(url, method)]
-
-    monkeypatch.setattr("healthcheck.uat._request", fake_request)
-    results = run_smoke(ui_url="http://ui", ingest_url="http://ingest")
-
-    assert smoke_exit_code(results) == 0
-    assert all(result.status == "PASS" for result in results)
-    assert "/ingest/healthz" in format_smoke_results(results)
+    # An auth failure or guard rejection is no proof that the route was removed.
+    for status in (200, 401, 403, 405, 503):
+        responses[("http://ui/api/ingest/openscale", "POST")] = _HttpResult(status, "", b"")
+        results = run_smoke(ui_url="http://ui")
+        assert smoke_exit_code(results) == 1
+        assert "FAIL /api/ingest/openscale" in format_smoke_results(results)

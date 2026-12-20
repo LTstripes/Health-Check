@@ -124,7 +124,7 @@ def test_period_brief_page_defaults_to_bounded_local_period_and_exposes_nav(
     assert "sleep_agreement_mode" not in primary
     assert "activity_comparison_state" not in primary
     assert "weight_rate_kg_per_week" not in page.text
-    assert page.context["packet"]["contract_version"] == "period-brief-v2"
+    assert page.context["packet"]["contract_version"] == "period-brief-v3"
     assert "Traceback" not in page.text
     assert "SELECT " not in page.text
     assert "password" not in page.text.lower()
@@ -282,25 +282,10 @@ def test_393_existing_rhr_card_uses_real_period_reader_and_keeps_period_packet(
         engine.dispose()
 
 
-def test_period_brief_sleep_warning_is_collapsed_to_one_notice():
-    from healthcheck.web.pages import _brief_sleep_uncertainty
-
-    groups = [
-        {"exploratory_label_required": True, "metric_code": "duration"},
-        {"exploratory_label_required": True, "metric_code": "score"},
-    ]
-    notice = _brief_sleep_uncertainty(groups)
-    assert notice is not None
-    assert "не сравнение Garmin и Fitbit/устройств" in notice
-    assert _brief_sleep_uncertainty([{"exploratory_label_required": False}]) is None
-
-
 def test_period_brief_notable_changes_are_deduplicated_and_prioritized():
     from healthcheck.web.pages import _brief_notable_changes
 
     notes = [
-        {"section": "sleep", "code": "uncertain_account_cohort", "cohort": "account"},
-        {"section": "sleep", "code": "uncertain_account_cohort", "cohort": "account"},
         {"section": "weight", "code": "weight_rate", "value": 0},
         {"section": "weight", "code": "weight_trend"},
         {"section": "activity", "code": "activity_comparison"},
@@ -328,26 +313,6 @@ def test_period_brief_rendered_summary_deduplicates_warning_and_notables(tmp_pat
         "weight": {"state": "present", "summary_facts": [], "display_points": []},
         "sleep": {
             "state": "present",
-            "groups": [
-                {
-                    "cohort_label": (
-                        "Uncertain Garmin account / Google source or family observations"
-                    ),
-                    "exploratory_label_required": True,
-                    "n": 3,
-                    "paired_nights": 3,
-                    "statistics_available": False,
-                },
-                {
-                    "cohort_label": (
-                        "Uncertain Garmin account / Google source or family observations"
-                    ),
-                    "exploratory_label_required": True,
-                    "n": 3,
-                    "paired_nights": 3,
-                    "statistics_available": False,
-                },
-            ],
             "summary_facts": [],
             "coverage": {"source_data_quality": []},
         },
@@ -365,8 +330,6 @@ def test_period_brief_rendered_summary_deduplicates_warning_and_notables(tmp_pat
         "period": {"start_date": "2099-01-01", "end_date": "2099-01-02", "calendar_days": 2},
         "sections": sections,
         "notable_changes": [
-            {"section": "sleep", "code": "uncertain_account_cohort"},
-            {"section": "sleep", "code": "uncertain_account_cohort"},
             {"section": "baselines", "code": "personal_baseline_deviation"},
         ],
         "owner_actions": [],
@@ -374,8 +337,8 @@ def test_period_brief_rendered_summary_deduplicates_warning_and_notables(tmp_pat
     }
     packet = {
         **display,
-        "contract_version": "period-brief-v2",
-        "algorithm": "period_brief_assemble_v2",
+        "contract_version": "period-brief-v3",
+        "algorithm": "period_brief_assemble_v3",
         "result_hash": "synthetic-result-hash",
         "contracts_referenced": {},
     }
@@ -469,44 +432,6 @@ def _stage3_result():
     """Private-safe presentation fixture; all rows remain separate packet observations."""
     from copy import deepcopy
 
-    uncertain = "Uncertain Garmin account / Google source or family observations"
-    groups = []
-    for code, variant, bias, mae, n in [
-        ("sleep_duration_asleep_seconds", "STAGES", -120, 180, 7),
-        ("sleep_duration_asleep_seconds", "CLASSIC", 0, 90, 8),
-        ("sleep_stage_deep_seconds", "STAGES", 30, 50, 9),
-        ("resting_heart_rate_bpm", "DAILY", -2, 3, 10),
-        ("spo2_daily_average_pct", "DAILY", 0.5, 1.5, 11),
-        ("future_metric", "NEW", 999, 999, None),
-    ]:
-        groups.append(
-            {
-                "run_id": f"synthetic-run-{len(groups)}",
-                "cohort_label": uncertain,
-                "cohort": "account_wearables_sleep_observations_v1",
-                "metric_code": code,
-                "variant": variant,
-                "exploratory_label_required": True,
-                "n": n,
-                "paired_nights": 12,
-                "statistics_available": True,
-                "bias": bias,
-                "mae": mae,
-                "accepted_statistics_n": n,
-                "progress": {"gate": {"reason_codes": ["uncertain_attribution"]}},
-            }
-        )
-    groups.append(
-        {
-            **groups[0],
-            "run_id": "synthetic-missing",
-            "n": 3,
-            "statistics_available": False,
-            "bias": None,
-            "mae": None,
-            "accepted_statistics_n": None,
-        }
-    )
     actions = [{"code": "confirm_pending_imports", "pending_candidate_count": 2}]
     for scope, reason, state in [
         ("garmin:sleep", "refresh_overdue", "stale"),
@@ -550,10 +475,11 @@ def _stage3_result():
         },
         "sleep": {
             "state": "present",
-            "groups": groups,
-            "summary_facts": [
-                {"code": "sleep_agreement_mode", "value": "published", "availability": "present"},
-            ],
+            "summary_facts": [],
+            "coverage": {"source_data_quality": [
+                {"provider_code": "garmin_connect", "sleep": {"eligible_nights": 7}},
+                {"provider_code": "google_health", "sleep": {"eligible_nights": 3}},
+            ]},
         },
         "activity": {
             "state": "confirmed_empty",
@@ -581,8 +507,8 @@ def _stage3_result():
         "sections": sections,
         "notable_changes": [],
         "owner_actions": actions,
-        "contract_version": "period-brief-v2",
-        "algorithm": "period_brief_assemble_v2",
+        "contract_version": "period-brief-v3",
+        "algorithm": "period_brief_assemble_v3",
         "result_hash": "synthetic-result-hash",
         "contracts_referenced": {},
     }
@@ -623,7 +549,8 @@ def test_stage3_owner_presentation_keeps_packet_and_all_distinct_sleep_rows(tmp_
     assert result == before
     assert page.context["packet"] == before["packet"]
     assert page.context["brief"] == before["display"]
-    assert len(page.context["brief"]["sections"]["sleep"]["groups"]) == 7
+    sources = page.context["brief"]["sections"]["sleep"]["coverage"]["source_data_quality"]
+    assert [row["sleep"]["eligible_nights"] for row in sources] == [7, 3]
     assert 'class="brief-comparison"' not in page.text
     assert 'brief-provenance' not in page.text and 'brief-sleep' not in page.text
     assert 'synthetic-result-hash' not in page.text
@@ -649,27 +576,12 @@ def test_stage3_actions_group_same_work_but_keep_provider_and_distinct_remediati
     assert all(row["link"].startswith("/imports") for row in rows)
 
 
-def test_stage3_sleep_units_match_frozen_definitions_and_no_pooling():
-    from healthcheck.analytics.sleep_metrics import get_sleep_metric_definition
-    from healthcheck.web.pages import _brief_sleep_groups
-
-    groups = _stage3_result()["packet"]["sections"]["sleep"]["groups"]
-    rows = [row for bucket in _brief_sleep_groups(groups) for row in bucket["rows"]]
-    assert len(rows) == len(groups)
-    for group in groups:
-        assert sum(row["group"] is group for row in rows) == 1
-    for row in rows:
-        code = row["group"]["metric_code"]
-        assert row["unit"] == (
-            None if code == "future_metric" else get_sleep_metric_definition(code).difference_unit
-        )
-
-
 def test_stage3_source_choice_opens_only_when_needed_and_escapes_untrusted_text(
     tmp_path, monkeypatch
 ):
     result = _stage3_result()
-    result["packet"]["sections"]["sleep"]["groups"][0]["run_id"] = "<img src=x onerror=alert(1)>"
+    source = result["packet"]["sections"]["sleep"]["coverage"]["source_data_quality"][0]
+    source["provider_code"] = "<img src=x onerror=alert(1)>"
     selection = {
         "status": "require_selection",
         "selected_source_id": None,
@@ -715,9 +627,6 @@ def test_stage3_notable_comparisons_identify_metric_and_use_exact_fact_unit():
     assert _brief_owner_note(note) == "Длительность сна: отклонение от личной базовой линии."
     assert _brief_note_value(note, brief) == "5 ч 00 мин"
     assert "единицы доступны" in _brief_note_value(note, {"sections": {}})
-    assert _brief_owner_note(
-        {"code": "sleep_exploratory_agreement", "metric_code": "sleep_stage_deep_seconds"}
-    ).startswith("Глубокий сон:")
     assert _brief_note_value({"value": None}, brief) == ""
 
 

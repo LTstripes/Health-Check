@@ -21,9 +21,6 @@ from alembic import command
 from fastapi.testclient import TestClient
 from sqlalchemy import event, func, insert, select
 
-from healthcheck.analytics.sleep_agreement import PersistedSleepAgreementService
-from healthcheck.analytics.sleep_metrics import read_persisted_sleep_metric_projection
-from healthcheck.analytics.sleep_pairing import SleepPairingQuery
 from healthcheck.config import Settings
 from healthcheck.db.engine import (
     _alembic_config,
@@ -31,7 +28,7 @@ from healthcheck.db.engine import (
     create_sqlite_engine,
     migrate_database,
 )
-from healthcheck.db.models import AgreementMetricResult, GoogleSourceRecord
+from healthcheck.db.models import GoogleSourceRecord
 from healthcheck.demo import seed_demo
 from healthcheck.runtime import resolve_runtime_paths
 from healthcheck.web.ui_app import create_ui_app
@@ -39,7 +36,7 @@ from healthcheck.web.ui_app import create_ui_app
 
 def build_large(settings):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
-    from test_sleep_account_cohort import COHORT, _garmin, _google
+    from test_sleep_account_cohort import _garmin, _google
 
     seed_demo(settings)
     paths = resolve_runtime_paths(settings)
@@ -49,15 +46,6 @@ def build_large(settings):
             day = date(2025, 1, 1) + timedelta(days=offset)
             _garmin(session, paths, day)
             _google(session, paths, day)
-        session.commit()
-        projection = read_persisted_sleep_metric_projection(
-            session, SleepPairingQuery(cohort=COHORT,
-                                      start_date=date(2025, 1, 1),
-                                      end_date=date(2025, 10, 27)),
-        )
-        PersistedSleepAgreementService(session).persist(
-            projection, scope_key="synthetic:572:large",
-        )
         session.commit()
         template = session.scalar(select(GoogleSourceRecord))
         common = dict(
@@ -76,8 +64,8 @@ def build_large(settings):
                                  source_timestamp_utc=stamp, source_local_date=stamp.date()))
             session.execute(insert(GoogleSourceRecord), rows)
         session.commit()
-        print("large metrics:", session.scalar(select(func.count()).select_from(
-            AgreementMetricResult)), flush=True)
+        print("Google records:", session.scalar(select(func.count()).select_from(
+            GoogleSourceRecord)), flush=True)
     engine.dispose()
 
 
@@ -108,9 +96,6 @@ def measure(settings, *, baseline=False):
             reference = runpy.run_path(str(
                 Path(__file__).with_name("google_freshness_read_reference.py")
             ))["_evidence_query"]
-            stack.enter_context(patch(
-                "healthcheck.db.repositories.validated_runs", return_value=None,
-            ))
             stack.enter_context(patch(
                 "healthcheck.source_freshness_read._evidence_query", reference,
             ))

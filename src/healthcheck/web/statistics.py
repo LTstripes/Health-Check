@@ -38,6 +38,7 @@ from healthcheck.web.owner_presentation import (
 )
 from healthcheck.web.pages import _persist_error, render_error
 from healthcheck.web.read_snapshot import ensure_read_snapshot
+from healthcheck.web.saved_patterns import saved_patterns
 from healthcheck.web.sleep_view import source_sleep_label
 from healthcheck.web.steps_presentation import (
     garmin_steps_view,
@@ -121,6 +122,28 @@ def statistics_energy_chart(energy: dict | None) -> dict | None:
     }
 
 
+@router.get("/statistics/patterns")
+def patterns_page(request: Request):
+    if getattr(request.state, "home_server", False):
+        raise HTTPException(status_code=404)
+    dates = request.query_params.getlist("through")
+    try:
+        through = date.fromisoformat(dates[0]) if dates else None
+        if dates and dates != [str(through)]:
+            raise ValueError
+    except ValueError:
+        report = {"state": "invalid", "dates": []}
+    else:
+        report = saved_patterns(request.app.state.settings.data_dir, through)
+    return templates.TemplateResponse(
+        request=request,
+        name="patterns.html",
+        context={"page": "statistics", "report": report},
+        headers={"Cache-Control": "private, no-store"},
+        status_code={"invalid": 400, "missing": 404, "unavailable": 503}.get(report["state"], 200),
+    )
+
+
 @router.get("/statistics")
 def statistics(
     request: Request,
@@ -169,10 +192,12 @@ def statistics(
             steps_now = steps_evaluation_instant()
             steps_start = date.fromisoformat(packet["requested_window"]["start_date"])
             steps_end = date.fromisoformat(packet["requested_window"]["end_date"])
-            # Default rolling Steps windows end yesterday in the explicit Owner
-            # display zone. Explicit historical windows and other aggregates stay exact.
+            # Steps, energy and intensity share the rolling window. Its dates
+            # can differ from the period for sleep and training.
+            shifted_to_yesterday = False
             if end_date is None and selected_period in {"7", "30", "trailing365"}:
                 steps_end = steps_now.astimezone(ZoneInfo(DISPLAY_ZONE)).date() - timedelta(days=1)
+                shifted_to_yesterday = steps_end != evaluated_date
                 length = 365 if selected_period == "trailing365" else int(selected_period)
                 steps_start = steps_end - timedelta(days=length - 1)
             google_steps = None
@@ -225,6 +250,7 @@ def statistics(
             "packet": packet,
             "cycling_cell": cycling_cell,
             "steps": steps,
+            "shifted_to_yesterday": shifted_to_yesterday,
             "energy": energy,
             "energy_chart": statistics_energy_chart(energy),
             "intensity": intensity,
