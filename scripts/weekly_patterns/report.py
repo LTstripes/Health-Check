@@ -340,12 +340,22 @@ def replace_block(current, report, end):
 
 def render(history, end):
     days = {k: v for k, v in history.days.items() if v and k <= str(end)}
-    if not any(
-        any(key in row for key in ("hrv", "steps", "sleep", "gsleep", "ghrv"))
-        for row in days.values()
-    ):
+    specs = [
+        ("sleep", "Garmin · сон", duration),
+        ("bed", "Garmin · засыпание", hm),
+        ("hrv", "Garmin · ночной HRV, мс", fmt),
+        ("rest", "Garmin · пульс покоя, уд/мин", fmt),
+        ("wake", "Garmin · заряд утром", fmt),
+        ("steps", "Garmin · шаги", lambda v: fmt(v, 0)),
+        ("vig", "Garmin · высокая интенсивность, мин", fmt),
+        ("kcal", "Garmin · активные ккал", fmt),
+        ("ghrv", "Google · HRV, мс", fmt),
+        ("gsleep", "Google · основной сон", duration),
+    ]
+    reportable = {key for key, _, _ in specs}
+    last = max((d for d, v in days.items() if reportable.intersection(v)), default=None)
+    if last is None:
         raise ValueError("no reportable measurements")
-    last = max(k for k, v in days.items() if v.keys() & {"sleep", "steps", "hrv", "gsleep", "ghrv"})
     days.setdefault(str(end), {})
     data = Data(days)
     lines = [
@@ -360,18 +370,7 @@ def render(history, end):
     rows = []
     gaps = []
     windows = [(0, 1), (0, 7), (7, 7), (7, 28), (7, 90)]
-    for k, label, convert in [
-        ("sleep", "Garmin · сон", duration),
-        ("bed", "Garmin · засыпание", hm),
-        ("hrv", "Garmin · ночной HRV, мс", fmt),
-        ("rest", "Garmin · пульс покоя, уд/мин", fmt),
-        ("wake", "Garmin · заряд утром", fmt),
-        ("steps", "Garmin · шаги", lambda v: fmt(v, 0)),
-        ("vig", "Garmin · высокая интенсивность, мин", fmt),
-        ("kcal", "Garmin · активные ккал", fmt),
-        ("ghrv", "Google · HRV, мс", fmt),
-        ("gsleep", "Google · основной сон", duration),
-    ]:
+    for k, label, convert in specs:
         available = [d for d, v in days.items() if k in v]
         last = dt(date.fromisoformat(max(available))) if available else "нет"
         cells = []
@@ -400,6 +399,8 @@ def render(history, end):
         "## Вся доступная история",
         f"{dt(data.dates[0])} – {dt(end)}. Дни без измерений не заменены нулями.",
     ]
+    if not history.exercise_complete:
+        lines.append("Проверка занятий Google пропущена из-за неполного чтения.")
     context(data, lines)
     compare(data, lines)
     contrasts(data, lines)

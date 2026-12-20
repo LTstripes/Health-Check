@@ -294,3 +294,23 @@ def test_completed_only_no_projection_correction_and_optional_wake(bound, profil
 
     assert inspect(0, False) == 42
     assert inspect(2, True) == 35
+
+
+def test_daily_read_limit_is_unknown_and_ineligible_is_not_a_value(bound):
+    from healthcheck.assistant_daily import daily_series
+
+    result = runner.read_assistant_period(
+        binding=bound, request={"end_date": str(DAY), "days": 1}, evaluated_at_utc=MIDNIGHT)
+    packet = json.loads(result.packet_json)
+    sections = packet["sections"]
+    for provider in sections["sleep"]["providers"].values():
+        provider["source_range"] = {"state": "read_limit_exceeded", "series": []}
+    sections["hrv"] = {"providers": {"google": {
+        "metric_code": "daily_hrv_average_ms", "unit": "ms",
+        "points": [{"source_local_date": str(DAY), "eligible": False, "state": "value",
+                    "value": None, "exclusion_basis": "wrong_unit"}]}}}
+    for item in daily_series(packet)["series"]:
+        if item["metric"] == "sleep_duration_asleep":
+            assert item["days_with_value"] is None and item["states"] == ["read_limit_exceeded"]
+        if item["metric"] == "daily_hrv_average_ms":
+            assert item["days_with_value"] == 0 and item["states"] == ["wrong_unit"]

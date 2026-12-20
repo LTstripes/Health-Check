@@ -1664,8 +1664,10 @@ Use the development environment with the locked NumPy dependency. The runtime an
 existing scheduled publisher do not depend on this script. On a trusted local computer run
 `uv run --locked python -m scripts.weekly_patterns --profile <profile> --garmin-source <id>`.
 It reads one saved SQLite snapshot, ending yesterday in Moscow, and emits one validated
-UTF-8 report on stdout. Keep stdout private. The selected Garmin account and the profile's
-current Google list records are used. Google main sleep must be unique by wake date.
+UTF-8 report on stdout. Keep stdout private. Use exact source IDs for the optional Google streams
+via --google-sleep-source, --google-hrv-source and --google-exercise-source.
+Unselected streams remain unavailable. The comparison covers the Garmin history or the last
+97 days if longer. Google main sleep must be unique by wake date.
 Activity and sleep remain dated in the source calendar. Completed totals require proof.
 Acquisition gaps are unknown. Missing fields and conflicts exclude individual observations.
 The report shows median coverage and separates level correlation from consecutive changes.

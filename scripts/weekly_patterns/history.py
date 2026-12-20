@@ -2,6 +2,7 @@
 
 import json
 from collections import defaultdict
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from hashlib import sha256
 from math import isfinite
@@ -9,11 +10,15 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy import text
 
+from healthcheck.analytics.activity_period_sessions import SPORTS
+from healthcheck.analytics.sleep_source_view import read_source_sleep_range
 from healthcheck.chat_evidence import _read_session
 from healthcheck.garmin.completed_steps_read import read_completed_steps_all_time
 from healthcheck.garmin.daily_fields import SavedDailyFields
 from healthcheck.garmin.observed_steps import _reject_constant, _unique_object
 from healthcheck.garmin.storage import ContentAddressedGarminPayloadStore
+from healthcheck.google.daily_vitals import DailyVitalsReadCapError, read_google_daily_vitals
+from healthcheck.google.exercise_read import read_saved_exercise
 
 
 def number(value):
@@ -24,6 +29,7 @@ class History:
     def __init__(self):
         self.days = defaultdict(dict)
         self.exclusions = {}
+        self.exercise_complete = True
 
     def exclude(self, day, key, reason):
         self.days[day].pop(key, None)
@@ -134,6 +140,11 @@ def sleep(history, day, obj, metrics):
         history.put(day, "up", (end - zero).total_seconds() / 3600)
 
 
+def sports_present(sports):
+    types = {s for s,_ in sports}
+    return bool(types & SPORTS["tennis"]), bool(types & SPORTS["cycling"])
+
+
 def garmin_rows(session, store, root, history, source, end):
     rows = session.execute(
         text("""
@@ -205,52 +216,96 @@ def garmin_rows(session, store, root, history, source, end):
         sports = [s for s in activities[day].values() if s[0] not in ("walking", "breathwork")]
         history.put(day, "sport", int(bool(sports)))
         if sports:
-            history.put(day, "tennis", int(any(s == "tennis_v2" for s, _ in sports)))
-            history.put(day, "bike", int(any("cycling" in s for s, _ in sports)))
+            tennis,cycling = sports_present(sports)
+            history.put(day, "tennis", int(tennis))
+            history.put(day, "bike", int(cycling))
             if all(number(load) for _, load in sports):
                 history.put(day, "load", sum(load for _, load in sports))
     history.resolve_nights()
 
 
-def google_rows(session, history, end):
-    rows = session.execute(
-        text("""
-    select s.id,s.stream_code kind,s.source_local_date d,gs.wake_date,s.record_status,
-        m.metric_code,m.value_number,m.value_text
-    from google_source_records s left join google_sleep_records gs on gs.record_id=s.id
-    left join google_record_metrics m on m.record_id=s.id and m.state='value'
-    where s.projection_status='current' and s.query_mode='list'
-      and s.stream_code in ('daily_hrv','sleep','exercise')
-      and coalesce(gs.wake_date,s.source_local_date)<=:end
-    order by s.id"""),
-        dict(end=str(end)),
-    ).mappings()
-    from itertools import groupby
-
-    for _, group in groupby(rows, key=lambda row: row["id"]):
-        entries = list(group)
-        r = entries[0]
-        if r["record_status"] not in ("ok", "partial"):
-            continue
-        day = r["d"]
-        values = {
-            m["metric_code"]: m["value_number"]
-            if m["value_number"] is not None
-            else m["value_text"]
-            for m in entries
-        }
-        if r["kind"] == "sleep":
-            day = r["wake_date"]
-            if day and values.get("sleep_metadata_main_sleep") == "true":
-                minutes = values.get("sleep_summary_minutes_asleep")
-                history.put(day, "gsleep", minutes / 60 if number(minutes) else None)
-        elif r["kind"] == "daily_hrv":
-            history.put(day, "ghrv", values.get("daily_hrv_average_ms"))
-        elif values.get("exercise_type") not in (None, "WALKING"):
-            history.days[day]["google_sport"] = 1
+@dataclass(frozen=True)
+class GoogleSources:
+    sleep: str | None = None
+    hrv: str | None = None
+    exercise: str | None = None
 
 
-def read(profile, source, clock):
+def google_rows(session, history, end, sources):
+    """Exact per-stream identities only. No fallback across accounts or windows."""
+    start = min(
+        (date.fromisoformat(day) for day, row in history.days.items() if row),
+        default=end - timedelta(days=96),
+    )
+    start = min(start, end - timedelta(days=96))
+    for key, source in (("gsleep", sources.sleep), ("ghrv", sources.hrv)):
+        if not source:
+            for i in range(97):
+                history.exclude(str(end - timedelta(days=i)), key, "не выбран источник")
+    stop = end
+    while stop >= start:
+        first = stop - timedelta(days=29)
+        if sources.sleep:
+            result = read_source_sleep_range(
+                session, provider="google", wake_date=stop, days=30, source_id=sources.sleep
+            )
+            if result["state"] == "read_limit_exceeded":
+                for i in range(30):
+                    history.exclude(str(stop - timedelta(days=i)), "gsleep", "лимит чтения")
+            for series in result["series"]:
+                for point in series["points"]:
+                    day = str(point["wake_date"])
+                    if day < str(start) or point["state"] == "no_records":
+                        continue
+                    if (
+                        point["state"] == "value"
+                        and not point["role_uncertain"]
+                        and number(point["value"])
+                    ):
+                        history.put(day, "gsleep", point["value"] / 3600)
+                    elif point["record_id"] or point["candidate_record_ids"]:
+                        history.exclude(day, "gsleep", "нет подтверждённого основного сна")
+        if sources.exercise:
+            exercise = read_saved_exercise(
+                session, source_id=sources.exercise, start_date=max(first, start), end_date=stop
+            )
+            if not exercise["search_complete"]:
+                history.exercise_complete = False
+            for item in exercise["sessions"] if exercise["search_complete"] else []:
+                if item["type"] not in (None, "WALKING") and item["start_local"]:
+                    day = str(item["start_local"])[:10]
+                    history.days[day]["google_sport"] = 1
+        stop = first - timedelta(days=1)
+    if not history.exercise_complete:
+        for row in history.days.values():
+            row.pop("google_sport", None)
+    stop = end
+    while sources.hrv and stop >= start:
+        first = max(start, stop - timedelta(days=399))
+        try:
+            vital = read_google_daily_vitals(
+                session,
+                metric_code="daily_hrv_average_ms",
+                source_id=sources.hrv,
+                start_date=first,
+                end_date=stop,
+                max_records=2000,
+            ).as_dict()
+        except DailyVitalsReadCapError:
+            for i in range((stop - first).days + 1):
+                history.exclude(str(stop - timedelta(days=i)), "ghrv", "лимит чтения")
+        else:
+            for series in vital["sources"]:
+                for point in series["points"]:
+                    day = point["source_local_date"]
+                    if point["eligible"]:
+                        history.put(day, "ghrv", point["value"])
+                    else:
+                        history.exclude(day, "ghrv", "значение исключено")
+        stop = first - timedelta(days=1)
+
+
+def read(profile, source, clock, *, google=GoogleSources()):
     if not source or clock.utcoffset() is None:
         raise ValueError("exact Garmin source and aware clock required")
     end = clock.astimezone(ZoneInfo("Europe/Moscow")).date() - timedelta(days=1)
@@ -260,5 +315,5 @@ def read(profile, source, clock):
     with _read_session(profile) as session:
         daily_totals(session, store, history, source, clock, end)
         garmin_rows(session, store, root, history, source, end)
-        google_rows(session, history, end)
+        google_rows(session, history, end, google)
     return end, history

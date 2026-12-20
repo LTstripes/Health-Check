@@ -108,3 +108,46 @@ def test_read_only_week_with_post_boundary_original_and_missing_google_fields(pr
     assert h.days[str(DAY)]["vig"] == 15
     assert "ghrv" not in h.days[str(DAY)]
     assert parse_report(render(h, end), end)
+
+
+def test_each_available_series_can_stand_alone_and_zero_is_real():
+    h = History()
+    h.put(str(END), "wake", 0)
+    s = render(h, END).decode()
+    assert "Есть данные за вчера." in s and "0,0 (1/1)" in s
+
+
+def test_sports_exact_membership_and_simultaneous_types():
+    from scripts.weekly_patterns.history import sports_present
+
+    assert sports_present([("tennis", 1), ("cycling", 1)]) == (True, True)
+    assert sports_present([("tennis_v2", 1), ("indoor_cycling", 1)]) == (True, False)
+
+
+def test_distinct_google_accounts_and_untrusted_nap(profile):
+    from scripts.weekly_patterns.history import GoogleSources, google_rows
+    from sqlalchemy import select
+
+    from healthcheck.db.engine import session_scope
+    from healthcheck.db.models import GoogleRecordMetric
+    from test_combined_evidence import _seed_vital
+    from test_sleep_evidence import DAY
+
+    selected = _seed_vital(profile, "google", "hrv", account="first", value=52)
+    other = _seed_vital(
+        profile, "google", "hrv", day=DAY - timedelta(days=1), account="other", value=44
+    )
+    assert selected != other
+    with session_scope(profile[1]) as session:
+        nap = session.scalar(
+            select(GoogleRecordMetric).where(GoogleRecordMetric.metric_code == "sleep_metadata_nap")
+        )
+        nap.value_text = "true"
+        nap.state = "value"
+        session.flush()
+        h = History()
+        google_rows(
+            session, h, DAY, GoogleSources(sleep=profile[2].sleep_google_source_id, hrv=selected)
+        )
+        assert h.days[str(DAY)]["ghrv"] == 52 and "gsleep" not in h.days[str(DAY)]
+        assert not any("ghrv" in v for d, v in h.days.items() if d != str(DAY))

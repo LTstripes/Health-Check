@@ -5,7 +5,7 @@ import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
-from .history import read
+from .history import GoogleSources, read
 from .report import render
 
 
@@ -13,8 +13,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--profile", type=Path, required=True)
     parser.add_argument("--garmin-source", required=True)
+    parser.add_argument("--google-sleep-source")
+    parser.add_argument("--google-hrv-source")
+    parser.add_argument("--google-exercise-source")
     args = parser.parse_args()
-    end, history = read(args.profile.resolve(strict=True), args.garmin_source, datetime.now(UTC))
+    google = GoogleSources(
+        args.google_sleep_source, args.google_hrv_source, args.google_exercise_source
+    )
+    end, history = read(
+        args.profile.resolve(strict=True), args.garmin_source, datetime.now(UTC), google=google
+    )
     sys.stdout.buffer.write(render(history, end))
 
 
