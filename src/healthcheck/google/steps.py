@@ -129,6 +129,11 @@ def validate_context(context: object) -> StepsPlan:
 
 def replay_context(diagnostics_json: str | None) -> dict:
     """Acquired observations cannot fall back to the offline-only contract."""
+    return extract_context(diagnostics_json, validate_context)
+
+
+def extract_context(diagnostics_json, validate) -> dict:
+    """Require exactly one acquisition context matching the observation's contract."""
     try:
         values = json.loads(diagnostics_json or "null", object_pairs_hook=_unique_keys)
         if not isinstance(values, list) or any(not isinstance(v, dict) for v in values):
@@ -136,7 +141,7 @@ def replay_context(diagnostics_json: str | None) -> dict:
         contexts = [value for value in values if value.get("code") == CONTEXT_CODE]
         if len(contexts) != 1:
             raise ValueError("Steps acquisition context missing or duplicate")
-        validate_context(contexts[0])
+        validate(contexts[0])
         return contexts[0]
     except (ValueError, TypeError) as exc:
         raise ValueError("Steps acquisition replay requires valid immutable context") from exc

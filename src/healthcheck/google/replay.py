@@ -17,6 +17,7 @@ from healthcheck.db.models import (
     GoogleSource,
     GoogleSourceKind,
     RawArtifact,
+    SyncRun,
 )
 from healthcheck.db.repositories import restore_stored_utc
 from healthcheck.google.contracts import (
@@ -35,8 +36,15 @@ from healthcheck.google.persistence import (
 from healthcheck.google.projection_storage import read_projection
 from healthcheck.google.steps import (
     ACQUISITION_CONTRACT,
+    extract_context,
     normalize_acquired_steps,
     replay_context,
+)
+from healthcheck.google.steps_history_contract import CONTRACT as HISTORY_CONTRACT
+from healthcheck.google.steps_history_contract import (
+    HistoryBatch,
+    check_projection,
+    normalize_history,
 )
 from healthcheck.google.storage import ContentAddressedGooglePayloadStore
 from healthcheck.google.sync import query_level_source_identity, source_identity_from_point
@@ -126,19 +134,34 @@ class GoogleNormalizationReplayer:
 
             if contract not in {CONTRACT, EXERCISE_ACQUISITION}:
                 raise ValueError("unsupported exercise replay contract")
+        if observation.stream_code == GoogleStream.STEPS.value and observation.sync_run_id:
+            run = self.session.get(SyncRun, observation.sync_run_id)
+            if run and run.stream_code == HISTORY_CONTRACT and (
+                observation.source_contract_version != HISTORY_CONTRACT
+            ):
+                raise ValueError("history observation missing its source contract")
         if observation.stream_code == GoogleStream.STEPS.value and contract.startswith(
             "google-steps-acquisition-"
         ):
-            if contract != ACQUISITION_CONTRACT:
+            if contract == HISTORY_CONTRACT:
+                acquired_context = extract_context(
+                    observation.diagnostics_json, HistoryBatch.from_context
+                )
+                normalize = normalize_history
+            elif contract == ACQUISITION_CONTRACT:
+                acquired_context = replay_context(observation.diagnostics_json)
+                normalize = normalize_acquired_steps
+            else:
                 raise ValueError("unsupported Steps acquisition replay contract")
-            acquired_context = replay_context(observation.diagnostics_json)
-            result = normalize_acquired_steps(
+            result = normalize(
                 content,
                 context=acquired_context,
                 query=query,
                 identity=identity,
                 normalization_contract_version=normalization_contract_version,
             )
+            if contract == HISTORY_CONTRACT:
+                check_projection(self.session, observation, result)
         elif (observation.stream_code == GoogleStream.EXERCISE.value
               and contract == EXERCISE_ACQUISITION):
             from healthcheck.google.exercise_import import (
