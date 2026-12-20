@@ -54,6 +54,11 @@
       {% endcall %}
       {% elif section == 'activity' %}
       {% call owner_ui.tabs('Разделы активности') %}<a href="{{ '#activity-journal' if request.url.path == '/garmin' else '/garmin#activity-journal' }}" data-activity-mode="activity-journal"{% if request.url.path == '/garmin' %} aria-current="page"{% endif %}>Сессии</a><a href="{{ '#activity-comparison' if request.url.path == '/garmin' else '/garmin#activity-comparison' }}" data-activity-mode="activity-comparison">Сравнить две</a><a href="{{ '#training-recovery' if request.url.path == '/garmin' else '/garmin#training-recovery' }}" data-activity-mode="training-recovery">Нагрузка и восстановление</a><a href="/google/exercise"{% if request.url.path == '/google/exercise' %} aria-current="page"{% endif %}>Google / Fitbit</a>{% endcall %}
+      {% elif section == 'statistics' and not request.state.home_server|default(false) %}
+      {% call owner_ui.tabs('Разделы статистики') %}
+        <a href="/statistics"{% if request.url.path == '/statistics' %} aria-current="page"{% endif %}>За период</a>
+        <a href="/statistics/patterns"{% if request.url.path == '/statistics/patterns' %} aria-current="page"{% endif %}>Закономерности</a>
+      {% endcall %}
       {% elif section == 'labs' %}
       {% call owner_ui.tabs('Разделы анализов') %}<a href="/labs#lab-analytes" aria-current="page">Показатели</a><a href="/labs#lab-reports">Отчёты</a><a href="/labs#lab-add">Добавить отчёт</a>{% endcall %}
       {% elif section == 'context' %}
