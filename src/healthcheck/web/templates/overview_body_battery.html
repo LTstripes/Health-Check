@@ -27,14 +27,17 @@
   <div class="overview-metric-heading"><h3>Body Battery Garmin</h3>
     <details class="overview-info" data-bb-evidence><summary aria-label="Данные и метод · Body Battery Garmin">ⓘ</summary><div>{{ delta_details(cmp(('body_battery', 'garmin'))) }}{{ window_details(overview.completed_window.start_date, overview.completed_window.end_date) }}{{ coverage_details(selected.eligible_day_count if selected else none, selected.requested_day_count if selected else overview.completed_window.calendar_days) }}<p>Штрих на графике — нет наблюдений, это не ноль.</p>
     <p>Шкала Garmin: от 0 до 100. Сначала максимум пригодных сохранённых измерений каждого дня, затем среднее с равным весом дней. Пропуски не заменяются нулём. Это не подтверждённый итог Garmin за полные сутки и не утреннее значение.</p>
-    <p>Карточка использует завершённые дни по Москве; фактический диапазон доступен в подсказке выбранного периода. Используется сохранённая дата источника; часовой пояс измерения не пересчитывается. Полнота суток неизвестна; это максимум среди сохранённых измерений. Обновление и полнота сбора не подтверждаются сохранёнными числами.</p>
+    <details class="metric-audit"><summary>Значения и источники</summary><p>Карточка использует завершённые дни по Москве; фактический диапазон доступен в подсказке выбранного периода. Используется сохранённая дата источника; часовой пояс измерения не пересчитывается. Полнота суток неизвестна; это максимум среди сохранённых измерений. Обновление и полнота сбора не подтверждаются сохранёнными числами.</p>
     {% if source_selection.selected_source %}<p>Источник: {{ brief_source_label(source_selection.selected_source) }}</p>{% endif %}
       {% if selected %}{% set dto = selected %}
       <p>Поиск {{ 'завершён' if dto.search.complete else 'не завершён' }} · записей {{ dto.search.records_examined }} · групп {{ dto.search.groups_examined }}. Лимиты: {{ dto.search.candidate_record_cap }} записей периода, {{ dto.search.per_day_record_cap }} за день.</p>
-      {% if dto.mean_exact %}<p>Точное среднее: {{ dto.mean_exact.numerator }} / {{ dto.mean_exact.denominator }} баллы. Для показа используется обычный формат до двух знаков.</p>{% endif %}
-      {% for point in dto.daily_maxima %}<p>{{ point.source_local_date | owner_date }}: {{ overview_number(point.value) }} баллы · пригодных измерений {{ point.eligible_sample_count }}{% if point.is_zero %} · явный ноль{% endif %}{% if point.evidence | selectattr('temporal_precision', 'equalto', 'date') | list %} · дата без времени; UTC-хронология неизвестна{% endif %}.</p>{% endfor %}
-      {% for exclusion in dto.exclusions %}<p>{{ exclusion.source_local_date | owner_date if exclusion.source_local_date else 'Дата неизвестна' }}: {{ reasons.get(exclusion.reason, exclusion.reason) }}</p>{% endfor %}
-  {% endif %}{{ period_values(bb.figure, 'Максимумы Body Battery') }}</div></details>
+      {% if dto.mean_exact %}<p>Точное среднее: {{ dto.mean_exact.numerator }} / {{ dto.mean_exact.denominator }} балл. Для показа используется обычный формат до двух знаков.</p>{% endif %}
+      {% for point in dto.daily_maxima %}<p>{{ point.source_local_date | owner_date }}: {{ overview_number(point.value) }} {{ point.value|owner_plural('балл','балла','баллов') }} · пригодных измерений {{ point.eligible_sample_count }}{% if point.is_zero %} · явный ноль{% endif %}{% if point.evidence | selectattr('temporal_precision', 'equalto', 'date') | list %} · дата без времени; UTC-хронология неизвестна{% endif %}.</p>{% endfor %}
+      {% for reason, excluded in dto.exclusions|groupby("reason") %}
+      <details><summary>{{ reasons.get(reason, reason) }} · {{ excluded|length }} {{ excluded|length|owner_plural("запись", "записи", "записей") }}</summary>
+        <p>{% for exclusion in excluded %}{{ exclusion.source_local_date|owner_date if exclusion.source_local_date else 'Дата неизвестна' }}{% if not loop.last %}, {% endif %}{% endfor %}</p>
+      </details>{% endfor %}
+  {% endif %}{{ period_values(bb.figure, 'Максимумы Body Battery') }}</details></div></details>
   </div>
   <p class="overview-source">{% if bb.wake %}Среднее дневных максимумов {% endif %}{{ value_meta("Garmin", card_window(overview.completed_window.start_date, overview.completed_window.end_date), selected.eligible_day_count if selected and selected.mean_display is not none else none, selected.requested_day_count if selected else none) }}</p>
     <div data-bb-window="selected" data-bb-window-state="{{ selected.state if selected else 'no_completed_days' }}">

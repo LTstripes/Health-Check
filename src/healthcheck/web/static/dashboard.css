@@ -35,9 +35,9 @@
 @media (prefers-color-scheme: light) {
   :root:not([data-theme="dark"]) {
     color-scheme: light;
-    --bg: #f2f4f8; --rail: #e8ecf2; --card: #ffffff; --sunken: #eef1f6;
-    --ink: #142031; --muted: #556275; --line: #dbe1ea; --line-strong: #b5c0cf;
-    --accent: #8a5a00; --on-accent: #ffffff; --accent-soft: #f7ecd6;
+    --bg: #f5f3ee; --rail: #ede9e1; --card: #fffefa; --sunken: #f2efe9;
+    --ink: #242723; --muted: #64645e; --line: #dedbd1; --line-strong: #b7b5ac;
+    --accent: #166158; --on-accent: #ffffff; --accent-soft: #e0f0ea;
     --series-1: #2456a6; --series-2: #8a3fb0; --series-3: #5b6577; --series-4: #1f7a70;
     --attention-ink: #6b4510; --attention-bg: #f8eedc;
     --unavailable-ink: #6b320c; --unavailable-bg: #f6e3d3;
@@ -46,9 +46,9 @@
 }
 :root[data-theme="light"] {
   color-scheme: light;
-  --bg: #f2f4f8; --rail: #e8ecf2; --card: #ffffff; --sunken: #eef1f6;
-  --ink: #142031; --muted: #556275; --line: #dbe1ea; --line-strong: #b5c0cf;
-  --accent: #8a5a00; --on-accent: #ffffff; --accent-soft: #f7ecd6;
+  --bg: #f5f3ee; --rail: #ede9e1; --card: #fffefa; --sunken: #f2efe9;
+  --ink: #242723; --muted: #64645e; --line: #dedbd1; --line-strong: #b7b5ac;
+  --accent: #166158; --on-accent: #ffffff; --accent-soft: #e0f0ea;
   --series-1: #2456a6; --series-2: #8a3fb0; --series-3: #5b6577; --series-4: #1f7a70;
   --attention-ink: #6b4510; --attention-bg: #f8eedc;
   --unavailable-ink: #6b320c; --unavailable-bg: #f6e3d3;
@@ -402,13 +402,13 @@ main, .legal { max-width: var(--owner-content-width); }
   .top .owner-nav { flex-direction: column; gap: 2px; flex-wrap: nowrap; overflow: visible; }
   .owner-nav a { padding: 10px 12px; border-radius: 8px; border-bottom: 0; border-left: 3px solid transparent; }
   .top .owner-nav a:hover { background: var(--card); }
-  .top .owner-nav a.active { color: var(--ink); background: var(--card); border-left-color: var(--accent); }
+  .top .owner-nav a.active { color: var(--accent); background: var(--accent-soft); border-left-color: var(--accent); }
   main { grid-column: 2; width: 100%; margin: 0; padding: 36px 44px 16px; }
-  .owner-page-header { padding-bottom: 20px; margin-bottom: 28px; border-bottom: 1px solid var(--line); }
+  .owner-page-header { padding-bottom: 4px; margin-bottom: 12px; }
   .owner-page-header h1 {
     font-family: var(--owner-heading-font);
-    font-size: 2.875rem;
-    font-weight: 300;
+    font-size: 1.9rem;
+    font-weight: 600;
     line-height: 1.05;
     letter-spacing: -.02em;
   }
@@ -471,7 +471,7 @@ main, .legal { max-width: var(--owner-content-width); }
 .weight-view .weight-chart-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
 .weight-view .weight-window { display: flex; flex-wrap: wrap; gap: 4px; }
 .weight-view button { min-height: 44px; }
-.weight-view .weight-window button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); }
+.weight-view .weight-window button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
 .weight-view .weight-info { position: relative; }
 .weight-view .weight-info > summary { font-size: .8125rem; font-weight: 400; }
 .weight-view .weight-info > p { margin: 0 0 12px; color: var(--muted); font-size: .875rem; }
@@ -879,3 +879,10 @@ main, .legal { margin-inline: auto; }
 .sleep-day-settings fieldset { display: flex; flex-wrap: wrap; gap: 8px; border: 0; padding: 0; }
 .sleep-day-settings fieldset label { display: inline-flex; align-items: center; min-height: 44px; }
 .owner-dynamic-chart svg path, .owner-dynamic-chart svg line { vector-effect: non-scaling-stroke; }
+
+.weight-add { display: inline-flex; align-items: center; min-height: 44px; font-size: .9rem; }
+.composition-share { display: flex; flex-wrap: wrap; gap: 6px 12px; justify-content: space-between; font-size: .82rem; }
+.composition-share meter { width: 100%; height: 18px; }
+.composition-share meter::-webkit-meter-bar { background: var(--series-4); border: 0; }
+.composition-share meter::-webkit-meter-optimum-value { background: var(--series-1); }
+.owner-details .provenance, .activity-technical pre { max-height: 18rem; overflow: auto; }

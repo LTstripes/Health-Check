@@ -154,7 +154,7 @@ _BRIEF_REASON_LABELS = {
     "no_canonical_weight_run": "Нет принятого расчёта веса.",
 }
 _BRIEF_UNIT_LABELS = {
-    "count": "шт.",
+    "count": "",
     "kg/week": "кг/нед.",
     "kg": "кг",
     "seconds": "с",
@@ -333,12 +333,12 @@ def _brief_coverage_warning(brief: object) -> str | None:
 
 
 _FRESHNESS_PROVIDER_STATES = {
-    "fresh": "present",
-    "quiet": "present",
-    "stale": "partial",
-    "unavailable": "unavailable",
-    "unknown": "unknown",
-    "not_requested": "not_requested",
+    "fresh": "свежие данные",
+    "quiet": "нет новых событий",
+    "stale": "давно не обновлялся",
+    "unavailable": "свежесть недоступна",
+    "unknown": "свежесть неизвестна",
+    "not_requested": "свежесть не запрашивалась",
 }
 
 
@@ -359,7 +359,7 @@ def _brief_source_status(brief: object) -> str | None:
         state = provider.get("state") if isinstance(provider, Mapping) else None
         mapped = _FRESHNESS_PROVIDER_STATES.get(str(state))
         if mapped:
-            parts.append(f"{label}: {_brief_owner_state(mapped)}")
+            parts.append(f"{label}: {mapped}")
     return " · ".join(parts) or None
 
 
@@ -1219,6 +1219,7 @@ def period_brief_page(
                 "metric_value": metric_value,
                 "overview_number": overview_number,
                 "overview_low_coverage": overview_low_coverage,
+                "brief_source_status": _brief_source_status(result["display"]),
                 "brief_owner_actions": _brief_owner_actions,
                 "brief_primary_facts": _brief_primary_facts,
                 "brief_owner_activity": _brief_owner_activity,
@@ -1294,6 +1295,45 @@ def google_exercise_page(
     return render(
         request, "google_exercise_page.html", {"google_exercise": packet, "page": "garmin"}
     )
+
+
+def _completed_import_groups(history):
+    """Runs in the original order. An action row always ends the preceding run."""
+    groups = []
+    previous = None
+    for row in history:
+        batch = row["batch"]
+        started = row["started_at"]
+        if row["action_required"]:
+            previous = None
+            continue
+        key = (
+            batch.acquisition_source_id, batch.parser_name, batch.parser_version,
+            batch.batch_kind, batch.status, batch.received_count, batch.parsed_count,
+            batch.committed_count, batch.failed_count, batch.diagnostic_reason,
+            started.replace(second=0, microsecond=0) if started else None,
+        )
+        if (not started or not batch.acquisition_source_id
+                or batch.batch_kind != "provider_sync" or key != previous):
+            groups.append([])
+        groups[-1].append(row)
+        previous = key
+    return groups
+
+
+def _completed_import_blocks(history):
+    """Keep unrelated rows visible in one table between collapsible runs."""
+    singles = []
+    for group in _completed_import_groups(history):
+        if len(group) == 1:
+            singles.extend(group)
+            continue
+        if singles:
+            yield False, singles
+            singles = []
+        yield True, group
+    if singles:
+        yield False, singles
 
 
 @router.get("/imports", response_class=HTMLResponse)
@@ -1378,6 +1418,7 @@ def imports_page(
                 key=lambda row: not bool(row["pending"]),
             ),
             "completed_imports": [row for row in history if not row["action_required"]],
+            "completed_groups": _completed_import_blocks(history),
             "photo_extraction_configured": not isinstance(
                 _extractor(request), UnconfiguredImageMeasurementExtractor
             ),

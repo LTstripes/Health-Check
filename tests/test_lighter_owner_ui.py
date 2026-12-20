@@ -116,7 +116,9 @@ def test_one_period_description_replaces_card_ranges_without_changing_windows(
     disclosure = parse_overview(response.text).one(
         "details", **{"data-stress-evidence": None})
     assert "overview-info" in disclosure.attrs.get("class", "").split()
-    assert disclosure.one("summary").attrs.get("aria-label")
+    trigger, = [child for child in disclosure.children if getattr(child, "tag", None) == "summary"]
+    assert trigger.attrs.get("aria-label") == "Данные и метод · Стресс Garmin"
+    assert disclosure.one("details", classes={"metric-audit"}).one("summary").text.strip()
     capture(f"overview-{mode}.html", response.text)
     capture("overview-no-completed.html", empty.text)
 

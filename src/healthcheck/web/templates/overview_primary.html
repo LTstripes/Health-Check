@@ -42,39 +42,54 @@
         {% elif kind == 'sleep' %}{{ window_details(overview.completed_window.start_date, overview.completed_window.end_date) }}{{ coverage_details(overview.period_sleep.eligible_days, overview.period_sleep.days, true) }}<p>Штрих на графике — нет наблюдений, это не ноль.</p><p>Средняя длительность пригодных ночей Garmin за завершённые дни по Москве. Дата ночи — существующая дата пробуждения источника. Пропуски не считаются нулями; несколько значений одной даты не объединяются. Среднее округляется до секунды только для показа.</p>
         {% else %}{{ window_details(brief.period.start_date, brief.period.end_date) }}<p>Штрих на графике — нет наблюдений, это не ноль.</p><p>Число сохранённых занятий, а не вся физическая активность. Ноль показывается только при подтверждённом покрытии всего периода. Иначе день без записи неизвестен.</p>{% endif %}
         {% if kind == 'sleep' %}{{ delta_details(cmp(('sleep_duration', 'garmin'))) }}{{ delta_details(cmp(('sleep_duration', 'google')), true) }}{% endif %}
+        <details class="metric-audit"><summary>Значения и источники</summary>
         {% for fact in brief_primary_facts(section) %}<p><strong>{{ brief_owner_fact(fact.code) }}</strong>: {{ value_text(fact) }}{% if fact.observed_date %} · {{ fact.observed_date | owner_date }}{% endif %}{% if fact.reason and fact.availability != 'present' %} {{ brief_owner_reason(fact.reason) }}{% endif %}</p>{% endfor %}
         {% if kind == 'weight' %}{{ chart_values(charts.weight, kind, 'Измерения веса') }}
         {% elif kind == 'sleep' %}{{ period_values(overview.period_sleep.figure, 'История сна', true) }}
         {% else %}{{ chart_values(charts.activity, kind, 'Активность по дням') }}
 <div class="table-scroll" role="region" aria-label="Активности, прокрутка таблицы" tabindex="0"><table><thead><tr><th>Дата</th><th>Тип</th></tr></thead><tbody>{% for session in activity.sessions %}<tr><td>{{ session.source_local_date |owner_short_date }}</td><td>{{ brief_owner_activity(session.activity_type) }}</td></tr>{% else %}<tr><td colspan="2">Garmin: нет отображаемых активностей.</td></tr>{% endfor %}</tbody></table></div>{% if activity.display_thinning %}<p>Показаны последние {{ activity.sessions | length }} из {{ activity.display_thinning.original_session_count }} активностей. График учитывает полный пакет.</p>{% endif %}        {% endif %}
-      </div></details></div>
+      </details></div></details></div>
       {% if kind == 'weight' %}
         {% set current = charts.weight_current %}
         {% set weight_observed = charts.weight.points | selectattr('value', 'ne', none) | list %}
-        <p class="overview-value">{{ overview_number(current.value_kg) ~ ' кг' if current and current.value_kg is not none else '—' }}</p>{% if current and current.value_kg is not none %}<p>{{ value_meta(current.source_id, current.observed_date|owner_date) }}</p>{% endif %}
+        {% if current and current.value_kg is not none %}<p class="overview-value">{{ overview_number(current.value_kg) }} кг</p><p>{{ value_meta("Весы", current.observed_date|owner_date) }}</p>{% endif %}
         {% if weight_observed %}
         {{ chart(charts.weight, kind, 'Измерения веса', 'кг') }}
-        {% else %}<p class="overview-qualifier" data-overview-empty="weight">Нет пригодных измерений веса за период.</p>{% endif %}
+        {% else %}<p class="overview-qualifier" data-overview-empty="weight">Нет пригодных измерений веса за период.</p><a class="overview-detail-link" href="/imports#import-queue">Добавить снимок →</a>{% endif %}
       {% elif kind == 'sleep' %}
         {% set period_sleep = overview.period_sleep %}
         <div data-overview-period-sleep>
-        <p class="overview-value{% if period_sleep.eligible_days|owner_low_coverage(period_sleep.days) %} owner-value-low{% endif %}">{{ period_sleep.duration_display or '—' }}</p>{{ delta_chip(cmp(('sleep_duration', 'garmin'))) }}
-        <p class="overview-source">{{ value_meta("Garmin", card_window(overview.completed_window.start_date, overview.completed_window.end_date), period_sleep.eligible_days, period_sleep.days, "nights") }}</p>
+        <div class="sleep-sources">
+          <div data-sleep-average="garmin">
+            <p class="overview-source">{{ value_meta("Garmin", card_window(overview.completed_window.start_date, overview.completed_window.end_date), period_sleep.eligible_days if period_sleep.reason in [none, 'no_observations'] else none, period_sleep.days, "nights") }}</p>
+            <p class="overview-value{% if period_sleep.eligible_days|owner_low_coverage(period_sleep.days) %} owner-value-low{% endif %}">{{ period_sleep.duration_display or '—' }}</p>{{ delta_chip(cmp(('sleep_duration', 'garmin'))) }}
+          </div>
+          {% set google = cmp(('sleep_duration', 'google')) %}
+          {% if google %}
+            {% set current = google.item.current %}
+            <div data-sleep-average="google">
+              <p class="overview-source">{{ value_meta("Google", card_window(current.window.start_date, current.window.end_date), current.coverage.count, current.coverage.days, "nights") }}</p>
+              <p class="overview-value{% if current.low_coverage %} owner-value-low{% endif %}">{{ metric_value('sleep_duration_seconds', current.value) if current.value is not none else '—' }}</p>
+              {% if current.value is none %}<span class="muted">{{ 'Нет ночей' if current.coverage.count == 0 else 'Нет среднего' }}</span>{% else %}{{ delta_chip(google) }}{% endif %}
+            </div>
+          {% endif %}
+        </div>
         {% if period_sleep.reason == 'source_not_selected' %}<p class="overview-qualifier">Выбери источник Garmin.</p>
         {% elif period_sleep.reason == 'range_exceeds_max' %}<p class="overview-qualifier">Период длиннее доступного окна чтения (400 дней).</p>
         {% elif period_sleep.reason == 'read_unavailable' %}<p class="overview-qualifier">Среднее недоступно: данные прочитаны не полностью.</p>{% endif %}
-        {{ period_chart(period_sleep.figure, 'sleep', 'История сна', true) }}
+        {% if period_sleep.figure and period_sleep.eligible_days %}{{ period_chart(period_sleep.figure, 'sleep', 'История сна · Garmin', true) }}{% endif %}
         {% set night = (overview.comparison.last_nights | selectattr('provider', 'equalto', 'garmin') | list | first) if overview.comparison is defined and overview.comparison and overview.comparison.get('last_nights') else none %}
         {% set last_date = overview.completed_window.end_date %}
         {% set last_point = period_sleep.figure.points[-1] if period_sleep.figure and period_sleep.figure.points else none %}
-        <p data-overview-last-night>Прошлая ночь: {% if night and night.wake_date == last_date and last_point and last_point.date == last_date and last_point.value is not none and night.duration_seconds is not none %}{{ metric_value('sleep_duration_seconds', night.duration_seconds) }} · {{ night.wake_date|owner_date }}{% if night.start and night.end and night.start.local_datetime and night.end.local_datetime %} · {{ night.start.local_datetime[11:16] }} → {{ night.end.local_datetime[11:16] }}{% if night.start.utc_offset_minutes != night.end.utc_offset_minutes %} ({{ night.start.timezone }} → {{ night.end.timezone }}){% elif night.start.utc_offset_minutes != 180 %} ({{ night.start.timezone }}){% endif %}{% endif %}{% elif last_point and last_point.date == last_date and last_point.value is not none %}подробности за {{ last_date|owner_date }} недоступны{% elif last_date %}за {{ last_date|owner_date }} нет данных{% else %}нет данных{% endif %}</p>
+        <p data-overview-last-night>Ночь Garmin · {% if night and night.wake_date == last_date and last_point and last_point.date == last_date and last_point.value is not none and night.duration_seconds is not none %}{{ metric_value('sleep_duration_seconds', night.duration_seconds) }} · {{ night.wake_date|owner_date }}{% if night.start and night.end and night.start.local_datetime and night.end.local_datetime %} · {{ night.start.local_datetime[11:16] }} → {{ night.end.local_datetime[11:16] }}{% if night.start.utc_offset_minutes != night.end.utc_offset_minutes %} ({{ night.start.timezone }} → {{ night.end.timezone }}){% elif night.start.utc_offset_minutes != 180 %} ({{ night.start.timezone }}){% endif %}{% endif %}{% elif last_point and last_point.date == last_date and last_point.value is not none %}подробности за {{ last_date|owner_date }} недоступны{% elif last_date %}за {{ last_date|owner_date }} нет данных{% else %}нет данных{% endif %}</p>
         {% if overview_detail_links.sleep %}<a class="overview-detail-link" href="{{ overview_detail_links.sleep }}">Ночь и история →</a>{% elif not overview.completed_window.empty and overview.completed_window.calendar_days not in [7, 30] %}<p class="overview-qualifier">Недоступно для периода в {{ overview.completed_window.calendar_days }} дней.</p>{% endif %}
         </div>
       {% else %}
         <p class="overview-value">{{ activity.get("coverage", {}).get("sessions_in_period") | owner_activity_count if activity.get("coverage", {}).get("sessions_in_period") or charts.activity_complete else '—' }}</p>
         <p>{{ value_meta("Garmin", card_window(brief.period.start_date, brief.period.end_date)) }}</p>
         <p class="overview-qualifier">{% for fact in activity.summary_facts if fact.code == 'activity_type_counts' %}{{ value_text(fact) }}{% endfor %}</p>
-        {{ chart(charts.activity, kind, 'Активность по дням', '') }}
+        {% if activity.sessions|length > 1 %}{{ chart(charts.activity, kind, 'Активность по дням', '') }}
+        {% elif activity.sessions %}<p>{{ activity.sessions[0].source_local_date |owner_short_date }} · {{ brief_owner_activity(activity.sessions[0].activity_type) }}</p>{% endif %}
 
         {% if overview_detail_links.activity %}<a class="overview-detail-link" href="{{ overview_detail_links.activity }}">Детали активности →</a>{% elif not source_selection.selected_source_id %}<p class="overview-qualifier">Выбери источник Garmin для списка сессий.</p>{% else %}<p class="overview-qualifier">Список сессий доступен для периода до 366 дней.</p>{% endif %}
       {% endif %}

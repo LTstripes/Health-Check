@@ -596,21 +596,18 @@ def test_overview_layout_and_chart_hints(comparison_page, extra_class):
         f'class="overview-secondary overview-band{extra_class}"',
     ))
     bands = page.find("section", classes=("overview-band",))
-    assert len(bands) == 2
+    assert len(bands) == 3
     assert not page.find(classes=("overview-band-window",))
+    assert len(page.find(classes=("overview-band-hint",))) == 1
     for band in bands:
-        charts = band.find(classes=("owner-chart-frame",))
-        hints = band.find(classes=("overview-band-hint",))
-        assert len(hints) == bool(charts)
-        assert all(hint.text.strip() == "Выбери точку на графике, чтобы увидеть значение"
-                   for hint in hints)
         assert not band.find(classes=("owner-chart-legend",))
         for selection in band.find(classes=("owner-chart-selection",)):
             assert selection.attrs["aria-live"] == "polite"
             assert not selection.text.strip()
-    articles = bands[1].find("article")
-    assert articles[0].find(**{"data-overview-steps": None})
-    assert articles[0].find(**{"data-overview-intensity": None})
+    main = bands[0].find("article")
+    assert main[2].find(**{"data-overview-steps": None})
+    assert main[0].find(**{"data-sleep-average": "google"})
+    articles = bands[2].find("article")
     assert not articles[1].find(**{"data-overview-intensity": None})
     intensity = articles[0].one(**{"data-overview-intensity": None})
     assert "за период" in intensity.text
@@ -618,7 +615,7 @@ def test_overview_layout_and_chart_hints(comparison_page, extra_class):
     assert intensity.one("summary").text == "О минутах интенсивности"
     assert any("за период" in p.text for p in intensity.children
                if getattr(p, "tag", None) == "p")
-    assert articles[1].find("details")
+    assert articles[2].find("details")
     battery = page.one(**{"data-overview-body-battery": None})
     assert battery.one("details", classes=("overview-info",)).find("p")
 
@@ -635,7 +632,7 @@ def test_overview_meta_windows_and_coverage_are_scoped_to_overview():
     for start, end in (("2099-01-01", "2099-01-07"), ("2098-12-31", "2099-01-06")):
         result = template.render(**common, start=start, end=end, count=6)
         assert result.lstrip().startswith("|")
-        assert "data-coverage-qualifier" not in result
+        assert 'data-coverage-qualifier="6/7"' in result
     different = template.render(**common, start="2098-12-30", end="2099-01-05", count=2)
     assert "30 декабря 2098" in different and "5 января 2099" in different
     assert 'data-coverage-qualifier="2/7"' in different

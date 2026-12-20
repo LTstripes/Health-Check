@@ -58,3 +58,55 @@
 
   }
 })();
+
+// The original per-date disclosures stay usable without JavaScript.
+(() => {
+  const host = document.querySelector("[data-statistics-steps]");
+  if (!host) return;
+  const sources = [
+    [".statistics-garmin-steps [data-steps-date]", "Garmin"],
+    [".statistics-google-steps [data-google-steps-date]", "Google"]
+  ];
+  const entries = [];
+  for (const [selector, provider] of sources) {
+    for (const row of host.querySelectorAll(selector)) {
+      const evidence = row.querySelector("details.statistics-details");
+      const time = row.querySelector("time");
+      if (!evidence || !time) continue;
+      const value = row.querySelector("td").textContent.trim();
+      const state = row.querySelector("td p").textContent.trim();
+      entries.push({provider, date: time.dateTime, label: time.textContent, evidence, value, state});
+    }
+  }
+  if (!entries.length) return;
+  const panel = document.createElement("details");
+  panel.className = "statistics-details steps-origin";
+  const header = document.createElement("summary");
+  header.textContent = "Происхождение шагов";
+  const label = document.createElement("label");
+  label.textContent = "Дата и источник ";
+  const select = document.createElement("select");
+  label.append(select);
+  const content = document.createElement("div");
+  const description = document.createElement("p");
+  description.setAttribute("aria-live", "polite");
+  const technical = document.createElement("details");
+  const heading = document.createElement("summary");
+  heading.textContent = "Технические сведения";
+  technical.append(heading, content);
+  panel.append(header, label, description, technical);
+  entries.sort((a, b) => b.date.localeCompare(a.date));
+  entries.forEach(({provider, label, evidence}, i) => {
+    select.add(new Option(label + " · " + provider, String(i)));
+    evidence.remove();
+  });
+  function update() {
+    const selected = entries[select.selectedIndex];
+    description.textContent = selected.value + " · " + selected.state;
+    const children = [...selected.evidence.children].filter(node => node.tagName !== "SUMMARY");
+    content.replaceChildren(...children.map(node => node.cloneNode(true)));
+  }
+  select.addEventListener("change", update);
+  host.append(panel);
+  update();
+})();

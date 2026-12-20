@@ -1,7 +1,7 @@
 {% from 'overview_delta.html' import cmp, delta_chip, delta_details with context %}
 {% from 'overview_meta.html' import value_meta, card_window, window_details, coverage_details with context %}
 <div data-overview-steps>
-  <h3>Шаги</h3>
+  <h3>Шаги в день</h3>
   <p class="overview-source">В среднем за период</p>
   {% for item in overview.steps['items'] %}
   <div data-steps-provider="{{ item.provider }}" data-steps-reason="{{ item.reason or '' }}">
@@ -20,7 +20,7 @@
       </div></details>
     </div>
     {% if item.mean_display is not none %}<strong{% if item.count|owner_low_coverage(item.days) %} class="owner-value-low"{% endif %}>{{ item.mean_display }}</strong>
-    {% else %}<p class="muted">{{ ('Недоступно для периода в ' ~ item.days ~ ' дней') if item.reason in ['unsupported_google_period', 'unsupported_garmin_period'] else ('Нужен источник' if item.reason in ['source_selection_required', 'source_not_selected'] else 'Нет доступного среднего') }}</p>{% endif %}
+    {% else %}<p class="muted">{{ ('Недоступно для периода в ' ~ item.days ~ ' дней') if item.reason in ['unsupported_google_period', 'unsupported_garmin_period'] else ('Нужен источник' if item.reason in ['source_selection_required', 'source_not_selected'] else 'Нет среднего') }}</p>{% endif %}
       {{ delta_chip(cmp(('steps', item.provider|lower))) }}
   </div>
   {% endfor %}

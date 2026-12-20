@@ -133,17 +133,28 @@
   {% if completed_imports %}
   <details class="owner-details" id="completed-imports">
     <summary>Завершённые загрузки: {{ completed_imports|length }}</summary>
-    {{ import_table(completed_imports, 'Завершённые загрузки') }}
+    {% for collapsed, group in completed_groups %}
+      {% if not collapsed %}{{ import_table(group, 'Завершённые загрузки') }}
+      {% else %}
+        {% set entry = group[0] %}
+        {% set source = {'garmin-normalization': 'Garmin', 'google-persistence-shell': 'Google'}.get(entry.batch.parser_name, 'Данные источника') %}
+        <details class="owner-details import-group">
+          <summary>{{ source }} · {{ entry.started_at|owner_short_date(true) }}, {{ entry.started_at.strftime('%H:%M') }} UTC · {{ group|length }} {{ group|length|owner_plural('пакет','пакета','пакетов') }} · {{ {'committed':'сохранено','duplicate':'повтор','rejected':'отклонено'}.get(entry.batch.status,'завершено') }}</summary>
+          {{ import_table(group, 'Завершённые загрузки') }}
+        </details>
+      {% endif %}
+    {% endfor %}
   </details>
   {% endif %}
   {% else %}
   <p>Загрузок пока нет.</p>
   {% endif %}
 </section>
+
 {% if batches %}
 {% call owner_ui.technical_details() %}
 <h2>Состояния загрузок</h2>
-<ul>{% for batch in batches %}<li>{{ batch.started_at|owner_date }}: <code>{{ batch.status }}</code></li>{% endfor %}</ul>
+<ul>{% for status, rows in batches|groupby("status") %}<li><code>{{ status }}</code> · {{ rows|length }}</li>{% endfor %}</ul>
 {% endcall %}
 {% endif %}
 {% endblock %}

@@ -34,7 +34,18 @@
     {% if timeline %}{% for source in timeline.regularity.sources %}
       {% if source.eligible_nights is not none %}
       <p>{{ source.label }}: подходящих ночей {{ source.eligible_nights }}; исключено {{ source.excluded_nights }}. Для каждой совместимой группы нужно не меньше {{ source.min_nights }} ночей.</p>
-      {% for group in source.groups %}<p>Группа {{ loop.index }}: {{ group.nights }} ночей; часовой пояс {{ group.partition.local_clock_regime }}; начало {{ group.partition.start_method }}, конец {{ group.partition.end_method }}.</p>{% endfor %}
+      {% for group in source.groups %}
+        {% set zone = group.partition.local_clock_regime %}
+        <p>Группа {{ loop.index }} · {{ group.nights }} {{ group.nights|owner_plural("ночь","ночи","ночей") }} ·
+          {% if zone.kind == 'explicit_fixed_offset' and zone.minutes is number %}
+          {% set offset = zone.minutes|abs %}UTC{{ "−" if zone.minutes < 0 else "+" }}{{ "%02d:%02d"|format(offset//60, offset%60) }}
+          {% elif zone.kind == 'iana_zone' and zone.zone %}{{ zone.zone }}
+          {% else %}часовой пояс неизвестен{% endif %}</p>
+        {% set methods = {"explicit_record_boundary": "граница записи", "explicit_session_boundary": "граница сессии", "complete_stage_boundary": "граница последней стадии сна"} %}
+        <details><summary>Границы сна · группа {{ loop.index }}</summary>
+          <p>Начало — {{ methods.get(group.partition.start_method, "метод не определён") }}. Конец — {{ methods.get(group.partition.end_method, "метод не определён") }}.</p>
+        </details>
+      {% endfor %}
       {% endif %}
     {% endfor %}{% endif %}
     {% endcall %}

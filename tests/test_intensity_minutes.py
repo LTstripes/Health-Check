@@ -254,7 +254,7 @@ def test_overview_current_week_and_statistics_routes(database, monkeypatch, days
         elif days:
             assert '<strong class="owner-value-low">≥ 40</strong>' in card
             assert 'data-coverage-qualifier="2/4"' in card
-            assert "2 из 4 дней" in card
+            assert "Дней со значением — 2 из 4" in card
         else:
             assert "нет данных" in card and "<strong>0</strong>" not in card
         for period in ("7", "30"):
