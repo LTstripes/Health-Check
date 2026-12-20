@@ -13,6 +13,7 @@ from healthcheck.analytics.garmin_baselines import MAX_SERIES_CALENDAR_DAYS
 from healthcheck.web.garmin_query import GarminQueryError, GarminQueryService
 from healthcheck.web.overview_body_battery import read_overview_body_battery
 from healthcheck.web.overview_charts import dated_chart
+from healthcheck.web.overview_history import summary_gaps
 from healthcheck.web.overview_view import overview_number, overview_whole_number
 from healthcheck.web.sleep_view import metric_value, night_metric
 
@@ -71,6 +72,10 @@ def _period_mean(session, settings, *, window, source_id, metric_code, cached_se
                    if point.get("analytic_date")
                    and start.isoformat() <= point["analytic_date"] <= end.isoformat()})
     rows = [{"date": day, **night_metric(series, date.fromisoformat(day))} for day in days]
+    return _aggregate(rows, start, end, metric_code, result, series)
+
+
+def _aggregate(rows, start, end, metric_code, result, series):
     eligible = [row for row in rows if row["value"] is not None]
     mean = None
     if eligible:
@@ -85,6 +90,38 @@ def _period_mean(session, settings, *, window, source_id, metric_code, cached_se
                 eligible_days=len(eligible), partial_days=sum(
                     row["state"] == "partial" for row in eligible),
                 figure=figure, reason=None if eligible else "no_observations", technical=series)
+
+
+def add_summary_history(session, paths, overview, steps_item, source_id, *, previous=False):
+    """Only supplement the Overview's own completed-day rows, never the analytics packet."""
+    window = overview["completed_window"]
+    if window["empty"] or not source_id or window["calendar_days"] > MAX_SERIES_CALENDAR_DAYS:
+        return
+    start, end = (date.fromisoformat(window[key]) for key in ("start_date", "end_date"))
+    fields = steps_item.get("daily_fields", {})
+    sleep = None if previous else overview["period_sleep"]["technical"]
+    extra = summary_gaps(session, paths, source_id, start, end, fields, sleep)
+    stress = overview["period_stress"]
+    if stress["reason"] in (None, "no_observations"):
+        rows = stress["figure"]["points"]
+        occupied = {row["date"] for row in rows}
+        added = [{"date": day, "value": value, "state": "present", "from_summary": True}
+                 for day, value in extra.get("stress", {}).items() if day not in occupied]
+        if added:
+            stress = _aggregate(rows + added, start, end, "stress_daily_average",
+                                stress, stress["technical"])
+            stress["mean_display"] = overview_whole_number(stress["mean_value"])
+            stress["summary_days"] = len(added)
+            overview["period_stress"] = stress
+    if not previous:
+        labels = {"peak": ("Максимум стресса", "балл."),
+                  "oxygen": ("Средний SpO₂ за день", "%"),
+                  "breathing": ("Дыхание во сне", "вдохов/мин")}
+        overview["history"] = [
+            {"label": label, "unit": unit, "days": sorted(extra[key].items(), reverse=True),
+             "night": key == "breathing"}
+            for key, (label, unit) in labels.items() if extra.get(key)
+        ]
 
 
 def read_completed_overview(session, settings, *, start, end, preset, source_id,

@@ -1,0 +1,177 @@
+"""#702. Synthetic saved payloads, regular Overview entry point and precedence."""
+
+from datetime import UTC, date, datetime, timedelta
+from unittest.mock import patch
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import event
+
+from healthcheck.config import Settings
+from healthcheck.garmin import sleep_original
+from healthcheck.garmin.normalization import normalize_garmin_payload
+from healthcheck.garmin.persistence import GarminCollectionScope, GarminPersistenceRepository
+from healthcheck.web import overview_history, pages, period_brief_query
+from healthcheck.web.ui_app import create_ui_app
+from test_garmin_completed_steps import ABSENT, acquire
+from test_overview_completed import IDENTITY
+from test_stress_baseline import acquire as stress
+from test_stress_baseline import database as database
+
+FIRST = date(2099, 1, 8)
+NOW = datetime(2099, 1, 15, 6, tzinfo=UTC)
+
+
+def daily(db, day, value, *, at=NOW, status="succeeded", account=IDENTITY.source_instance_id,
+          peak=71, oxygen=95, steps=ABSENT):
+    return acquire(
+        db[2], db[3], steps, day=day, at=at, account=account, status=status, window_day=day,
+        extra={"averageStressLevel": value, "maxStressLevel": peak, "averageSpo2": oxygen},
+    ).source.id
+
+
+def sleep(db, day, *, original=None):
+    body = {"dailySleepDTO": {"calendarDate": day.isoformat(), "sleepTimeSeconds": 24000,
+                               "averageRespirationValue": 15.5}}
+    result = normalize_garmin_payload(body, stream="sleep", source_identity=IDENTITY)
+    saved = GarminPersistenceRepository(db[2], payload_store=db[3]).persist_result(
+        result, payload=original or body, source_filename="sleep.json", received_at=NOW,
+        collection_scope=GarminCollectionScope(
+            surface="sleep", stream="sleep", kind="day_series",
+            window_start=day, window_end=day, complete=True,
+        ),
+    )
+    db[2].commit()
+    return saved.source.id
+
+
+@pytest.fixture
+def client(database, monkeypatch):
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return NOW.astimezone(tz)
+
+    monkeypatch.setattr(pages, "datetime", Clock)
+    monkeypatch.setattr(period_brief_query, "datetime", Clock)
+    app, _ = create_ui_app(Settings(data_dir=database[0].root))
+    app.state.engine = database[1]
+    with TestClient(app, base_url="http://127.0.0.1:8120") as http:
+        yield http
+
+
+def overview(client, source):
+    response = client.get("/brief", params={"preset": "7", "garmin_source_id": source})
+    assert response.status_code == 200
+    return response.context["overview"], response.text
+
+
+def test_gaps_match_mean_delta_and_disclosure_without_steps_or_writes(database, client):
+    for i in range(-7, 7):
+        day = FIRST + timedelta(days=i)
+        source = daily(database, day, 10 if i < 0 else 20, steps=None)
+    stress(database, FIRST, 90, surface="stress")
+    # A different account cannot reserve another date or contribute a value.
+    stress(database, FIRST + timedelta(days=1), 55, account="other", surface="stress")
+    daily(database, FIRST + timedelta(days=2), 88, account="other")
+    sleep(database, FIRST)
+    statements = []
+    event.listen(database[1], "before_cursor_execute",
+                 lambda _c, _cu, stmt, *_: statements.append(stmt.lstrip().split()[0].upper()))
+    current, html = overview(client, source)
+    assert not {"INSERT", "UPDATE", "DELETE"}.intersection(statements)
+    data = current["period_stress"]
+    assert data["eligible_days"] == 7 and data["mean_value"] == 30
+    assert data["summary_days"] == 6 and data["previous_summary_days"] == 7
+    assert [p["value"] for p in data["figure"]["points"]] == [90] + [20] * 6
+    delta = next(row for row in current["comparison"]["items"] if row["metric"] == "stress")
+    assert delta["difference"] == 20
+    assert [len(item["days"]) for item in current["history"]] == [6, 7, 1]
+    assert "Дополнено из сводок Garmin" in html and "15,5 вдохов/мин" in html
+    assert "Дневная сводка" in html and "95 %" in html
+    assert current["steps"]["items"][0]["mean_value"] is None
+
+
+def test_null_collision_early_failed_and_tied_corrected_acquisitions(database, client):
+    for i in range(7):
+        day = FIRST + timedelta(days=i)
+        source = daily(database, day, 50, at=NOW - timedelta(hours=1))
+    stress(database, FIRST, None, surface="stress")
+    conflict = FIRST + timedelta(days=1)
+    stress(database, conflict, 10, record_id="a")
+    stress(database, conflict, 60, record_id="b")
+    daily(database, FIRST + timedelta(days=2), 22, status="failed")
+    # Tied originals disagree on stress even though both have the same absent Steps.
+    daily(database, FIRST + timedelta(days=3), 13, at=NOW - timedelta(hours=1))
+    daily(database, FIRST + timedelta(days=4), 0)
+    daily(database, FIRST + timedelta(days=5), 101, peak=-1, oxygen=False)
+    daily(database, FIRST + timedelta(days=6), 99, at=NOW - timedelta(days=1))
+    current, _ = overview(client, source)
+    data = current["period_stress"]
+    assert data["mean_value"] == 25 and data["eligible_days"] == 2
+    assert [p["value"] for p in data["figure"]["points"]
+            if p.get("from_summary")] == [0, 50]
+    assert all("2099-01-13" not in dict(row["days"]) for row in current["history"])
+
+
+def test_respiration_only_for_verified_unoccupied_wake_date(database, client, monkeypatch):
+    source = sleep(database, FIRST)
+    sleep(database, FIRST + timedelta(days=1), original={
+        "dailySleepDTO": {"calendarDate": FIRST.isoformat(), "sleepTimeSeconds": 24000,
+                          "averageRespirationValue": 22}})
+    day = FIRST + timedelta(days=2)
+    sleep(database, day)
+    stress(database, day, None, filename="respiration.json", surface="respiration",
+           extra={"avgSleepRespirationValue": None})
+    with patch.object(
+        sleep_original, "_read_original", wraps=sleep_original._read_original,
+    ) as read:
+        current, _ = overview(client, source)
+    assert current["history"][0]["days"] == [("2099-01-08", 15.5)]
+    assert read.call_count == 2
+    monkeypatch.setattr(overview_history, "MAX_SLEEP_TOTAL", 1)
+    assert not overview(client, source)[0]["history"]
+
+
+def test_empty_days_and_invalid_or_early_fields_do_not_create_observations(database, client):
+    source = daily(database, FIRST, True, peak=None, oxygen="99")
+    daily(database, FIRST + timedelta(days=1), 42,
+          at=datetime(2099, 1, 9, 20, 59, tzinfo=UTC))
+    current, html = overview(client, source)
+    assert not current["history"] and current["period_stress"]["mean_value"] is None
+    assert "data-archive-vitals" not in html
+    today = client.get("/brief?start_date=2099-01-15&end_date=2099-01-15")
+    assert today.status_code == 200
+    assert not today.context["overview"].get("history")
+
+
+@pytest.mark.parametrize("length", [366, 367, 400])
+def test_daily_limit_is_explicit_and_never_clips_the_period(database, client, length):
+    source = daily(database, FIRST, 40)
+    stress(database, FIRST + timedelta(days=1), 20, surface="stress")
+    end = FIRST + timedelta(days=1)
+    page = client.get("/brief", params={
+        "start_date": (end - timedelta(days=length - 1)).isoformat(),
+        "end_date": end.isoformat(), "garmin_source_id": source,
+    })
+    assert page.status_code == 200
+    data = page.context["overview"]["period_stress"]
+    assert data["days"] == length
+    assert data["mean_value"] == (30 if length == 366 else 20)
+    assert ("Дополнение из дневных сводок доступно" in page.text) == (length > 366)
+
+
+def test_incomplete_daily_search_never_upgrades_an_early_candidate(database, client):
+    source = daily(database, FIRST, 42)
+    stress(database, FIRST + timedelta(days=1), 14, surface="stress")
+    saved = acquire(database[2], database[3], 0, day=FIRST + timedelta(days=2),
+                    account=IDENTITY.source_instance_id, at=NOW,
+                    extra={"averageStressLevel": 90})
+    digest = saved.raw_payload.content_hash
+    path = database[0].payloads / digest[:2] / (digest + ".json")
+    assert path.exists()
+    path.write_bytes(b"{}")
+    current, _ = overview(client, source)
+    data = current["period_stress"]
+    assert data["mean_value"] == 14 and not data.get("summary_days")
+    assert not current["history"]

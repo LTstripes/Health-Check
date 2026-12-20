@@ -46,7 +46,7 @@ from healthcheck.web.imports import _batch_payload
 from healthcheck.web.overview_charts import read_overview_charts
 from healthcheck.web.overview_compare import previous_overview_window, read_overview_comparison
 from healthcheck.web.overview_comparison_view import build_comparison_view
-from healthcheck.web.overview_completed import read_completed_overview
+from healthcheck.web.overview_completed import add_summary_history, read_completed_overview
 from healthcheck.web.overview_coverage import overview_low_coverage
 from healthcheck.web.overview_rhr import read_overview_rhr
 from healthcheck.web.overview_steps import read_overview_steps_pair
@@ -1099,6 +1099,10 @@ def period_brief_page(
                     previous_window=previous_overview_window(overview["completed_window"]),
                     source_id=source_selection.get("selected_source_id"), evaluated_at=evaluated_at,
                 )
+                add_summary_history(
+                    session, request.app.state.runtime_paths, overview,
+                    overview["steps"]["items"][0], source_selection.get("selected_source_id"),
+                )
                 energy_window = overview["completed_window"]
                 intensity_day = evaluated_at.astimezone(
                     owner_zone(request.app.state.settings)).date()
@@ -1125,6 +1129,7 @@ def period_brief_page(
                     _brief_has_usable_evidence(result["display"])
                     or overview["period_sleep"]["mean_value"] is not None
                     or overview["period_stress"]["mean_value"] is not None
+                    or bool(overview.get("history"))
                     or bool(overview["body_battery"]["selected"]
                             and overview["body_battery"]["selected"]["mean_display"] is not None)
                     or any(item["dto"]["last_observation"] is not None

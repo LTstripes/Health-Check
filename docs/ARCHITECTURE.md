@@ -211,6 +211,32 @@ Incomplete reads withhold means. Sleep/Stress retain 400-day/2000-point bounds; 
 Google Steps exact 7/30. Unsupported spans stay unavailable without clipping. Selected-day Stress
 baseline is separate.
 
+### Overview additions from saved Garmin summaries (#702)
+
+The completed-day Overview alone can fill dates missing a dedicated current
+record for the selected Garmin source. Any such record reserves its date,
+including a null, invalid or ambiguous measurement. This does not change the
+scalar query, source projections, Brief packets, statistics or exports.
+
+The paired Garmin Steps reader also extracts three optional numeric fields from
+the originals it already verifies. The window must complete within its existing
+1–366 day and resource limits. Only a proven latest acquisition after the Moscow
+day boundary with a single distinct original can supply a value. The step count
+itself is irrelevant. Dated `averageStressLevel` (0–100) contributes to Overview
+stress with one equal-weight value per day in both comparison periods. Its dates
+are marked in the disclosure. Existing eligible stress stays visible when no
+supplement can be proved. A failed base series cannot be replaced by summaries.
+
+The expandable list shows only added observations, with dates and units:
+`maxStressLevel` (0–100), `averageSpo2` (daily, positive through 100 percent),
+and `dailySleepDTO.averageRespirationValue` (positive breaths per minute during
+sleep). The latter requires a unique eligible sleep duration for the same wake
+date and a matching verified sleep original. Check the selected record, source,
+observation, digest, date and duration as for Sleep Need. Read only nights
+without a respiration record in the current window, at most 400 originals,
+1 MiB each and 32 MiB total. Omit the optional sleep list on budget overflow.
+An ordinary respiration snapshot is never relabelled as a nightly average.
+
 ### Coverage, freshness and physical snapshots
 
 Acquisition completeness, usable dates, wear coverage, local-search completeness, refresh success,
