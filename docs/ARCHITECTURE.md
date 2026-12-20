@@ -934,6 +934,24 @@ success/nonempty response is not completion or ordering proof. LIST/RECONCILE mi
 usable token is terminal empty; usable token continues; null/object/string/number/boolean collection
 stays invalid. Rollup is not broadened.
 
+[Google wrist skin temperature](https://developers.google.com/health/data-types/skin-temperature)
+uses v4 LIST only. `google-refresh --stream daily_sleep_temperature_derivations --start YYYY-MM-DD
+--end YYYY-MM-DD` takes 1–14 inclusive civil dates, no family filter, existing metrics consent,
+and 25 points/page. The date filter ends exclusively on the following day. Routine owner-refresh
+also attempts it last after successful normal and wearables Google refreshes, with no stream
+override or the complete scheduled Steps catch-up set (HR optional). Its separate status does
+not advance any existing cursor, certify coverage or change required refresh results.
+
+`google-skin-temperature-v1` keeps original pages in the Google artifact store via RawArtifact,
+IngestBatch and IngestEvent, linked to the unattributed Google LIST query source and dedicated
+SyncRun. Point-level dataSource stays in each original. No other typed stream stands in for it.
+Overview checks page receipts and hashes (256 KiB/page, 512 pages, 8 MiB total) and selects
+the most recent recorded civil date in the selected period. Only complete successful acquisitions
+participate. Later runs can correct that date, empty responses do not erase records, and conflicting
+same-time records or missing inputs withhold the result. Display nightlyTemperatureCelsius minus
+baselineTemperatureCelsius from the same point in °C. Neither 30-day variability nor core body
+temperature enters the calculation.
+
 One-account Web Application OAuth uses fixed exactly registered callback
 `http://127.0.0.1:8765/oauth2/callback`, one-use persisted state, browser code flow, offline refresh
 token and explicit reauthorization for scope changes. Testing refresh tokens have seven-day limitation;
