@@ -40,6 +40,7 @@ from healthcheck.garmin.sync import (
 from healthcheck.garmin.training import TRAINING_CONTRACT_VERSION, GarminTrainingSync
 from healthcheck.google.auth import GoogleAuthService
 from healthcheck.google.contracts import GoogleQueryMode, GoogleStream
+from healthcheck.google.skin_temperature import STREAM as TEMPERATURE_STREAM
 from healthcheck.google.steps import StepsPlan, acquire_steps
 from healthcheck.google.steps_refresh import (
     MAX_REFRESH_DATES,
@@ -169,6 +170,7 @@ class OwnerRefreshReport:
 
     google_steps: dict[str, Any] | None = None
     garmin_fitness_age: str | None = None
+    google_temperature: str | None = None
 
     def as_dict(self) -> dict[str, Any]:
         result = {
@@ -204,6 +206,8 @@ class OwnerRefreshReport:
                 else OWNER_REFRESH_STEPS_CONTRACT_VERSION
             )
             result["google_steps"] = self.google_steps
+        if self.google_temperature is not None:
+            result["google_temperature"] = {"status": self.google_temperature}
         if self.garmin_fitness_age is not None:
             result["garmin_fitness_age"] = {"status": self.garmin_fitness_age}
         return result
@@ -743,6 +747,15 @@ def run_owner_refresh(
         if steps_as_of == date.min:
             raise ValueError("Steps previous civil date must be representable")
         steps_plan = StepsPlan(steps_as_of - timedelta(days=1))
+    temperature = None
+    # The installed catch-up wrapper passes the full set explicitly, with HR optional.
+    routine_streams = {surface.code for surface in PRODUCTION_SYNC_SURFACES}
+    default_google = not query_mode and not data_source_family and (
+        not streams or (
+            google_steps_catchup
+            and set(streams) | {"heart_rate"} == routine_streams
+        )
+    )
     google_steps = None
     steps_progress = None
     window_start, window_end = compute_sync_window(as_of_date, window_days)
@@ -900,7 +913,23 @@ def run_owner_refresh(
             paths, explicit_date=as_of_date if as_of is not None else None
         )
 
+        # Optional independent refresh last. Never borrow another stream's budget or cursor.
+        if (
+            default_google and google.status is GoogleSyncStatus.SUCCEEDED
+            and google_wearables_sleep.status is GoogleSyncStatus.SUCCEEDED
+            and (google_steps is None or google_steps["status"] != "reauth_required")
+        ):
+            try:
+                result = run_google_refresh(
+                    settings, start=window_start, end=window_end, auth_service=google_auth,
+                    streams=[TEMPERATURE_STREAM],
+                )
+                temperature = (result.attempts[0] if result.attempts else result).status.value
+            except (OSError, ValueError, SQLAlchemyError, RuntimeError):
+                temperature = "failed"
+
     return OwnerRefreshReport(
+        google_temperature=temperature,
         status=refresh_status,
         as_of=as_of_date.isoformat(),
         window_start=window_start.isoformat(),

@@ -22,8 +22,8 @@ Data POST 401/403 stop without recovery refresh, reauthorization or POST replay.
 No page-token following. These data attempts exclude the single startup OAuth
 refresh described below.
 Successful response bodies are bounded to 1 MiB, with at most one returned bucket.
-The documented response omits a continuation field although the request has
-paging inputs. **Pagination exhaustion and full-day coverage always remain
+The current REST response documents an optional `nextPageToken`. The original
+contract is conservative. **Pagination exhaustion and full-day coverage always remain
 unknown**, including when a continuation field is absent or the result is empty.
 Any extra envelope field (including any `nextPageToken`), incompatible shape,
 duplicate JSON key, extra bucket, or returned interval different from the exact
@@ -209,3 +209,66 @@ failure/reauth status and marks later selected dates not run. Internal receipt I
 are not emitted. Full coverage/pagination/provider timezone/finality remain unknown.
 This implementation authorizes no real collection, OAuth changes, Stable rollout,
 wrapper/schedule changes or historical backfill #522.
+
+## Explicit historical batches (#522)
+
+This is a separate manual operation. It does not use or advance owner-refresh
+progress. The one-day commands, schedule, permissions and collection policy
+remain unchanged. Use an explicitly selected external profile, with separate
+approval for real acquisition. Keep the actual dates local.
+
+```powershell
+$range = @('--start', $firstCivilDate, '--end', $lastCivilDate)
+python -m healthcheck.google.steps_history @range --dry-run
+python -m healthcheck.google.steps_history @range --data-dir $profilePath --apply
+python -m healthcheck.google.steps_history @range --data-dir $profilePath --verify
+```
+
+Both dates are inclusive ISO dates. Preview accepts 1–180 days and shows batch
+sizes without opening the profile. Apply and verify require an absolute profile
+path. Apply uses the existing Steps cached-grant preflight, profile lock and
+one startup OAuth refresh for the whole operation. Only the refreshed token
+is used. No automatic consent, retries, data redirects or continuation requests.
+
+The [v4 dailyRollUp limits](https://developers.google.com/health/reference/rest/v4/users.dataTypes.dataPoints/dailyRollUp)
+allow up to 90 Steps days and 90 points per page. Split oldest first into one
+or two contiguous requests for `google-wearables`, each from civil midnight to
+the exclusive midnight after its last day. Set `windowSizeDays=1` and `pageSize`
+to that batch's number of days. Each request has a 30-second timeout and the
+existing 1 MiB response limit. A transport error, HTTP status other than 200
+or oversize body stops the operation without storing that body.
+
+Commit each bounded response independently under
+`google-steps-acquisition-history-v1`. Keep the original bytes, one manual
+SyncRun, immutable observation and normalization attempt with the exact request
+and the existing raw civil endpoints per returned interval. Leave UTC windows,
+coverage and checkpoints alone. A date comes from the interval, never its
+position in the array. Require distinct in-range midnight-to-next-midnight
+intervals. A token, unexpected shape, duplicate, malformed count or invalid
+interval rejects the entire page. Retain its audit evidence without typed
+records and stop. A sparse or empty array or missing/null count yields a
+partial result. Keep valid observed intervals and explicit nonvalues, then
+try the next planned page. Never fill absent dates. Only a valid explicit
+count of zero supplies a zero. Even a count for every day proves neither wear
+time nor completeness, timezone or finality.
+
+The JSON report gives data `request_count`, per-batch status and counts,
+`processed_days` (ranges with committed responses, including partial or
+rejected pages) and `committed_days` (consecutive whole successful batches
+from the start). Only planned, observed or verified results exit 0. A gap,
+failure or projection mismatch exits nonzero. After interruption run
+`--verify` with the original range. To resume, apply only the outstanding
+batch using its original inclusive bounds. A repeated apply makes new HTTP
+requests and preserves acquisition evidence. The standard Steps identity
+and correction rules keep a single current row per interval.
+
+Verify opens the database read-only, without credentials or HTTP. For each
+exact batch it checks the latest original acquisition, artifact size and hash,
+request and run, reproduces the initial `google-steps-history-normalization-v1`
+projection, and compares saved states, counts and observation links through
+the Statistics evaluator. Tied latest receipts fail with `ambiguous_batch`.
+Invalid responses and replaced projection links fail with `response_invalid`
+and `projection_mismatch` respectively. Ordinary gaps remain partial.
+Generic offline replay applies the
+same validator and checks the original attempt before persistence. The
+Statistics page still presents Google for its usual 7- and 30-day windows.

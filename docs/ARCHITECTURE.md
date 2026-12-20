@@ -934,6 +934,24 @@ success/nonempty response is not completion or ordering proof. LIST/RECONCILE mi
 usable token is terminal empty; usable token continues; null/object/string/number/boolean collection
 stays invalid. Rollup is not broadened.
 
+[Google wrist skin temperature](https://developers.google.com/health/data-types/skin-temperature)
+uses v4 LIST only. `google-refresh --stream daily_sleep_temperature_derivations --start YYYY-MM-DD
+--end YYYY-MM-DD` takes 1–14 inclusive civil dates, no family filter, existing metrics consent,
+and 25 points/page. The date filter ends exclusively on the following day. Routine owner-refresh
+also attempts it last after successful normal and wearables Google refreshes, with no stream
+override or the complete scheduled Steps catch-up set (HR optional). Its separate status does
+not advance any existing cursor, certify coverage or change required refresh results.
+
+`google-skin-temperature-v1` keeps original pages in the Google artifact store via RawArtifact,
+IngestBatch and IngestEvent, linked to the unattributed Google LIST query source and dedicated
+SyncRun. Point-level dataSource stays in each original. No other typed stream stands in for it.
+Overview checks page receipts and hashes (256 KiB/page, 512 pages, 8 MiB total) and selects
+the most recent recorded civil date in the selected period. Only complete successful acquisitions
+participate. Later runs can correct that date, empty responses do not erase records, and conflicting
+same-time records or missing inputs withhold the result. Display nightlyTemperatureCelsius minus
+baselineTemperatureCelsius from the same point in °C. Neither 30-day variability nor core body
+temperature enters the calculation.
+
 One-account Web Application OAuth uses fixed exactly registered callback
 `http://127.0.0.1:8765/oauth2/callback`, one-use persisted state, browser code flow, offline refresh
 token and explicit reauthorization for scope changes. Testing refresh tokens have seven-day limitation;
@@ -965,8 +983,12 @@ Same-epoch/unorderable divergent revisions invalidate current state; strictly la
 may replace it. Old replay never restores stale value. Provider-native Fitbit Sleep Score/Readiness is
 not established by these health records; derived scores must retain separate names.
 
-[Google Steps acquisition](GOOGLE_STEPS_ACQUISITION.md) owns exact one-day wearables
-rollup/request/consent/catch-up details. [Google exercise import](GOOGLE_EXERCISE_IMPORT.md) owns exact
+[Google Steps acquisition](GOOGLE_STEPS_ACQUISITION.md) owns the single-day wearables
+rollup, consent and catch-up rules. Manual history uses the same daily intervals in
+up to two requests of at most 90 days each. Each saved response retains its exact
+civil range. Offline verification reads the original batches and checks their
+individual days against the Statistics reader. History does not advance catch-up.
+[Google exercise import](GOOGLE_EXERCISE_IMPORT.md) owns exact
 resource/revision/pagination fields. Exercise is explicit `exercise/list/ google-wearables` over 1–14
 civil start dates, maximum four pages/twelve data attempts. Resource names identify sessions; updateTime
 orders corrections; active versus elapsed duration stays distinct. It does not pool with Garmin or
@@ -987,6 +1009,7 @@ automatically extend cycling statistics/default streams.
 | `r297-google-daily-vitals-read-v1` | Saved daily vitals | Source/date/state/units | Not within-sleep measurements; UI clips long custom requests to trailing 400 inclusive dates with visible scope, not full Brief/Garmin period. |
 | `google-steps-countsum-v1` | Typed Steps | Exact interval/int64 | [Steps semantics](#steps). |
 | `google-steps-acquisition-v1` | Explicit acquisition | Request/raw context | Detailed contract linked above. |
+| `google-steps-acquisition-history-v1` | Explicit history | Batch request, originals, per-day intervals | No retries or inferred coverage. |
 | `google-steps-acquisition-normalization-v1` | Acquisition replay | Immutable request context | No generic timezone proof. |
 | `google-steps-owner-catchup-v1` | Owner catch-up | Bound cursor | Not pre-activation history proof. |
 | `google-exercise-acquisition-v1` | Exercise fetch | Pages/window receipt | Explicit operation. |

@@ -66,6 +66,11 @@
   При медленном переходе по ссылке виден [индикатор загрузки](https://github.com/LTstripes/Health-Check/pull/698).
 - При расчёте по внутридневным отсчётам стресса Garmin [исключены служебные коды](https://github.com/LTstripes/Health-Check/pull/696)
   вне диапазона 0–100. Исходные записи и дневная оценка Garmin сохранены.
+- [Сводки Garmin](https://github.com/LTstripes/Health-Check/pull/705) дополняют историю стресса,
+  SpO₂ и дыхания в «Обзоре». Заряд при пробуждении показан отдельно от дневного максимума.
+  Ночи без временной шкалы могут показывать длительности фаз из сохранённого оригинала.
+- [Короткие пробуждения Google](https://github.com/LTstripes/Health-Check/pull/703) отмечаются
+  поверх графика по явным интервалам бодрствования. Время сна повторно не уменьшается.
 
 ## Дальше
 
@@ -74,12 +79,15 @@
   [HRV, пульса и Body Battery](https://github.com/LTstripes/Health-Check/pull/691)
   и [SpO₂](https://github.com/LTstripes/Health-Check/pull/696). Проверяем смену дат, повторы
   и поздние исправления. Остаётся решить, как сохранить детали занятий и других неполных потоков.
+  Доступна [ручная сверка ночных сводок](https://github.com/LTstripes/Health-Check/pull/700).
   Перевод этих потоков в Stable требует отдельного решения.
 - [#669](https://github.com/LTstripes/Health-Check/issues/669) · [чтение за 1, 7 и 30 дней](https://github.com/LTstripes/Health-Check/pull/680)
   проверено через CLI и MCP. Codex проверен на синтетике. Остаются отдельные подключения
   клиентов и проверка выбора инструмента в чате.
-- Отложены [длинные периоды](https://github.com/LTstripes/Health-Check/issues/380)
-  и [загрузка прошлых шагов Google](https://github.com/LTstripes/Health-Check/issues/522).
+- Для [истории шагов Google](https://github.com/LTstripes/Health-Check/issues/522) и
+  [ночной температуры кожи](https://github.com/LTstripes/Health-Check/issues/706)
+  предусмотрена проверка в Test. В установленный выпуск эти изменения не входят.
+- Отложены [длинные периоды](https://github.com/LTstripes/Health-Check/issues/380).
   Годовое чтение сна приостановлено после таймаутов. Отдельно доступны шаги Garmin за всю историю.
 - Открыты [проверка защиты main](https://github.com/LTstripes/Health-Check/issues/126)
   и [аудит исторических метаданных](https://github.com/LTstripes/Health-Check/issues/167).
@@ -88,14 +96,19 @@
 
 ## Установлено
 
-20.12.2026 Stable обновлён с `8036ee5b` до [`0459cad0`](https://github.com/LTstripes/Health-Check/commit/0459cad018bd0a0b0aef13305e1f57744d967853)
-без изменения схемы. [CI на main](https://github.com/LTstripes/Health-Check/actions/runs/50541884664/attempts/3)
-прошёл после повторного запуска итогового задания. [Проверка установки](https://github.com/LTstripes/Health-Check/pull/698#issuecomment-7882033513)
-охватила обе службы, пробу автозапуска, переходы в Chrome и сверку MCP с CLI.
+20.12.2026 Stable обновлён с `0459cad0` до [`a12755af`](https://github.com/LTstripes/Health-Check/commit/a12755af3b6e0c4e9d50398c8937753947d58bce)
+после [CI на main](https://github.com/LTstripes/Health-Check/actions/runs/50608870856).
+Схема сохранена. [Проверка установки](https://github.com/LTstripes/Health-Check/pull/705#issuecomment-7884879945)
+охватила пробное восстановление резервной копии, обе службы, проверку автозапуска,
+карточки в Chrome и сверку MCP с CLI. Повторный разбор HRV проверен отдельно от установки.
 Ручная приёмка владельцем учитывается отдельно.
 
 <a id="history"></a>
 ## История
+
+20.12.2026 · в [`0459cad0`](https://github.com/LTstripes/Health-Check/pull/698#issuecomment-7882033513)
+установлен индикатор перехода между страницами. [CI](https://github.com/LTstripes/Health-Check/actions/runs/50541884664/attempts/3)
+прошёл после повторного запуска итогового задания.
 
 20.12.2026 · первая установка `8036ee5b` включала [исправления интерфейса](https://github.com/LTstripes/Health-Check/pull/695)
 и [обработку стресса](https://github.com/LTstripes/Health-Check/pull/696).
