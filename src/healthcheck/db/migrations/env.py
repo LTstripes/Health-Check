@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from time import monotonic_ns
+
 from alembic import context
 from sqlalchemy import create_engine
 
@@ -10,6 +12,7 @@ from healthcheck.db.base import Base
 
 config = context.config
 target_metadata = Base.metadata
+_CHECK_CACHE_KIB = 128 * 1024
 
 
 def run_migrations_offline() -> None:
@@ -30,7 +33,25 @@ def run_migrations_offline() -> None:
 def _sqlite_foreign_key_violations(connection) -> list[tuple]:
     """Return raw PRAGMA foreign_key_check rows (works even while FKs are off)."""
 
-    return list(connection.exec_driver_sql("PRAGMA foreign_key_check").fetchall())
+    # SQLite reports a negative size in KiB and a positive size in pages.
+    original = connection.exec_driver_sql("PRAGMA main.cache_size").scalar_one()
+    current_kib = -original
+    if original > 0:
+        page_size = connection.exec_driver_sql("PRAGMA main.page_size").scalar_one()
+        current_kib = original * page_size // 1024
+    increase = current_kib < _CHECK_CACHE_KIB
+    try:
+        if increase:
+            connection.exec_driver_sql(f"PRAGMA main.cache_size=-{_CHECK_CACHE_KIB}")
+        start = monotonic_ns()
+        violations = connection.exec_driver_sql("PRAGMA foreign_key_check").fetchall()
+        timing = config.attributes.get("sqlite_preflight")
+        if timing is not None:
+            timing["foreign_key_check_ms"] = (monotonic_ns() - start) // 1_000_000
+        return violations
+    finally:
+        if increase:
+            connection.exec_driver_sql(f"PRAGMA main.cache_size={original}")
 
 
 def run_migrations_online() -> None:

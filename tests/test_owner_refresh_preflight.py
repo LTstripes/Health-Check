@@ -8,11 +8,13 @@ import pytest
 from sqlalchemy import Engine, event
 
 from healthcheck import owner_refresh
+from healthcheck.config import Settings
+from healthcheck.db.engine import migrate_database
 from healthcheck.garmin import sync as garmin_sync
 from healthcheck.garmin.auth import GarminAuthResult, GarminAuthStatus
 from healthcheck.google import steps
 from healthcheck.google.auth import ALLOWED_SCOPES
-from healthcheck.runtime import resolve_runtime_paths
+from healthcheck.runtime import prepare_runtime, resolve_runtime_paths
 from test_garmin_incremental_sync import _DatedStepsClient
 from test_garmin_training import _Client as TrainingClient
 from test_google_steps_acquisition import Transport, granted, response
@@ -84,6 +86,10 @@ def test_shared_preflight_across_collectors_and_steps_dates(monkeypatch, tmp_pat
         assert report.google_steps["pending_date_count"] == 0
         assert len(count_checks) == 1
         count_checks.clear()
+        preflight = report.timing["phases"]["sqlite_preflight"]
+        assert set(preflight) == {"duration_ms", "foreign_key_check_ms"}
+        assert type(preflight["foreign_key_check_ms"]) is int
+        assert 0 <= preflight["foreign_key_check_ms"] <= preflight["duration_ms"]
         timing = report.timing["phases"]["google_steps"]
         assert all(isinstance(timing[k], int) for k in ("authorization_ms", "data_http_ms",
                                                         "persistence_ms"))
@@ -127,3 +133,42 @@ def test_invalid_foreign_key_stops_before_auth_and_retry_scans_again(
         ):
             owner_refresh.run_owner_refresh(settings)
         assert len(count_checks) == expected
+
+
+@pytest.mark.parametrize(
+    ("initial", "during", "fail"),
+    [
+        (-2000, -131072, False),
+        (500, -131072, True),
+        (16384, 16384, False),  # 16,384 pages at 8 KiB already provide 128 MiB.
+        (-196608, -196608, False),
+    ],
+)
+def test_cache_is_scoped_to_full_check(tmp_path, initial, during, fail):
+    paths = prepare_runtime(Settings(data_dir=tmp_path / "runtime"))
+    observed = []
+
+    def configure(db, _record):
+        db.execute("PRAGMA page_size=8192")
+        db.execute(f"PRAGMA main.cache_size={initial}")
+
+    def observe(_conn, cursor, statement, _params, _context, _many):
+        if statement == "PRAGMA foreign_key_check":
+            observed.append(cursor.connection.execute("PRAGMA main.cache_size").fetchone()[0])
+            if fail:
+                raise RuntimeError("synthetic check failure")
+        elif observed and statement == "PRAGMA foreign_keys=ON":
+            observed.append(cursor.connection.execute("PRAGMA main.cache_size").fetchone()[0])
+
+    event.listen(Engine, "connect", configure)
+    event.listen(Engine, "before_cursor_execute", observe)
+    try:
+        if fail:
+            with pytest.raises(RuntimeError, match="synthetic check failure"):
+                migrate_database(paths)
+        else:
+            migrate_database(paths)
+        assert observed == [during, initial]
+    finally:
+        event.remove(Engine, "before_cursor_execute", observe)
+        event.remove(Engine, "connect", configure)

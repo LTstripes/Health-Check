@@ -816,6 +816,11 @@ resume after the last committed date. A new run, including a standalone collecto
 that needs the database, prepares the database again.
 
 The refresh report records SQLite preparation in `timing.phases.sqlite_preflight.duration_ms`.
+The same object reports `foreign_key_check_ms` for the full foreign-key scan when it ran.
+This time is already included in preparation. The migration connection temporarily requests
+128 MiB of SQLite page cache for the scan if its configured cache is smaller. It restores
+the original setting even on failure. The scan still runs before provider access and a broken
+reference still stops refresh.
 When Steps is enabled, `timing.phases.google_steps` includes time spent on authorization, data
 HTTP requests, retry waits and persistence. Use these phases to diagnose a slow run. The total
 also includes work outside the individual phases.
