@@ -325,7 +325,8 @@ def test_owner_refresh_runs_garmin_and_both_google_layers(monkeypatch, tmp_path)
     phases = report.as_dict()["timing"]["phases"]
     assert report.as_dict()["timing"]["clock"] == "monotonic"
     assert report.as_dict()["timing"]["unit"] == "milliseconds"
-    assert phases["sqlite_preflight"] == {"duration_ms": 5}
+    assert phases["sqlite_preflight"]["duration_ms"] == 5
+    assert phases["sqlite_preflight"]["foreign_key_check_ms"] >= 0
     assert phases["garmin_normal"] == {"duration_ms": 15}
     assert phases["garmin_training"] == {"duration_ms": 20}
     assert phases["google_normal"]["duration_ms"] == 50
@@ -498,7 +499,8 @@ def test_owner_refresh_serializes_only_sanitized_timing_metadata(monkeypatch, tm
     timing = report.as_dict()["timing"]
     phases = timing["phases"]
     assert report.status is OwnerRefreshStatus.SUCCEEDED
-    assert phases["sqlite_preflight"] == {"duration_ms": 1}
+    assert phases["sqlite_preflight"]["duration_ms"] == 1
+    assert phases["sqlite_preflight"]["foreign_key_check_ms"] >= 0
     assert phases["google_normal"]["heart_rate_by_civil_day"] == [
         {
             "civil_day": "2099-01-10",

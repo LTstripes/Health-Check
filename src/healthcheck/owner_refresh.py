@@ -795,12 +795,13 @@ def run_owner_refresh(
             ):
                 raise OwnerRefreshPolicyError("collection_policy_conflict")
 
+        preflight_timing: dict[str, int] = {}
         preflight_started_ns = monotonic_ns()
         try:
-            resources.enter_context(ingestion_database(paths))
+            resources.enter_context(ingestion_database(paths, preflight_timing=preflight_timing))
         except (OSError, ValueError, SQLAlchemyError, CommandError, RuntimeError) as exc:
             raise OwnerRefreshRuntimeError("database_preparation_failed") from exc
-        preflight_duration_ms = _elapsed_milliseconds(preflight_started_ns)
+        preflight_timing["duration_ms"] = _elapsed_milliseconds(preflight_started_ns)
 
         if google_steps_catchup:
             try:
@@ -946,7 +947,7 @@ def run_owner_refresh(
             "clock": "monotonic",
             "unit": "milliseconds",
             "phases": {
-                "sqlite_preflight": {"duration_ms": preflight_duration_ms},
+                "sqlite_preflight": preflight_timing,
                 "garmin_normal": {"duration_ms": garmin_duration_ms},
                 "garmin_training": {"duration_ms": garmin_training_duration_ms},
                 "google_normal": {

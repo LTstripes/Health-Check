@@ -80,15 +80,20 @@ def _alembic_config(paths: RuntimePaths) -> Config:
     return config
 
 
-def migrate_database(paths: RuntimePaths) -> None:
+def migrate_database(paths: RuntimePaths, *, timing: dict[str, int] | None = None) -> None:
     """Upgrade the external database to the latest checked-in migration."""
 
     paths.root.mkdir(parents=True, exist_ok=True)
-    command.upgrade(_alembic_config(paths), "head")
+    config = _alembic_config(paths)
+    if timing is not None:
+        config.attributes["sqlite_preflight"] = timing
+    command.upgrade(config, "head")
 
 
 @contextmanager
-def ingestion_database(paths: RuntimePaths) -> Iterator[Engine]:
+def ingestion_database(
+    paths: RuntimePaths, *, preflight_timing: dict[str, int] | None = None,
+) -> Iterator[Engine]:
     """Prepare once per synchronous ingestion and profile. Each caller owns its transactions."""
     with ExternalRuntimeOperationLock(paths):
         engines = getattr(_ingestion_state, "engines", None)
@@ -98,7 +103,7 @@ def ingestion_database(paths: RuntimePaths) -> Iterator[Engine]:
         if key in engines:
             yield engines[key]
             return
-        migrate_database(paths)
+        migrate_database(paths, timing=preflight_timing)
         engine = create_sqlite_engine(paths)
         engines[key] = engine
         try:
