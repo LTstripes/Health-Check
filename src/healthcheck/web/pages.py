@@ -303,35 +303,6 @@ def _brief_source_label(source: object) -> str:
     return f"{provider_label} · {model_text}" if model_text else provider_label
 
 
-def _brief_coverage_warning(brief: object) -> str | None:
-    """Summarize relevant coverage warnings without changing packet states."""
-
-    if not isinstance(brief, Mapping):
-        return None
-    sections = brief.get("sections")
-    if not isinstance(sections, Mapping):
-        return None
-    warnings: list[str] = []
-    quality = sections.get("data_quality")
-    coverage = quality.get("coverage") if isinstance(quality, Mapping) else None
-    for provider in (coverage or {}).get("provider_states") or []:
-        if not isinstance(provider, Mapping):
-            continue
-        state = str(provider.get("state") or "unknown")
-        if state not in {"present", "confirmed_empty", "not_requested"}:
-            provider_name = {"garmin_connect": "Garmin", "google": "Google"}.get(
-                provider.get("provider_code"), "Источник"
-            )
-            warnings.append(f"{provider_name}: {_brief_owner_state(state)}")
-    sparse_note = (coverage or {}).get("weight_sparse_note")
-    if sparse_note:
-        warnings.append(
-            "Нерегулярные измерения веса сами по себе не означают сбой источника; "
-            "обновление источника не означает новое измерение."
-        )
-    return " · ".join(dict.fromkeys(warnings)) or None
-
-
 _FRESHNESS_PROVIDER_STATES = {
     "fresh": "свежие данные",
     "quiet": "нет новых событий",

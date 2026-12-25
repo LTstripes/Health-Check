@@ -151,15 +151,6 @@ def _required_text(value: str, field_name: str) -> str:
     return normalized
 
 
-def _date_or_none(value: date | str | None, field_name: str) -> date | None:
-    if value is None or isinstance(value, date):
-        return value
-    try:
-        return date.fromisoformat(value)
-    except (TypeError, ValueError) as exc:
-        raise ValueError(f"{field_name} must be an ISO date") from exc
-
-
 def _as_utc(value: datetime | None) -> datetime | None:
     """Validate and normalize a timestamp that is persisted as a UTC instant."""
 

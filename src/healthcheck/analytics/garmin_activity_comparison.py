@@ -657,15 +657,6 @@ def _assemble_session_metric(
     )
 
 
-def _coverage_lookup(
-    session_block: ComparedActivitySession, metric_code: str
-) -> SessionMetricCoverage:
-    for item in session_block.metric_coverage:
-        if item.metric_code == metric_code:
-            return item
-    raise KeyError(metric_code)
-
-
 def _assemble_record_metrics(
     session: Session,
     *,
