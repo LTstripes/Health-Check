@@ -289,10 +289,138 @@ def test_battery_rejects_bad_pairs_columns_times_and_identity(vitals, wire):
     earlier = rows[-2]
     earlier.pop("endTimestampLocal")
     earlier["endTimestampGMT"] = f"{DAY}T01:00:00.0"
-    earlier[VALUES] = pair
-    _queue(wire, [*cardio_data, rows])
-    assert call("import", code=1)["streams"][BB]["status"] == "error"
+    shifted = [pair[0], [stamp + 1, 80]]
+    for left, right in ((pair, pair), (pair, shifted), (shifted, pair), (shifted, shifted)):
+        earlier[VALUES], row[VALUES] = left, right
+        _queue(wire, [*cardio_data, rows])
+        assert call("import", code=1)["streams"][BB]["error"] == "conflicting_sample"
     assert call(*READ)["streams"][BB]["state"] == "unavailable"
+
+
+def test_battery_pair_overlap_precedence_within_one_day():
+    row = _replies()[-1][-1]
+    stamp = row[VALUES][0][0]
+    shifted = [[stamp, 80], [stamp + 1, 80]]
+    unequal = [[stamp, 20], [stamp, 19]]
+    steady = [[stamp, 20]] * 2
+    for neighbor, error in (
+        (steady, "ambiguous_pair"),
+        ([[stamp + 1, 20]] * 2, "ambiguous_pair"),
+        (unequal, "ambiguous_pair"),
+        (steady * 2, "conflicting_sample"),
+        (steady + [[stamp, 19]] * 2, "conflicting_sample"),
+        (steady + [[stamp, 19], [0, 19]], "invalid_time"),
+    ):
+        for samples in (shifted + neighbor, neighbor + shifted):
+            with pytest.raises(battery.PersonalError) as caught:
+                battery._points({**row, VALUES: samples}, DAY, AT)
+            assert caught.value.category == error
+
+
+def test_battery_rejects_only_ambiguous_days_then_fills_gaps(vitals, wire, monkeypatch):
+    call, state = vitals
+    replies = _replies()
+    rows = replies[-1]
+    stamp = rows[2][VALUES][0][0]
+    rows[2][VALUES] = [[stamp, 80], [stamp + 1, 80], [stamp, 20], [stamp, 19]]
+    rows[-1][VALUES][1][1] -= 1
+    rejected = [rows[2]["date"], str(DAY)]
+    for n in range(2):
+        now = AT + timedelta(microseconds=n)
+        _clock(monkeypatch, now)
+        _queue(wire, replies)
+        report = call("import", code=1)
+        assert report["status"] == "partial"
+        assert report["streams"][BB] == {
+            "status": "partial", "stage": BB, "error": "ambiguous_pair",
+            "changed_days": 5 if n == 0 else 0, "rejected_days": rejected,
+            "last_success_at": now.isoformat(),
+        }
+    for row in rows:
+        streams = call("read", "--date", row["date"])["streams"]
+        assert streams["hrv"]["state"] == streams[HR]["state"] == "value"
+        current = streams[BB]
+        if row["date"] in rejected:
+            assert current["state"] == "unavailable" and current["value"] is None
+            assert current["error"] == "ambiguous_pair" and current["versions"] == 0
+        else:
+            assert current["value"] == {VALUES: row[VALUES][::2]} and current["versions"] == 1
+    before = state.read_bytes()
+    _queue(wire, _replies())
+    assert call("import", code=1)["streams"][BB]["error"] == "conflicting_receipt"
+    assert state.read_bytes() == before
+    _clock(monkeypatch, AT + timedelta(microseconds=2))
+    _queue(wire, _replies())
+    assert call("import")["streams"][BB]["changed_days"] == 2
+    assert call(*READ)["streams"][BB]["versions"] == 1
+    assert b"rejected_days" not in state.read_bytes()
+
+
+def test_battery_gap_masks_old_value_across_disable_and_rolling_window(vitals, wire, monkeypatch):
+    call, state = vitals
+    _queue(wire, _replies())
+    call("import")
+    assert b"rejected_days" not in state.read_bytes()  # Original state format.
+    previous = json.loads(state.read_bytes())["streams"][BB]["days"]
+    _clock(monkeypatch, AT + timedelta(microseconds=1))
+    replies = _replies()
+    for row in (replies[-1][0], replies[-1][-2], replies[-1][-1]):
+        row[VALUES][0][1] -= 1
+    _queue(wire, replies)
+    assert call("import", code=1)["streams"][BB]["changed_days"] == 0
+    assert call("disable") == call("import") == {"status": "disabled"}
+    assert call(*READ)["channel"] == "legacy"
+    call("enable")
+    gap = call(*READ)["streams"][BB]
+    assert gap["state"] == "unavailable" and gap["value"] is None
+    assert gap["versions"] == 1 and gap["received_at"] == AT.isoformat()
+    _clock(monkeypatch, AT + timedelta(days=1))
+    replies = _replies(DAY + timedelta(days=1))
+    replies[-1][-2][VALUES][0][1] = replies[-1][-2][VALUES][1][1] = 49
+    _queue(wire, replies)
+    assert call("import")["streams"][BB]["changed_days"] == 2
+    assert call("read", "--date", str(START))["streams"][BB]["error"] == "ambiguous_pair"
+    assert call(*READ)["streams"][BB]["versions"] == 2
+    # The preceding day returned to its original value after a gap.
+    same = call("read", "--date", str(DAY - timedelta(days=1)))["streams"][BB]
+    assert same["state"] == "value" and same["versions"] == 1 and "error" not in same
+    assert same["first_received_at"] == AT.isoformat()
+    assert same["received_at"] == (AT + timedelta(days=1)).isoformat()
+    days = json.loads(state.read_bytes())["streams"][BB]["days"]
+    assert days[str(START)] == previous[str(START)] and days[str(DAY)][:-1] == previous[str(DAY)]
+
+
+def test_battery_only_partial_still_saves_but_invalid_windows_never_do(vitals, wire, monkeypatch):
+    call, state = vitals
+
+    def fallback(rows):
+        _queue(wire, [{}, {}, {"data": _week()}, rows])
+        return call("import", code=1)
+
+    rows = _replies()[-1]
+    rows[0][VALUES][1][1] -= 1
+    report = fallback(rows)
+    assert report["status"] == report["streams"][BB]["status"] == "partial"
+    assert report["streams"][BB]["changed_days"] == 6
+    assert call(*READ)["streams"][BB]["value"] == {VALUES: rows[-1][VALUES][::2]}
+    before = state.read_bytes()
+    _clock(monkeypatch, AT + timedelta(microseconds=1))
+    for row in rows[1:]:
+        row[VALUES][1][1] -= 1
+    for error in ("ambiguous_pair", "invalid_sample", "identity_conflict"):
+        if error == "invalid_sample":
+            rows[1][VALUES][1][1] += 1  # Even a valid date cannot advance this window.
+            rows[-1][VALUES][-1][1] = True
+        if error == "identity_conflict":
+            rows[-1][VALUES][-1][1] = 20
+            rows[-1]["userProfilePK"] = ACCOUNT + 1
+        report = fallback(rows)
+        assert report["status"] == "failed" and report["streams"][BB]["error"] == error
+        assert state.read_bytes() == before
+    broken = json.loads(before)
+    del broken["streams"][BB]["rejected_days"]
+    state.write_text(json.dumps(broken))
+    assert call(*READ, code=1)["error"] == "invalid_state"
 
 
 def test_independent_failures_keep_the_entire_previous_window(vitals, wire, monkeypatch):
