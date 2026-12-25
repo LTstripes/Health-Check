@@ -90,17 +90,16 @@ def _points(row, day, received, seen=None):
         if clocks & seen:
             raise PersonalError(STAGE, "conflicting_sample")
         seen.update(clocks)
-    points = {}
-    ambiguous = False
-    for low, high in zip(samples[::2], samples[1::2], strict=True):
-        if json.dumps(low) != json.dumps(high):
-            ambiguous = True
-            continue
-        epoch = low[columns["timestamp"]]
-        if epoch in points:
-            raise PersonalError(STAGE, "conflicting_sample")
-        points[epoch] = low[columns["bodyBatteryLevel"]]
-    if ambiguous:
+    # Within one day, only two collapsible pairs can establish a hard conflict.
+    # An overlap involving a disputed pair rejects that whole day in either order.
+    pairs = zip(samples[::2], samples[1::2], strict=True)
+    collapsible = [low for low, high in pairs if json.dumps(low) == json.dumps(high)]
+    points = {
+        item[columns["timestamp"]]: item[columns["bodyBatteryLevel"]] for item in collapsible
+    }
+    if len(points) != len(collapsible):
+        raise PersonalError(STAGE, "conflicting_sample")
+    if 2 * len(collapsible) != len(samples):
         raise PersonalError(STAGE, "ambiguous_pair")
     return [[epoch, points[epoch]] for epoch in sorted(points)]
 

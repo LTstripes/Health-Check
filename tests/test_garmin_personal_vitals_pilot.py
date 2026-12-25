@@ -289,17 +289,40 @@ def test_battery_rejects_bad_pairs_columns_times_and_identity(vitals, wire):
     earlier = rows[-2]
     earlier.pop("endTimestampLocal")
     earlier["endTimestampGMT"] = f"{DAY}T01:00:00.0"
-    earlier[VALUES] = pair
-    _queue(wire, [*cardio_data, rows])
-    assert call("import", code=1)["streams"][BB]["status"] == "error"
+    shifted = [pair[0], [stamp + 1, 80]]
+    for left, right in ((pair, pair), (pair, shifted), (shifted, pair), (shifted, shifted)):
+        earlier[VALUES], row[VALUES] = left, right
+        _queue(wire, [*cardio_data, rows])
+        assert call("import", code=1)["streams"][BB]["error"] == "conflicting_sample"
     assert call(*READ)["streams"][BB]["state"] == "unavailable"
+
+
+def test_battery_pair_overlap_precedence_within_one_day():
+    row = _replies()[-1][-1]
+    stamp = row[VALUES][0][0]
+    shifted = [[stamp, 80], [stamp + 1, 80]]
+    unequal = [[stamp, 20], [stamp, 19]]
+    steady = [[stamp, 20]] * 2
+    for neighbor, error in (
+        (steady, "ambiguous_pair"),
+        ([[stamp + 1, 20]] * 2, "ambiguous_pair"),
+        (unequal, "ambiguous_pair"),
+        (steady * 2, "conflicting_sample"),
+        (steady + [[stamp, 19]] * 2, "conflicting_sample"),
+        (steady + [[stamp, 19], [0, 19]], "invalid_time"),
+    ):
+        for samples in (shifted + neighbor, neighbor + shifted):
+            with pytest.raises(battery.PersonalError) as caught:
+                battery._points({**row, VALUES: samples}, DAY, AT)
+            assert caught.value.category == error
 
 
 def test_battery_rejects_only_ambiguous_days_then_fills_gaps(vitals, wire, monkeypatch):
     call, state = vitals
     replies = _replies()
     rows = replies[-1]
-    rows[2][VALUES][1][0] += 1  # One millisecond still makes a different pair.
+    stamp = rows[2][VALUES][0][0]
+    rows[2][VALUES] = [[stamp, 80], [stamp + 1, 80], [stamp, 20], [stamp, 19]]
     rows[-1][VALUES][1][1] -= 1
     rejected = [rows[2]["date"], str(DAY)]
     for n in range(2):
@@ -341,7 +364,7 @@ def test_battery_gap_masks_old_value_across_disable_and_rolling_window(vitals, w
     previous = json.loads(state.read_bytes())["streams"][BB]["days"]
     _clock(monkeypatch, AT + timedelta(microseconds=1))
     replies = _replies()
-    for row in (replies[-1][0], replies[-1][-1]):
+    for row in (replies[-1][0], replies[-1][-2], replies[-1][-1]):
         row[VALUES][0][1] -= 1
     _queue(wire, replies)
     assert call("import", code=1)["streams"][BB]["changed_days"] == 0
@@ -358,6 +381,11 @@ def test_battery_gap_masks_old_value_across_disable_and_rolling_window(vitals, w
     assert call("import")["streams"][BB]["changed_days"] == 2
     assert call("read", "--date", str(START))["streams"][BB]["error"] == "ambiguous_pair"
     assert call(*READ)["streams"][BB]["versions"] == 2
+    # The preceding day returned to its original value after a gap.
+    same = call("read", "--date", str(DAY - timedelta(days=1)))["streams"][BB]
+    assert same["state"] == "value" and same["versions"] == 1 and "error" not in same
+    assert same["first_received_at"] == AT.isoformat()
+    assert same["received_at"] == (AT + timedelta(days=1)).isoformat()
     days = json.loads(state.read_bytes())["streams"][BB]["days"]
     assert days[str(START)] == previous[str(START)] and days[str(DAY)][:-1] == previous[str(DAY)]
 

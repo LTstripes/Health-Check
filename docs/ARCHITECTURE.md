@@ -743,11 +743,13 @@ exclusive end. Keep one ordered pair of epoch milliseconds and value per instant
 Body Battery requests the range with `chunks=480`. It has no own profile key.
 Require a successful bound stream under the same token, or verify the profile on
 all seven Garmin rows via one v2 daily summaries GET. A conflicting account in
-either stream blocks Body Battery. Accept only identical adjacent min/max pairs,
-reject repeated coordinates after collapsing the pairs and preserve levels 0–100.
-If both samples are valid but differ, reject that date without rounding or filling
-points. Validate all seven dates, both halves of every pair and cross-day coordinates
-before accepting any day. For a mix of accepted and disputed dates, report Body Battery as
+either stream blocks Body Battery. Validate both samples of every pair on all
+seven dates, including times and levels 0–100. Collapse only identical adjacent
+min/max pairs. A repeated timestamp across days or between two collapsible pairs
+fails the stream with `conflicting_sample`, even when other pairs are disputed.
+If two valid samples in a pair differ, reject the entire date without rounding or
+filling points. This includes same-day overlaps involving a disputed pair in either
+order. For a mix of accepted and disputed dates, report Body Battery as
 `partial` with `error=ambiguous_pair` and list `rejected_days` in the private output.
 This alone can advance the pilot with exit 1. Seven disputed dates fail the stream
 without changing it. All other validation and identity failures still block the stream.
