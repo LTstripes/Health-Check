@@ -1772,40 +1772,6 @@ def _incoming_origins(
     )
 
 
-def _normalized_evidence_row(
-    group_key: str,
-    normalized: NormalizedField,
-    extracted: ExtractionResult,
-) -> dict[str, Any]:
-    return {
-        "measurement_group_key": group_key,
-        "metric_code": normalized.metric_code,
-        "proposed_value": _storage_equivalent_float(normalized.proposed_value),
-        "proposed_unit": normalized.proposed_unit,
-        "proposed_source_timestamp": _timestamp_text(normalized.source_timestamp),
-        "proposed_source_local_date": _date_text(normalized.source_local_date),
-        "temporal_precision": normalized.temporal_precision,
-        "source_text": normalized.source_text,
-        "extractor_name": extracted.extractor_name,
-        "extractor_version": extracted.extractor_version,
-        "model_name": extracted.model_name,
-        "model_version": extracted.model_version,
-        "prompt_version": extracted.prompt_version,
-        "schema_version": extracted.schema_version,
-        "confidence": _storage_equivalent_float(normalized.confidence),
-        "evidence_region_json": (
-            None
-            if normalized.evidence_region is None
-            else canonical_json(normalized.evidence_region)
-        ),
-        "algorithm_code": normalized.algorithm_code,
-        "algorithm_version": normalized.algorithm_version,
-        "provider_code": resolve_provider_code(extracted.provider_code),
-        "source_timezone": normalized.source_timezone,
-        "source_utc_offset_minutes": normalized.source_utc_offset_minutes,
-    }
-
-
 def _normalized_evidence_row_with_origins(
     group_key: str,
     normalized: NormalizedField,

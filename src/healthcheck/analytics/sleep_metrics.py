@@ -211,14 +211,6 @@ def _metric_map(
     return {row.metric_code: row for row in rows}
 
 
-def _metric_value(row: GarminRecordMetric | GoogleRecordMetric | None) -> object:
-    if row is None:
-        return None
-    if row.value_number is not None:
-        return row.value_number
-    return row.value_text
-
-
 def _finite_number(value: object) -> int | float | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
