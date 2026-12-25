@@ -46,6 +46,17 @@ def _window(raw, days, profile_pk, *, summaries=False):
     return result
 
 
+def _collapsible(low, high, columns):
+    clock, level = columns["timestamp"], columns["bodyBatteryLevel"]
+    levels = low[level], high[level]
+    # Both times were validated. A shifted empty pair disputes the whole day.
+    if levels == (None, None) and low[clock] != high[clock]:
+        return False
+    if any(type(value) not in (int, float) or not 0 <= value <= 100 for value in levels):
+        raise PersonalError(STAGE, "invalid_sample")
+    return json.dumps(low) == json.dumps(high)
+
+
 def _points(row, day, received, seen=None):
     if not {"startTimestampGMT", "endTimestampGMT"} <= row.keys():
         raise PersonalError(STAGE, "invalid_window")
@@ -79,12 +90,9 @@ def _points(row, day, received, seen=None):
         if not isinstance(sample, list) or len(sample) != len(columns):
             raise PersonalError(STAGE, "invalid_sample")
         epoch = sample[columns["timestamp"]]
-        level = sample[columns["bodyBatteryLevel"]]
         stamp = _stamp(epoch) if type(epoch) is int else None
         if stamp is None or not bounds[0] <= stamp < bounds[1] or stamp > received:
             raise PersonalError(STAGE, "invalid_time")
-        if type(level) not in (int, float) or not 0 <= level <= 100:
-            raise PersonalError(STAGE, "invalid_sample")
         clocks.add(epoch)
     if seen is not None:
         if clocks & seen:
@@ -93,7 +101,7 @@ def _points(row, day, received, seen=None):
     # Within one day, only two collapsible pairs can establish a hard conflict.
     # An overlap involving a disputed pair rejects that whole day in either order.
     pairs = zip(samples[::2], samples[1::2], strict=True)
-    collapsible = [low for low, high in pairs if json.dumps(low) == json.dumps(high)]
+    collapsible = [low for low, high in pairs if _collapsible(low, high, columns)]
     points = {
         item[columns["timestamp"]]: item[columns["bodyBatteryLevel"]] for item in collapsible
     }
