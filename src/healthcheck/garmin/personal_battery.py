@@ -46,7 +46,7 @@ def _window(raw, days, profile_pk, *, summaries=False):
     return result
 
 
-def _points(row, day, received):
+def _points(row, day, received, seen=None):
     if not {"startTimestampGMT", "endTimestampGMT"} <= row.keys():
         raise PersonalError(STAGE, "invalid_window")
     bounds = _battery_window(row, day)
@@ -73,23 +73,35 @@ def _points(row, day, received):
     samples = row.get(VALUES)
     if not isinstance(samples, list) or len(samples) > MAX_RECORDS_PER_DAY or len(samples) % 2:
         raise PersonalError(STAGE, "incomplete_day")
-    points = {}
-    for low, high in zip(samples[::2], samples[1::2], strict=True):
-        # JSON equality keeps true, 1 and 1.0 distinct even in the discarded half.
-        if json.dumps(low) != json.dumps(high):
-            raise PersonalError(STAGE, "ambiguous_pair")
-        if not isinstance(low, list) or len(low) != len(columns):
+    # A mismatched pair must not hide a malformed sample or a cross-day collision.
+    clocks = set()
+    for sample in samples:
+        if not isinstance(sample, list) or len(sample) != len(columns):
             raise PersonalError(STAGE, "invalid_sample")
-        epoch = low[columns["timestamp"]]
-        level = low[columns["bodyBatteryLevel"]]
+        epoch = sample[columns["timestamp"]]
+        level = sample[columns["bodyBatteryLevel"]]
         stamp = _stamp(epoch) if type(epoch) is int else None
         if stamp is None or not bounds[0] <= stamp < bounds[1] or stamp > received:
             raise PersonalError(STAGE, "invalid_time")
         if type(level) not in (int, float) or not 0 <= level <= 100:
             raise PersonalError(STAGE, "invalid_sample")
+        clocks.add(epoch)
+    if seen is not None:
+        if clocks & seen:
+            raise PersonalError(STAGE, "conflicting_sample")
+        seen.update(clocks)
+    points = {}
+    ambiguous = False
+    for low, high in zip(samples[::2], samples[1::2], strict=True):
+        if json.dumps(low) != json.dumps(high):
+            ambiguous = True
+            continue
+        epoch = low[columns["timestamp"]]
         if epoch in points:
             raise PersonalError(STAGE, "conflicting_sample")
-        points[epoch] = level
+        points[epoch] = low[columns["bodyBatteryLevel"]]
+    if ambiguous:
+        raise PersonalError(STAGE, "ambiguous_pair")
     return [[epoch, points[epoch]] for epoch in sorted(points)]
 
 
@@ -106,7 +118,16 @@ def fetch_battery(token, days, profile_pk, *, verified):
     raw = api._request(STAGE, path, token)
     received = _now()
     rows = _window(raw, days, profile_pk)
-    try:
-        return {day: {VALUES: _points(row, day, received)} for day, row in rows.items()}
-    except (OverflowError, RecursionError):
-        raise PersonalError(STAGE, "invalid_response") from None
+    accepted, rejected, seen = {}, [], set()
+    for day in days:
+        try:
+            accepted[day] = {VALUES: _points(rows[day], day, received, seen)}
+        except PersonalError as exc:
+            if exc.category != "ambiguous_pair":
+                raise
+            rejected.append(day)
+        except (OverflowError, RecursionError):
+            raise PersonalError(STAGE, "invalid_response") from None
+    if not accepted:
+        raise PersonalError(STAGE, "ambiguous_pair")
+    return accepted, rejected

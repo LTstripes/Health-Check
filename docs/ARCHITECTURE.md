@@ -745,6 +745,12 @@ Require a successful bound stream under the same token, or verify the profile on
 all seven Garmin rows via one v2 daily summaries GET. A conflicting account in
 either stream blocks Body Battery. Accept only identical adjacent min/max pairs,
 reject repeated coordinates after collapsing the pairs and preserve levels 0–100.
+If both samples are valid but differ, reject that date without rounding or filling
+points. Validate all seven dates, both halves of every pair and cross-day coordinates
+before accepting any day. For a mix of accepted and disputed dates, report Body Battery as
+`partial` with `error=ambiguous_pair` and list `rejected_days` in the private output.
+This alone can advance the pilot with exit 1. Seven disputed dates fail the stream
+without changing it. All other validation and identity failures still block the stream.
 For private UAT compare `bodyBatteryValuesArray` by time and level with the saved
 stress detail separately. Leave that source intact. Full-day coverage remains unknown.
 
@@ -753,11 +759,16 @@ mode and each stream's origin, UTC confirmation and versions per day. Repeats up
 confirmation. Corrections add a version, including an explicit day with no values.
 A missing date, missing required field, inconsistent coordinates, failed request or
 stale receipt preserves that stream's entire previous window. Other valid streams
-can advance. Import reports each outcome and last success. Exit 1 includes partial
+can advance. Per stream, `last_success_at` is the latest UTC confirmation of at
+least one day. Only `status=ok` confirms the full window. Exit 1 includes partial
 success and errors, 0 includes a disabled skip, and 2 indicates invalid arguments.
 
 Offline read exposes the latest version, counts, times and detailed points.
-`no_data` retains explicit nulls or empty arrays. `unavailable` has no saved day.
+`no_data` retains explicit nulls or empty arrays. `unavailable` means no saved day
+or an unresolved Body Battery pair. In the latter case read returns `value=null`,
+`error=ambiguous_pair` and the prior version count and receipt times. An optional
+`rejected_days` map stores UTC rejection times until the date passes validation,
+even across moving windows. Old files without the map have no disputed dates.
 Disable keeps all versions, prevents exchange and directs reads back to the saved
 application. Enable resumes the same binding. No Steps results, main database, UI,
 regular collection or scheduling changes occur here. Keep the output private.

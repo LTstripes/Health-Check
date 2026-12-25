@@ -88,6 +88,10 @@ class _Stream(_Record):
     origin: str
     days: dict[date, list[_Version]]
     last_success_at: AwareDatetime | None
+    # Keep the old wire format for streams without unresolved Body Battery pairs.
+    rejected_days: dict[date, AwareDatetime] = Field(
+        default_factory=dict, exclude_if=lambda days: not days,
+    )
 
 
 class _Pilot(_Record):
@@ -144,6 +148,17 @@ def _validate(name, stream):
             previous = version
         if versions[-1].received_at == stream.last_success_at:
             confirmed.add(day)
+    if stream.rejected_days and (name != "body_battery" or not confirmed):
+        raise ValueError
+    for day, rejected_at in stream.rejected_days.items():
+        if rejected_at.utcoffset() or not (
+            completion_boundary(day) <= rejected_at <= stream.last_success_at
+        ):
+            raise ValueError
+        if day in stream.days and stream.days[day][-1].received_at >= rejected_at:
+            raise ValueError
+        if rejected_at == stream.last_success_at:
+            confirmed.add(day)
     if stream.last_success_at and (
         not confirmed or confirmed != set(steps._week(max(confirmed)))
     ):
@@ -167,14 +182,22 @@ def _load(path, streams=STREAMS):
         raise PersonalError("pilot", "invalid_state") from None
 
 
-def _confirm(name, stream, days, rows, at):
+def _confirm(name, stream, days, rows, at, rejected=()):
     received = _now()
-    if rows.keys() != set(days):
+    if not rows or len(rows) + len(rejected) != len(days) or set(rows).union(rejected) != set(days):
         raise PersonalError(name, "invalid_window")
     if received < at or (stream.last_success_at and received < stream.last_success_at):
         raise PersonalError(name, "invalid_receipt")
+    if received == stream.last_success_at and set(rejected) != {
+        day for day, stamp in stream.rejected_days.items() if stamp == received
+    }:
+        raise PersonalError(name, "conflicting_receipt")
     # Validate a whole replacement window before publishing even the first day.
-    candidate = stream.model_copy(update={"days": stream.days.copy(), "last_success_at": received})
+    gaps = {day: stamp for day, stamp in stream.rejected_days.items() if day not in rows}
+    gaps.update(dict.fromkeys(rejected, received))
+    candidate = stream.model_copy(update={
+        "days": stream.days.copy(), "last_success_at": received, "rejected_days": gaps,
+    })
     changed = 0
     for day, row in rows.items():
         versions = stream.days.get(day, [])
@@ -202,11 +225,12 @@ def _import(profile, pilot, days, at, path, streams):
     results = {}
     for name in streams:
         stream = pilot.streams[name]
+        rejected = []
         try:
             if name == "body_battery":
                 if any(r.get("error") == "identity_conflict" for r in results.values()):
                     raise PersonalError(name, "identity_conflict")
-                rows = fetch_battery(
+                rows, rejected = fetch_battery(
                     token, days, pilot.profile_pk,
                     verified=any(r["status"] == "ok" for r in results.values()),
                 )
@@ -215,19 +239,23 @@ def _import(profile, pilot, days, at, path, streams):
             else:
                 fetch = fetch_hrv if name == "hrv" else fetch_heart_rate
                 rows = fetch(token, days, pilot.profile_pk)
-            stream, changed = _confirm(name, stream, days, rows, at)
+            stream, changed = _confirm(name, stream, days, rows, at, rejected)
             pilot.streams[name] = stream
             results[name] = {"status": "ok", "changed_days": changed}
+            if rejected:
+                results[name].update(
+                    status="partial", stage=name, error="ambiguous_pair", rejected_days=rejected,
+                )
         except PersonalError as exc:
             results[name] = {"status": "error", "stage": exc.stage, "error": exc.category}
         except (ValueError, RecursionError, OverflowError):
             results[name] = {"status": "error", "stage": name, "error": "invalid_window"}
         results[name]["last_success_at"] = stream.last_success_at
 
-    successes = sum(r["status"] == "ok" for r in results.values())
-    if successes:
+    status = "failed"
+    if any(r["status"] in ("ok", "partial") for r in results.values()):
         steps._save(path, pilot)
-    status = "ok" if successes == len(streams) else "partial" if successes else "failed"
+        status = "ok" if all(r["status"] == "ok" for r in results.values()) else "partial"
     return {"status": status, "window": [days[0], days[-1]], "streams": results}
 
 
@@ -250,6 +278,8 @@ def _read(pilot, day, end):
             "received_at": current.received_at if current else None,
             "last_success_at": stream.last_success_at,
         }
+        if day in stream.rejected_days:
+            streams[name].update(state="unavailable", value=None, error="ambiguous_pair")
     return {"date": day, "channel": "personal", "streams": streams}
 
 
