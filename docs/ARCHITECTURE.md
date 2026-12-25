@@ -744,9 +744,12 @@ Body Battery requests the range with `chunks=480`. It has no own profile key.
 Require a successful bound stream under the same token, or verify the profile on
 all seven Garmin rows via one v2 daily summaries GET. A conflicting account in
 either stream blocks Body Battery. Validate both samples of every pair on all
-seven dates, including times and levels 0–100. Collapse only identical adjacent
-min/max pairs. A repeated timestamp across days or between two collapsible pairs
-fails the stream with `conflicting_sample`, even when other pairs are disputed.
+seven dates. Require numeric levels 0–100 with one exception. Two `null` levels
+at distinct valid timestamps make the pair disputed regardless of the offset.
+A single `null` or two at the same timestamp fail the stream. Collapse only
+identical adjacent min/max pairs. A repeated timestamp across days or between two
+collapsible pairs fails the stream with `conflicting_sample`, even when other pairs
+are disputed.
 If two valid samples in a pair differ, reject the entire date without rounding or
 filling points. This includes same-day overlaps involving a disputed pair in either
 order. For a mix of accepted and disputed dates, report Body Battery as

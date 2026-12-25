@@ -290,17 +290,22 @@ def test_battery_rejects_bad_pairs_columns_times_and_identity(vitals, wire):
     earlier.pop("endTimestampLocal")
     earlier["endTimestampGMT"] = f"{DAY}T01:00:00.0"
     shifted = [pair[0], [stamp + 1, 80]]
-    for left, right in ((pair, pair), (pair, shifted), (shifted, pair), (shifted, shifted)):
+    empty = [[stamp, None], [stamp + 1, None]]
+    for left, right in (
+        (pair, pair), (pair, shifted), (shifted, pair), (shifted, shifted),
+        (empty, pair), (pair, empty),
+    ):
         earlier[VALUES], row[VALUES] = left, right
         _queue(wire, [*cardio_data, rows])
         assert call("import", code=1)["streams"][BB]["error"] == "conflicting_sample"
     assert call(*READ)["streams"][BB]["state"] == "unavailable"
 
 
-def test_battery_pair_overlap_precedence_within_one_day():
+@pytest.mark.parametrize("level", [80, None])
+def test_battery_pair_overlap_precedence_within_one_day(level):
     row = _replies()[-1][-1]
     stamp = row[VALUES][0][0]
-    shifted = [[stamp, 80], [stamp + 1, 80]]
+    shifted = [[stamp, level], [stamp + 1, level]]
     unequal = [[stamp, 20], [stamp, 19]]
     steady = [[stamp, 20]] * 2
     for neighbor, error in (
@@ -315,6 +320,48 @@ def test_battery_pair_overlap_precedence_within_one_day():
             with pytest.raises(battery.PersonalError) as caught:
                 battery._points({**row, VALUES: samples}, DAY, AT)
             assert caught.value.category == error
+
+
+def test_battery_empty_pair_requires_distinct_valid_times_and_two_nulls():
+    row = _replies()[-1][-1]
+    stamp = row[VALUES][0][0]
+    disputed = [[stamp, None], [stamp + 60_000, None]]
+    for extra, error in (
+        ([], "ambiguous_pair"),
+        ([[stamp, None], [stamp, None]], "invalid_sample"),
+        ([[stamp, None], [stamp + 1, 0]], "invalid_sample"),
+        ([[stamp, 0], [stamp + 1, None]], "invalid_sample"),
+        ([[stamp, True], [stamp + 1, 5]], "invalid_sample"),
+        ([[stamp, 5], [stamp + 1, 101]], "invalid_sample"),
+        ([[stamp], [stamp + 1, None]], "invalid_sample"),
+        ([[stamp, None], [0, None]], "invalid_time"),
+    ):
+        with pytest.raises(battery.PersonalError) as caught:
+            battery._points({**row, VALUES: disputed + extra}, DAY, AT)
+        assert caught.value.category == error
+
+
+def test_battery_shifted_empty_pairs_reject_one_whole_day_on_repeat(vitals, wire, monkeypatch):
+    call, state = vitals
+    replies = _replies()
+    row = replies[-1][-1]
+    stamp = row[VALUES][0][0]
+    row[VALUES] = [
+        [stamp, None], [stamp + 1, None],
+        [stamp + 1, 42], [stamp + 1, 42],
+        [stamp + 60_000, None], [stamp + 60_001, None],
+    ]
+    for n, changed in enumerate((6, 0)):
+        _clock(monkeypatch, AT + timedelta(microseconds=n))
+        _queue(wire, replies)
+        report = call("import", code=1)
+        stream = report["streams"][BB]
+        assert report["status"] == stream["status"] == "partial"
+        assert stream["error"] == "ambiguous_pair" and stream["rejected_days"] == [str(DAY)]
+        assert stream["changed_days"] == changed
+        current = call(*READ)["streams"][BB]
+        assert current["state"] == "unavailable" and current["value"] is None
+        assert str(DAY) not in json.loads(state.read_bytes())["streams"][BB]["days"]
 
 
 def test_battery_rejects_only_ambiguous_days_then_fills_gaps(vitals, wire, monkeypatch):
