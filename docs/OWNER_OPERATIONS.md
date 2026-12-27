@@ -787,7 +787,24 @@ A failed update preserves the previous snapshot and the main refresh result.
 The [Steps pilot](ARCHITECTURE.md#garmin-personal-steps-in-test-667-stage-3a),
 [HRV, heart rate and Body Battery pilot](ARCHITECTURE.md#garmin-personal-hrv-heart-rate-and-body-battery-in-test-667-stage-3b)
 and [separate SpO₂ pilot](ARCHITECTURE.md#separate-spo2-pilot-in-test-667)
-use a Test profile and separate commands. They do not switch these streams in Stable.
+use a Test profile. They do not switch these streams in Stable.
+
+For a single [combined Test run](ARCHITECTURE.md#combined-garmin-personal-test-run-667),
+enable all three groups on the same binding and stop or let their separate jobs expire.
+Use one temporary job with non-overlapping triggers. Keep a copy of the three pilot files
+before the first run. Run the following commands from the pinned Test release.
+
+```powershell
+python -m healthcheck.garmin.personal_refresh --profile $TestProfile import
+python -m healthcheck.garmin.personal_refresh --profile $TestProfile status
+```
+
+Compare the second, offline report with the attempt log. Inspect individual dates with
+the existing group readers. A rejected Body Battery date must remain unavailable until
+confirmed. Keep the saved Connect record for comparison. To stop all five imports,
+disable the single task. The three offline disable commands still restore legacy reads
+without deleting history. Review coverage, repeated imports, scheduled runs, logon and
+rollback before promoting the five streams together.
 
 <a id="test-pilot-diagnostics"></a>
 **Reading the temporary Test reports (#667)**

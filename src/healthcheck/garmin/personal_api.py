@@ -11,10 +11,12 @@ import secrets
 import ssl
 import sys
 import warnings
-from contextlib import closing
+from contextlib import closing, contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
-from time import monotonic, time
+from time import monotonic, sleep, time
 
 from healthcheck.garmin.auth import WindowsUserScopedTokenProtection, validate_external_tokenstore
 
@@ -94,7 +96,47 @@ def _read_key(profile: Path) -> str:
     raise PersonalError("key", "protected_key_unavailable")
 
 
+@dataclass
+class _Budget:
+    requests: int = 0
+    retries: int = 0
+    stopped: str | None = None
+
+
+_budget: ContextVar[_Budget | None] = ContextVar("personal_budget", default=None)
+
+
+@contextmanager
+def refresh_budget():
+    """Share one extra request across the whole sequential run, including exchange."""
+    budget = _Budget()
+    marker = _budget.set(budget)
+    try:
+        yield budget
+    finally:
+        _budget.reset(marker)
+
+
 def _request(stage: str, path: str, credential: str) -> bytes:
+    budget = _budget.get()
+    if budget is None:
+        return _send(stage, path, credential)
+    if budget.stopped:
+        raise PersonalError(stage, budget.stopped)
+    while True:
+        budget.requests += 1
+        try:
+            return _send(stage, path, credential)
+        except PersonalError as exc:
+            if exc.category in {"key_refused", "token_refused", "rate_limited"}:
+                budget.stopped = exc.category
+            if budget.retries or exc.category not in {"network", "timeout", "server_error"}:
+                raise
+            budget.retries += 1
+            sleep(1)
+
+
+def _send(stage: str, path: str, credential: str) -> bytes:
     # HTTPSConnection neither discovers proxies/credentials nor follows redirects or retries.
     exchange = stage == "exchange"
     limit = TOKEN_LIMIT if exchange else DATA_LIMIT

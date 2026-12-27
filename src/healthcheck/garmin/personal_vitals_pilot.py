@@ -12,7 +12,6 @@ from healthcheck.external_runtime_lock import (
     ExternalRuntimeOperationBusyError,
     ExternalRuntimeOperationLock,
 )
-from healthcheck.garmin import personal_api as api
 from healthcheck.garmin import personal_steps_pilot as steps
 from healthcheck.garmin.completed_steps_read import DISPLAY_ZONE, completion_boundary
 from healthcheck.garmin.observed_steps import _calendar_date, _reject_constant, _unique_object
@@ -215,13 +214,10 @@ def _confirm(name, stream, days, rows, at, rejected=()):
     return candidate, changed
 
 
-def _import(profile, pilot, days, at, path, streams):
-    key = api._key_path(profile)
-    if key != profile / "garmin/auth/personal_key.json" or (
-        key.exists() and key.stat().st_nlink != 1
-    ):
-        raise PersonalError("key", "unsafe_path")
-    token = api.exchange_key(profile)
+def _import(profile, pilot, days, at, path, streams, *, token=None, steps_verified=False):
+    if token is None:
+        token = steps._exchange(profile)
+        steps_verified = False
     results = {}
     for name in streams:
         stream = pilot.streams[name]
@@ -232,7 +228,7 @@ def _import(profile, pilot, days, at, path, streams):
                     raise PersonalError(name, "identity_conflict")
                 rows, rejected = fetch_battery(
                     token, days, pilot.profile_pk,
-                    verified=any(r["status"] == "ok" for r in results.values()),
+                    verified=steps_verified or any(r["status"] == "ok" for r in results.values()),
                 )
             elif name == "spo2":
                 rows = fetch_spo2(token, days, pilot.profile_pk)
@@ -295,13 +291,17 @@ def _bound(profile, pilot, at, streams):
             streams={name: _Stream(origin=origin, days={}, last_success_at=None)
                      for name, (origin, _) in streams.items()},
         )
-    if (
-        (binding.source_id, binding.profile_pk, binding.anchor_end)
-        != (pilot.source_id, pilot.profile_pk, pilot.anchor_end)
-        or steps._binding(profile, pilot.source_id, pilot.anchor_end, at) != pilot.profile_pk
-    ):
+    _check_binding(binding, pilot)
+    if steps._binding(profile, pilot.source_id, pilot.anchor_end, at) != pilot.profile_pk:
         raise PersonalError("saved", "identity_conflict")
     return pilot
+
+
+def _check_binding(binding, pilot):
+    if (binding.source_id, binding.profile_pk, binding.anchor_end) != (
+        pilot.source_id, pilot.profile_pk, pilot.anchor_end
+    ):
+        raise PersonalError("saved", "identity_conflict")
 
 
 def _run(profile, args, path):
