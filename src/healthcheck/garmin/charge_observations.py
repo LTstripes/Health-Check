@@ -1,0 +1,262 @@
+"""One exact Garmin source, a bounded morning history and selected intraday dates."""
+
+import json
+import re
+from collections import defaultdict
+from datetime import UTC, date, datetime, time, timedelta, timezone
+from hashlib import sha256
+
+from sqlalchemy import and_, select
+
+from healthcheck.analytics.similar_mornings import LOOKBACK, MAX_MATCHES, Morning, Reading
+from healthcheck.analytics.sleep_source_view import (
+    read_source_sleep_range,
+    resolve_source_sleep_point,
+)
+from healthcheck.db.models import (
+    GarminRawPayload,
+    GarminRecordMetric,
+    GarminSourceRecord,
+    RawArtifact,
+)
+from healthcheck.db.repositories import restore_stored_utc
+from healthcheck.garmin.body_battery_read import MAX_PERIOD_RECORDS, MAX_RECORDS_PER_DAY
+from healthcheck.garmin.completed_steps_read import read_completed_steps_windows
+from healthcheck.garmin.daily_fields import SavedDailyFields
+from healthcheck.garmin.observed_steps import _reject_constant, _unique_object
+from healthcheck.saved_sleep_analysis import _endpoint
+from healthcheck.web.read_snapshot import ensure_read_snapshot
+
+ZONE = timezone(timedelta(hours=3))
+_SAMPLE = re.compile(r"payload\.bodyBatteryValuesArray\[([0-9]{1,5})\]")
+_MAX_BYTES = 1024 * 1024
+
+
+class IncompleteChargeRead(ValueError):
+    """Never present a prefix of the requested history as a complete search."""
+
+
+def _original(session, store, record):
+    raw, artifact = GarminRawPayload, RawArtifact
+    row = session.execute(
+        select(artifact.content_hash, artifact.relative_storage_path, artifact.byte_size)
+        .join(raw, raw.raw_artifact_id == artifact.id).where(
+            raw.id == record.raw_payload_id, raw.garmin_source_id == record.garmin_source_id,
+            raw.stream_code == record.stream_code, raw.content_hash == artifact.content_hash,
+            raw.payload_format == "json", raw.parse_status.in_(("ok", "partial")),
+            artifact.kind == "garmin_payload", artifact.media_type == "application/json",
+        )
+    ).one_or_none()
+    if not row or record.record_status not in ("ok", "partial"):
+        return None
+    digest, path, size = row
+    if (not re.fullmatch("[0-9a-f]{64}", digest) or path != f"payloads/{digest[:2]}/{digest}.json"
+            or not 0 < size <= _MAX_BYTES):
+        return None
+    try:
+        if (store.artifacts_root / path).resolve() != store.artifacts_root.absolute() / path:
+            return None
+        content = store.read(path, max_bytes=size)
+        if len(content) == size and sha256(content).hexdigest() == digest:
+            return json.loads(content, object_pairs_hook=_unique_object,
+                              parse_constant=_reject_constant)
+    except (OSError, ValueError, RuntimeError):
+        return None
+
+
+def _provisional_wake(session, store, source, day):
+    record = GarminSourceRecord
+    rows = session.scalars(select(record).where(
+        record.garmin_source_id == source, record.projection_status == "current",
+        record.source_local_date == day, record.source_path == "payload",
+        record.stream_code == "daily_health", record.surface_code == "daily_summary",
+    ).limit(2)).all()
+    if len(rows) != 1:
+        return None
+    payload = _original(session, store, rows[0])
+    if not isinstance(payload, dict) or payload.get("calendarDate") != str(day):
+        return None
+    fields = SavedDailyFields()
+    fields.collect(rows[0].raw_payload_id, day, payload)
+    return fields.by_raw_id.get(rows[0].raw_payload_id, {}).get("wake")
+
+
+def _sleep(source, day, at):
+    point = resolve_source_sleep_point(source, provider="garmin")
+    seconds = point["value"]
+    if (point["state"] != "value" or point["unit"] != "seconds"
+            or type(seconds) not in (int, float) or not 0 < seconds <= 86400):
+        return None
+    item = next(s for s in source["sessions"] if s["record_id"] == point["record_id"])
+    start, _ = _endpoint(item, "garmin", "start")
+    end, _ = _endpoint(item, "garmin", "end")
+    if not start or not end or start["regime"] != end["regime"]:
+        return None
+    begin, wake = (datetime.fromisoformat(x["local"]) for x in (start, end))
+    if (begin.utcoffset() == wake.utcoffset() == timedelta(hours=3)
+            and wake.date() == day and begin < wake <= at and wake - begin < timedelta(days=1)):
+        return seconds, wake.hour * 60 + wake.minute
+
+
+def read_mornings(session, store, source, day, at):
+    ensure_read_snapshot(session)
+    first = day - timedelta(days=LOOKBACK)
+    fields = SavedDailyFields()
+    packet, = read_completed_steps_windows(
+        session, source_id=source, windows=[(first, day)], evaluated_at=at,
+        payload_store=store, on_original=fields.collect,
+    )
+    if not packet.search_complete or packet.reason not in (
+        None, "no_completed_days", "source_not_evidenced",
+    ):
+        raise IncompleteChargeRead("daily summaries")
+    charges = {d: values.get("wake") for d, values in fields.select(packet, source).items()}
+    if day == at.astimezone(ZONE).date():
+        charges[day] = _provisional_wake(session, store, source, day)
+
+    # Six prior 30-day windows. Reuse the shortest supported read for the target
+    # alone, never extending the calendar range past the selected day.
+    history = {}
+    windows = [(day - timedelta(days=i), 30) for i in range(1, LOOKBACK, 30)]
+    for through, length in [*windows, (day, 7)]:
+        nights = read_source_sleep_range(session, provider="garmin", source_id=source,
+                                         wake_date=through, days=length)
+        if nights["state"] not in ("records", "no_records") or len(nights["days"]) != length:
+            raise IncompleteChargeRead("sleep")
+        for entry in nights["days"]:
+            d = date.fromisoformat(entry["wake_date"])
+            if through == day and d != day:
+                continue
+            sources = entry["sources"]
+            sleep = None
+            if len(sources) == 1 and sources[0]["source"]["source_id"] == source:
+                sleep = _sleep(sources[0], d, at)
+            history[d] = Morning(d, charges.get(d), *(sleep or (None, None)))
+    if set(history) != {first + timedelta(days=i) for i in range(LOOKBACK + 1)}:
+        raise IncompleteChargeRead("calendar")
+    return history
+
+def _bounds(item, day, today):
+    if item.get("date") != str(day) or item.get("calendarDate", str(day)) != str(day):
+        return None
+    bounds = []
+    for key in ("startTimestamp", "endTimestamp"):
+        local = datetime.fromisoformat(item[key + "Local"])
+        utc = datetime.fromisoformat(item[key + "GMT"])
+        if (local.utcoffset() not in (None, timedelta(hours=3))
+                or utc.utcoffset() not in (None, timedelta())
+                or local.replace(tzinfo=ZONE) != utc.replace(tzinfo=UTC)):
+            return None
+        bounds.append(local.replace(tzinfo=ZONE))
+    start, end = bounds
+    following = start + timedelta(days=1)
+    if (start != datetime.combine(day, time(), ZONE) or not start < end <= following
+            or (day != today and end != following)):
+        return None
+    return start, end
+
+
+def _samples(item, day, at):
+    """Require explicit columns and a proven clock. No scalar or positional fallback."""
+    if isinstance(item, list) and len(item) == 1:
+        item = item[0]
+    if not isinstance(item, dict):
+        return {}
+    bounds = _bounds(item, day, at.astimezone(ZONE).date())
+    if not bounds:
+        return {}
+    columns = {}
+    for descriptor in item["bodyBatteryValueDescriptorDTOList"]:
+        key = descriptor["bodyBatteryValueDescriptorKey"]
+        index = descriptor["bodyBatteryValueDescriptorIndex"]
+        if (type(index) is not int or index < 0 or not isinstance(key, str)
+                or not key or key in columns or index in columns.values()):
+            return {}
+        columns[key] = index
+    clock, level = columns["timestamp"], columns["bodyBatteryLevel"]
+    values = item["bodyBatteryValuesArray"]
+    if not isinstance(values, list) or len(values) > MAX_RECORDS_PER_DAY:
+        return {}
+    coordinates = {}
+    for index, pair in enumerate(values):
+        if not isinstance(pair, list) or len(pair) <= max(clock, level):
+            return {}
+        stamp, value = pair[clock], pair[level]
+        if type(stamp) is not int:
+            return {}
+        local = datetime(1970, 1, 1, tzinfo=UTC) + timedelta(milliseconds=stamp)
+        local = local.astimezone(ZONE)
+        if not bounds[0] <= local < bounds[1]:
+            return {}
+        if local in coordinates and coordinates[local][1] != value:
+            return {}
+        # The adapter retains the first identical repeated sample.
+        coordinates.setdefault(local, (index, value))
+    return {i: Reading(local, v) for local, (i, v) in coordinates.items()
+            if type(v) in (float, int) and 0 <= v <= 100 and local <= at}
+
+
+def _verified_day(session, store, day, rows, at):
+    parents = [record for record, _ in rows if record.source_path == "payload"]
+    if len(parents) != 1:
+        return ()
+    parent = parents[0]
+    original = _original(session, store, parent)
+    try:
+        expected = _samples(original, day, at)
+    except (ValueError, KeyError, TypeError, IndexError, OverflowError):
+        return ()
+    found = {}
+    instants = set()
+    for record, metric in rows:
+        path = _SAMPLE.fullmatch(record.source_path or "")
+        if not path:
+            continue
+        index = int(path[1])
+        instant = restore_stored_utc(record.source_timestamp_utc)
+        if (instant is None or record.temporal_precision != "instant"
+                or record.raw_payload_id != parent.raw_payload_id
+                or record.source_utc_offset_minutes not in (None, 180)
+                or record.record_status not in ("ok", "partial") or instant in instants):
+            return ()
+        instants.add(instant)
+        if instant > at:
+            continue
+        if not metric or metric.state != "value":
+            continue
+        sample = expected.get(index)
+        if (sample is None or sample.local != instant or sample.level != metric.value_number
+                or metric.capability_code != "body_battery" or metric.unit != "points"
+                or metric.field_path != "payload.bodyBatteryValuesArray"):
+            return ()
+        found[index] = sample
+    # A missing typed point near 16:00 could change the nearest reading. A missing
+    # evening sample does not invalidate an independently verified afternoon.
+    for index in expected.keys() - found.keys():
+        instant = expected[index].local
+        target = instant.replace(hour=16, minute=0, second=0, microsecond=0)
+        if abs(instant - target) <= timedelta(minutes=15):
+            return ()
+    return tuple(sorted(found.values(), key=lambda x: x.local))
+
+
+def read_samples(session, store, source, days, at):
+    """Only after ranking. Neither a missing outcome nor a trip can replace a match."""
+    ensure_read_snapshot(session)
+    if len(days) > MAX_MATCHES + 1 or any(d > at.astimezone(ZONE).date() for d in days):
+        raise ValueError("invalid charge dates")
+    record, metric = GarminSourceRecord, GarminRecordMetric
+    rows = session.execute(select(record, metric).outerjoin(metric, and_(
+        metric.record_id == record.id, metric.metric_code == "body_battery",
+    )).where(
+        record.garmin_source_id == source, record.projection_status == "current",
+        record.stream_code == "intraday", record.surface_code == "body_battery",
+        record.source_local_date.in_(days),
+    ).limit(MAX_PERIOD_RECORDS + 1))
+    groups = defaultdict(list)
+    for count, row in enumerate(rows, 1):
+        group = groups[row[0].source_local_date]
+        if count > MAX_PERIOD_RECORDS or len(group) >= MAX_RECORDS_PER_DAY:
+            raise IncompleteChargeRead("intraday samples")
+        group.append(row)
+    return {d: _verified_day(session, store, d, group, at) for d, group in groups.items()}
