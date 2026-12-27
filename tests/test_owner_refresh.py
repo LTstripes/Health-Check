@@ -51,7 +51,7 @@ class _FakeGarminAuth:
 
 
 class _FakeGarminSync:
-    def __init__(self, settings, *, client, auth_result):
+    def __init__(self, settings, *, client, auth_result, phase_timing=None):
         self.client = client
 
     def run(self, *, as_of, trailing_window_days):
@@ -263,6 +263,9 @@ def test_owner_refresh_real_garmin_steps_nested_lock_keeps_four_layer_status(
 def test_owner_refresh_runs_garmin_and_both_google_layers(monkeypatch, tmp_path):
     import healthcheck.owner_refresh as owner_refresh
 
+    monkeypatch.setattr(owner_refresh, "perf_counter_ns", iter([10, 2_000_010]).__next__)
+    monkeypatch.setattr(owner_refresh, "process_time_ns", iter([10, 3_000_010]).__next__)
+
     clock_values = iter(
         [
             0,
@@ -327,7 +330,10 @@ def test_owner_refresh_runs_garmin_and_both_google_layers(monkeypatch, tmp_path)
     assert report.as_dict()["timing"]["unit"] == "milliseconds"
     assert phases["sqlite_preflight"]["duration_ms"] == 5
     assert phases["sqlite_preflight"]["foreign_key_check_ms"] >= 0
-    assert phases["garmin_normal"] == {"duration_ms": 15}
+    assert phases["sqlite_preflight"]["process_cpu_ms"] == 3
+    assert phases["garmin_normal"] == {
+        "duration_ms": 15, "authorization_ms": 2, "provider_calls_ms": 0, "other_ms": 13,
+    }
     assert phases["garmin_training"] == {"duration_ms": 20}
     assert phases["google_normal"]["duration_ms"] == 50
     assert phases["google_normal"]["non_heart_rate"] == {
@@ -842,8 +848,10 @@ def test_owner_refresh_reuses_garmin_auth_and_training_uses_exact_window_and_ord
             return expected_client, expected_auth_result
 
     class CountingGarmin(_FakeGarminSync):
-        def __init__(self, settings, *, client, auth_result):
-            super().__init__(settings, client=client, auth_result=auth_result)
+        def __init__(self, settings, *, client, auth_result, phase_timing=None):
+            super().__init__(
+                settings, client=client, auth_result=auth_result, phase_timing=phase_timing
+            )
 
         def run(self, *, as_of, trailing_window_days):
             events.append("garmin")

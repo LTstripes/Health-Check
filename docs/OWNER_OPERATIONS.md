@@ -837,7 +837,17 @@ The same object reports `foreign_key_check_ms` for the full foreign-key scan whe
 This time is already included in preparation. The migration connection temporarily requests
 128 MiB of SQLite page cache for the scan if its configured cache is smaller. It restores
 the original setting even on failure. The scan still runs before provider access and a broken
-reference still stops refresh.
+reference still stops refresh. Compare preparation wall time with `process_cpu_ms`
+(CPU across the entire process). A large gap can include waiting or descheduling.
+It does not identify disk latency by itself.
+
+`timing.phases.garmin_normal.duration_ms` includes `authorization_ms` (loading the
+existing client), `provider_calls_ms` (time inside client methods, including failed
+calls, activities pages and client-side decoding) and `other_ms` (remaining work,
+including normalization, storage, checkpoints and rounding). These are parts of
+the total. Compare the same window, request counts and outcome across runs.
+Training has its own phase.
+
 When Steps is enabled, `timing.phases.google_steps` includes time spent on authorization, data
 HTTP requests, retry waits and persistence. Use these phases to diagnose a slow run. The total
 also includes work outside the individual phases.

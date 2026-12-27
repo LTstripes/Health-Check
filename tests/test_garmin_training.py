@@ -374,7 +374,7 @@ def test_owner_refresh_replay_converges_training_without_duplicate_rows(monkeypa
             return client, GarminAuthResult(status=GarminAuthStatus.AUTHENTICATED)
 
     class Incremental:
-        def __init__(self, settings, *, client, auth_result):
+        def __init__(self, settings, *, client, auth_result, phase_timing=None):
             pass
 
         def run(self, *, as_of, trailing_window_days):
