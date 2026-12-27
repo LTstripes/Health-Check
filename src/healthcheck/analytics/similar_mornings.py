@@ -95,6 +95,54 @@ def _sufficient(count, total):
     return count >= MIN_RESULTS and 2 * count > total
 
 
+@dataclass(frozen=True)
+class EveningCheck:
+    anchor: float | None
+    rows: list[tuple[date, float, float | None]]
+    measured: int
+    morning: float | None
+    updated: float | None
+    actual: float | None
+
+    @property
+    def morning_error(self):
+        if self.morning is not None and self.actual is not None:
+            return abs(self.morning - self.actual)
+
+    @property
+    def updated_error(self):
+        if self.updated is not None and self.actual is not None:
+            return abs(self.updated - self.actual)
+
+
+def _similar_afternoons(day: date, anchor: float, levels: dict[date, float]) -> list[date]:
+    """Rank by the exact 16:00 level and recency alone, before looking up outcomes."""
+    candidates = []
+    for prior, level in levels.items():
+        age = (day - prior).days
+        distance = abs(level - anchor)
+        if 1 <= age <= LOOKBACK and distance <= 10:
+            candidates.append((distance, age, prior))
+    return [prior for _, _, prior in sorted(candidates)[:MAX_MATCHES]]
+
+
+def evening_check(day: date, morning: float | None,
+                  detailed: dict[date, dict[int, Reading]]) -> EveningCheck:
+    levels = {d: slots[AFTERNOON_HOUR].level for d, slots in detailed.items()
+              if AFTERNOON_HOUR in slots}
+    anchor = levels.get(day)
+    dates = [] if anchor is None else _similar_afternoons(day, anchor, levels)
+
+    def outcome(d):
+        reading = detailed.get(d, {}).get(20)
+        return reading.level if reading is not None else None
+
+    rows = [(d, levels[d], outcome(d)) for d in dates]
+    values = [value for _, _, value in rows if value is not None]
+    updated = median(values) if _sufficient(len(values), len(rows)) else None
+    return EveningCheck(anchor, rows, len(values), morning, updated, outcome(day))
+
+
 def compare(matches: list[Morning], samples: dict[date, tuple[Reading, ...]]) -> Comparison:
     rows = [(m, afternoon(samples.get(m.day, ()))) for m in matches]
     values = [point.level for _, point in rows if point is not None]

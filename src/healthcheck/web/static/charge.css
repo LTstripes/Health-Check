@@ -37,6 +37,19 @@
 .charge-track span, .charge-track i { position: absolute; border-radius: 4px; background: var(--series-4); height: 100%; }
 .charge-track i { width: 4px; height: 1rem; top: -.25rem; transform: translateX(-50%); background: var(--ink); }
 .charge-hours { margin-top: 1rem; }
+.charge-evening { margin-top: 1rem; scroll-margin-top: 1.25rem; }
+.evening-values {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: .6rem;
+  margin: .75rem 0;
+}
+.evening-values div { padding: .75rem 1rem; background: var(--sunken); border-radius: 10px; }
+.charge .evening-values dd { font-size: 1.7rem; color: var(--series-4); }
+.charge .evening-values div:last-child dd { color: var(--series-1); }
+.charge .evening-values .evening-error { color: var(--muted); font-size: .9rem; font-weight: 400; }
+.charge .charge-evening details { margin-top: .25rem; max-width: none; }
+.charge-evening summary { width: fit-content; }
 .charge-hours .charge-table { margin: .65rem 0 .85rem; }
 .charge-hours .charge-table th, .charge-hours .charge-table td { padding: .6rem; }
 .charge-points { margin: 1rem 0 1.5rem; }
@@ -56,10 +69,22 @@
 .charge details { margin-top: 1rem; max-width: 78ch; }
 .charge summary { cursor: pointer; padding: .65rem 0; color: var(--accent); }
 @media (max-width: 760px) {
+  .charge-evening { scroll-margin-top: 4.5rem; }
   .charge-pair { grid-template-columns: minmax(0, 1fr); gap: .75rem; }
   .charge-panel { padding: 1rem; }
   .charge-table th, .charge-table td { padding: .6rem; }
   .charge-table th:first-child { position: sticky; left: 0; background: var(--bg); }
   .charge-table thead th:first-child { z-index: 2; background: var(--card); }
   .charge .charge-title { gap: .35rem; }
+}
+@media (max-width: 560px) {
+  .evening-values { grid-template-columns: minmax(0, 1fr); gap: .35rem; }
+  .evening-values div {
+    display: grid;
+    align-items: center;
+    grid-template-columns: 1fr auto;
+    padding: .5rem .75rem;
+  }
+  .charge .evening-values dd:not(.evening-error) { grid-area: 1 / 2 / 3; font-size: 1.45rem; }
+  .evening-values div:last-child dt { grid-row: 1 / 3; }
 }

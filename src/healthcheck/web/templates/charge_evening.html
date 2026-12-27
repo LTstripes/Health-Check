@@ -1,0 +1,62 @@
+{% set e = view.evening %}
+<section id="evening" class="charge-panel charge-evening" aria-labelledby="evening-title">
+  <div class="charge-title">
+    <h3 id="evening-title">Проверка вечера · 20:00</h3>
+    {% if e and e.anchor is not none %}<span>В 16:00 было <b>{{ e.anchor|owner_number(2) }}</b> из 100</span>{% endif %}
+  </div>
+  {% if not e %}
+    <p>Не удалось проверить весь период для уточнения. Сравнение по утру доступно в таблице ниже при наличии данных.</p>
+  {% else %}
+    <dl class="evening-values">
+      {% for label, value, error in [
+        ("По похожим утрам", e.morning, e.morning_error),
+        ("По замеру в 16:00", e.updated, e.updated_error),
+        ("Факт в 20:00", e.actual, none)
+      ] %}
+        <div>
+          <dt>{{ label }}</dt>
+          <dd>{{ value|owner_number(2) if value is not none else '—' }}</dd>
+          {% if error is not none %}
+            {% set distance = error|round(2) %}
+            <dd class="evening-error">{% if distance == 0 %}Точное совпадение{% else %}Разница {{ distance|owner_number(2) }} {{ distance|owner_plural('балл', 'балла', 'баллов') }}{% endif %}</dd>
+          {% endif %}
+        </div>
+      {% endfor %}
+    </dl>
+    {% if e.morning_error is not none and e.updated_error is not none %}
+      {% set gap = (e.morning_error|round(2) - e.updated_error|round(2))|round(2) %}
+      <p><b>{% if gap == 0 %}Оба ориентира одинаково близки к факту.{% else %}{{ 'Уточнение по 16:00' if gap > 0 else 'Утренний ориентир' }} ближе к факту на {{ gap|abs|owner_number(2) }} {{ gap|abs|owner_plural('балл', 'балла', 'баллов') }}.{% endif %}</b></p>
+    {% endif %}
+    {% if e.anchor is none %}
+      <p>Нет подтверждённого замера ровно в 16:00. Ближайшая точка из сводки для уточнения не подходит.</p>
+    {% elif not e.rows %}
+      <p>За предыдущие 180 дней не нашлось близких значений в 16:00.</p>
+    {% elif e.updated is none %}
+      <p>Для уточнения мало вечерних замеров. Нужны хотя бы пять и больше половины подобранных дней.</p>
+    {% endif %}
+    {% if e.actual is none %}<p>Нет замера в 20:00. Сравнить ориентиры с фактом пока нельзя.</p>{% endif %}
+    {% if e.morning is none %}<p>Для утреннего ориентира на 20:00 данных недостаточно.</p>{% endif %}
+    {% if e.rows %}
+      <details>
+        <summary>Дни с близким зарядом в 16:00 · с замером в 20:00 {{ e.measured }} из {{ e.rows|length }}</summary>
+        <p>Из предыдущих 180 дней берём до 12 с разницей до 10 баллов в 16:00. При равной разнице выше более свежая дата. Подбор по утру остаётся отдельным.</p>
+        <p>Уточнение — медиана их показаний в 20:00. Дни с пропусками остаются в списке. Оба замера берём из подробного ряда Garmin ровно в указанный час.</p>
+        <div class="charge-table" role="region" aria-label="Подбор по точному замеру в 16:00" tabindex="0">
+          <table>
+            <thead><tr><th scope="col">Дата</th><th scope="col">16:00</th><th scope="col">20:00</th></tr></thead>
+            <tbody>
+              {% for day, level, outcome in e.rows %}
+              <tr>
+                <th scope="row"><a href="{{ day_link(day) }}#evening">{{ day|owner_date }}</a></th>
+                <td>{{ level|owner_number(2) }}</td>
+                <td>{{ outcome|owner_number(2) if outcome is not none else '—' }}</td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </details>
+    {% endif %}
+    <p>Сравнение рассчитано после синхронизации. Часы могли передать эти замеры позже.</p>
+  {% endif %}
+</section>
