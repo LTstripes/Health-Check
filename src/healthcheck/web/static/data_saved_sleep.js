@@ -19,6 +19,14 @@
   }
   const civil = value => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value);
   const date = value => window.healthcheckOwnerDate(value);
+  function validObservation(value, day) {
+    return value && value.state === "value" && value.unit === "seconds" &&
+      Number.isFinite(value.value) && civil(value.wake_date) &&
+      typeof value.partial === "boolean" && typeof value.role_uncertain === "boolean" &&
+      value.is_zero === (value.value === 0) &&
+      Number.isInteger(value.observation_age_days) && value.observation_age_days >= 0 &&
+      (Date.parse(day) - Date.parse(value.wake_date)) / 86400000 === value.observation_age_days;
+  }
   function validate(body, params) {
     if (!body || body.mode !== "default_latest" || !Array.isArray(body.items) || body.items.length !== 2 ||
         body.evaluation_local_date !== params.get("evaluation_local_date") ||
@@ -39,13 +47,14 @@
       if (item.source && (!ids.has(item.source.source_id) ||
           (selected[p] && item.source.source_id !== selected[p]))) throw Error();
       if (["exact", "last_eligible"].includes(item.state) !== Boolean(value) || (value && (
-          !item.source || !item.search_complete || value.state !== "value" || value.unit !== "seconds" ||
-          !Number.isFinite(value.value) || !civil(value.wake_date) ||
-          typeof value.partial !== "boolean" || typeof value.role_uncertain !== "boolean" ||
-          value.is_zero !== (value.value === 0) ||
-          !Number.isInteger(value.observation_age_days) || value.observation_age_days < 0 ||
-          (Date.parse(body.evaluation_local_date) - Date.parse(value.wake_date)) / 86400000 !== value.observation_age_days ||
+          !item.source || !item.search_complete || !validObservation(value, body.evaluation_local_date) ||
           (item.state === "exact") !== (value.wake_date === body.evaluation_local_date)))) throw Error();
+      const night = item.evaluation_night;
+      if (night != null && (
+          p !== "google" || selected[p] || item.search_complete || item.source ||
+          item.state !== "search_incomplete" || item.reason !== "search_work_cap" ||
+          !ids.has(night.source_id) || !validObservation(night.observation, body.evaluation_local_date) ||
+          night.observation.wake_date !== body.evaluation_local_date)) throw Error();
       found.add(p);
     }
     return body;
@@ -58,7 +67,10 @@
       const card = node("section"); card.className = "card data-source-card";
       card.style.minWidth = "0"; card.style.overflowWrap = "anywhere";
       card.dataset.sleepProvider = p;
-      card.append(node("h3", name), node("p", labels[item.state]));
+      const night = item.evaluation_night;
+      card.append(node("h3", name), node("p", night
+        ? "Сон за " + date(body.evaluation_local_date) + " · проверена только эта дата"
+        : labels[item.state]));
       if (inventory[p].size > 1 || selected[p]) {
         const label = node("label", "Источник " + name + ": "), select = node("select");
         select.id = "sleep-source-" + p; label.htmlFor = select.id;
@@ -77,19 +89,25 @@
           card.append(details);
         } else card.append(label, select);
       }
-      if (item.observation) {
-        const value = item.observation, minutes = Math.round(Math.abs(value.value) / 60 * 100) / 100;
+      if (item.observation || night) {
+        const source = night ? inventory[p].get(night.source_id) : item.source;
+        const value = night ? night.observation : item.observation;
+        const minutes = Math.round(Math.abs(value.value) / 60 * 100) / 100;
         // Keep sub-minute values and zero; formatting does not change eligibility.
         const duration = (value.value < 0 ? "−" : "") + Math.floor(minutes / 60) + " ч " +
           (minutes % 60).toLocaleString("ru-RU", {maximumFractionDigits: 2}) + " мин";
         const strong = node("strong", duration); strong.className = "saved-sleep-duration";
-        card.append(strong,
-          node("p", "Пробуждение: " + date(value.wake_date) + ". Возраст: " + value.observation_age_days +
-            " дн. на " + date(body.evaluation_local_date) + "."),
-          node("p", "Источник: " + (item.source.device_model || name + " (модель не указана)")));
+        card.append(strong);
+        if (!night) card.append(node("p", "Пробуждение: " + date(value.wake_date) + ". Возраст: " +
+          value.observation_age_days + " дн. на " + date(body.evaluation_local_date) + "."));
+        card.append(node("p", "Источник: " + (source.device_model || name + " (модель не указана)")));
         if (value.observation_age_days > 0) card.append(node("p", "За сегодня пригодный сон не найден. Показана сохранённая ночь."));
         if (value.partial) card.append(node("p", "Запись частичная; длительность пригодна для показа."));
         if (value.role_uncertain) card.append(node("p", "Основная роль этой сессии не подтверждена."));
+      }
+      if (item.reason === "search_work_cap") {
+        card.append(node("p", "Достигнут лимит поиска по истории." +
+          (inventory[p].size > 1 ? " Чтобы проверить отдельный источник, выбери его в списке." : "")));
       }
       if (item.newer_exclusions.length) {
         const dated = item.newer_exclusions.filter(exclusion => exclusion.wake_date);

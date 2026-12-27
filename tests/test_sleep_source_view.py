@@ -301,6 +301,71 @@ def test_saved_sleep_group_cap_no_prefix_and_date_group_cap(projection_database,
     assert _saved_sleep(session)["state"] == "search_incomplete"
 
 
+def test_limited_latest_search_keeps_independent_google_date(projection_database, monkeypatch):
+    import healthcheck.saved_sleep as module
+
+    session, paths = projection_database
+    for i in (1, 2):
+        old = _google_sleep_payload(name=f"old-nap-{i}")
+        old["dataPoints"][0]["sleep"]["metadata"]["nap"] = True
+        _persist_google(session, paths, payload=old)
+        session.flush()
+        row = session.scalar(select(GoogleSleepRecord).where(
+            GoogleSleepRecord.wake_date == WAKE_DATE))
+        row.wake_date = WAKE_DATE - timedelta(days=i)
+    identity = GoogleSourceIdentity(
+        source_kind=GoogleSourceKind.DATA_SOURCE, source_instance_id="current", platform="fitbit"
+    )
+    _persist_identity(session, paths, _google_sleep_payload(name="today"), identity)
+    session.commit()
+    monkeypatch.setattr(module, "MAX_DATE_GROUPS", 1)
+
+    def current():
+        return _saved_sleep(session, evaluation_local_date=WAKE_DATE)
+
+    packet = current()
+    assert packet["state"] == "search_incomplete" and not packet["search_complete"]
+    assert packet["source"] is None and packet["observation"] is None
+    assert packet["source_selection"]["selected_source_id"] is None
+    assert packet["reason"] == "search_work_cap"
+    result = packet["evaluation_night"]
+    exact = _saved_sleep(session, source_id=result["source_id"], evaluation_local_date=WAKE_DATE)
+    assert result["observation"] == exact["observation"]
+    assert result["observation"]["value"] == 24600
+    assert result["observation"]["observation_age_days"] == 0
+    assert "evaluation_night" not in exact
+    assert _saved_sleep(session)["evaluation_night"] is None  # no fallback on later date
+    with monkeypatch.context() as limits:
+        limits.setattr(module, "MAX_SOURCES", 1)
+        assert "evaluation_night" not in current()
+    with monkeypatch.context() as limits:
+        limits.setattr(module, "MAX_DATE_GROUPS", 0)
+        limits.setattr("healthcheck.analytics.sleep_source_view.MAX_SOURCE_SLEEP_RECORDS", 0)
+        assert current()["evaluation_night"] is None
+    _persist_identity(session, paths, _google_sleep_payload(name="also-today"), identity)
+    session.commit()
+    assert current()["evaluation_night"] is None
+
+
+def test_google_date_rejects_competing_sources_and_ambiguous_only_source(
+    projection_database, monkeypatch,
+):
+    import healthcheck.saved_sleep as module
+
+    session, paths = projection_database
+    monkeypatch.setattr(module, "MAX_DATE_GROUPS", 0)
+    for name in ("one", "two", "two-again"):
+        identity = GoogleSourceIdentity(
+            source_kind=GoogleSourceKind.DATA_SOURCE,
+            source_instance_id=f"users/me/dataSources/{name.split('-')[0]}", platform="fitbit",
+        )
+        _persist_identity(session, paths, _google_sleep_payload(name=name), identity)
+        session.commit()
+        result = _saved_sleep(session, evaluation_local_date=WAKE_DATE)
+        assert result["observation"] is None
+        assert (result["evaluation_night"] is not None) == (name == "one")
+
+
 def test_saved_sleep_preserves_pending_writes_and_no_raw_reads(projection_database, monkeypatch):
     from sqlalchemy.exc import InvalidRequestError
     session, paths = projection_database

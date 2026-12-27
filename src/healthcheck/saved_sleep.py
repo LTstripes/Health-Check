@@ -34,6 +34,34 @@ PROVIDERS = {
 }
 
 
+def _google_evaluation_night(session, sources, day):
+    """A complete single-date decision never completes the separate latest search."""
+    night = read_source_sleep_night(session, provider="google", wake_date=day)
+    if night["state"] != "records":
+        return None
+    groups = {item["source"]["source_id"]: item for item in night["sources"]}
+    if not groups.keys() <= {source.id for source in sources}:
+        return None
+
+    def candidate(source):
+        point = resolve_source_sleep_point(
+            groups.get(source.id, {"sessions": []}), provider="google",
+        )
+        return SourceCandidate(
+            source, point, int(point["state"] == "value"), int(point["state"] == "ambiguous")
+        )
+
+    decision = select_metric_source(sources, candidate, source_cap=MAX_SOURCES)
+    if decision.chosen is None:
+        return None
+    return {
+        "source_id": decision.chosen.source.id,
+        "observation": {
+            **decision.chosen.payload, "wake_date": day.isoformat(), "observation_age_days": 0,
+        },
+    }
+
+
 def read_saved_sleep(
     session: Session, *, provider: str, evaluation_local_date: date, source_id: str | None = None,
 ) -> dict:
@@ -102,6 +130,10 @@ def read_saved_sleep(
                     "source_missing": "source_not_found"}.get(decision.state, decision.reason),
             search_complete=decision.state != "search_incomplete", source_selection=selection,
         )
+        if decision.state == "search_incomplete" and decision.reason == "search_work_cap":
+            result["evaluation_night"] = _google_evaluation_night(
+                session, sources, evaluation_local_date
+            )
         return result
     if len(sources) != 1:
         result.update(

@@ -387,6 +387,14 @@ visible; explicit dates never fall back. Automatic requests keep exact requested
 resolved `source_identity`/`source_selection`. Conflict/incomplete/no-eligible Sleep gives
 `source_range=null`, not omitted section.
 
+On the Data card only, an automatic Google latest-Sleep `search_work_cap` keeps
+`search_incomplete`, no selected source and no latest observation. An optional
+`evaluation_night` is a separate complete query for the evaluation wake date in the
+same snapshot. It checks the full inventory and the whole night (200 records
+across sources), using the existing source and role rules. Only a unique eligible
+source yields a dated observation. No older-date fallback, persisted choice,
+change to explicit reads, Statistics, exports or canonical Sleep.
+
 Cycling discovery evaluates only `cycling_distance_meters` across exact Garmin sources in 7/30,
 trailing365, YTD/calendar-year windows (maximum 366 days). Packet retains `contract_version`,
 `reader_contract`, `evaluated_at`, `requested_window`, `metric`, `freshness`, `read_limits`,
