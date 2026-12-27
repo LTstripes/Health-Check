@@ -82,7 +82,7 @@
             {% for slot in view.hours %}
             <tr>
               <th scope="row">{{ slot.reading.clock if slot.reading else ('около 16:00' if slot.hour == 16 else slot.hour|string ~ ':00') }}</th>
-              <td><b>{{ slot.reading.level|owner_number if slot.reading else '—' }}</b></td>
+              <td><b>{{ slot.reading.points|owner_number(2) if slot.reading else '—' }}</b></td>
               <td>{{ slot.typical|owner_number(2) if slot.typical is not none else '—' }}</td>
               <td>{{ slot.deviation|owner_signed_number(2) if slot.deviation is not none else '—' }}</td>
               <td>{{ slot.change|owner_signed_number(2) if slot.change is not none else '—' }}</td>
@@ -99,7 +99,7 @@
     <section class="charge-panel charge-points">
       <div class="charge-title">
         <h3>Сводка Body Battery за {{ view.day|owner_short_date }}</h3>
-        {% if view.actual %}<b>В {{ view.actual.clock }} · {{ view.actual.level|owner_number }} из 100{% if q %} · {{ (view.actual.level - q[1])|owner_signed_number(2) }} к медиане{% endif %}</b>
+        {% if view.actual %}<b>В {{ view.actual.clock }} · {{ view.actual.points|owner_number(2) }} из 100{% if q %} · {{ (view.actual.points - q[1])|owner_signed_number(2) }} к медиане{% endif %}</b>
         {% else %}<span>Около 16:00 нет подтверждённого замера</span>{% endif %}
       </div>
       {% if view.points %}
@@ -107,7 +107,7 @@
           {% for point in view.points %}
             <li{% if point == view.actual %} class="charge-hit"{% endif %}>
               <time datetime="{{ point.local.isoformat() }}">{{ point.clock }}</time>
-              <strong>{{ point.level|owner_number }}</strong>
+              <strong>{{ point.points|owner_number(2) }}</strong>
               <span aria-hidden="true"><i style="width:{{ point.level }}%"></i></span>
             </li>
           {% endfor %}
@@ -133,10 +133,10 @@
             <th scope="row"><a href="{{ day_link(other.day) }}">{{ other.day|owner_date }}</a></th>
             <td>{{ other.charge|owner_number }}</td>
             {% set levels = view.detailed.get(other.day, {}) %}
-            <td>{{ levels[12].level|owner_number if 12 in levels and other.wake_minute < 720 else '—' }}</td>
-            {% if point %}<td><b>{{ point.level|owner_number }}</b> <small class="muted">в {{ point.clock }}</small></td>
+            <td>{{ levels[12].points|owner_number(2) if 12 in levels and other.wake_minute < 720 else '—' }}</td>
+            {% if point %}<td><b>{{ point.points|owner_number(2) }}</b> <small class="muted">в {{ point.clock }}</small></td>
             {% else %}<td class="muted">Нет замера</td>{% endif %}
-            {% for hour in (20, 22) %}<td>{{ levels[hour].level|owner_number if hour in levels else '—' }}</td>{% endfor %}
+            {% for hour in (20, 22) %}<td>{{ levels[hour].points|owner_number(2) if hour in levels else '—' }}</td>{% endfor %}
             <td>{{ other.sleep_seconds|owner_duration }}</td><td>{{ other.wake_clock }}</td>
           </tr>
           {% endfor %}

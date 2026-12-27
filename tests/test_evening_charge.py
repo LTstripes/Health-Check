@@ -197,6 +197,21 @@ def test_no_wake_or_evening_required_for_independent_estimate(database, desktop)
     assert "Нет замера в 20:00" in page.text and "ближе к факту" not in page.text
 
 
+def test_same_rounding_for_readings_quartiles_medians_and_differences(database, desktop):
+    for i in range(6):
+        seed_morning(database, prior(i), 62)
+        seed_samples(database, prior(i), levels=(60, 2.675 if i else 5, 0))
+        seed(database, prior(i), 31, 2.675)
+    page = desktop.get(URL, params={"day": str(PAST)})
+    view = page.context["view"]
+    assert view["comparison"].quartiles[1] == view["hours"][1].typical == Decimal("2.675")
+    assert view["hours"][1].deviation == Decimal("2.325")
+    assert page.text.count("Точное совпадение") == 2
+    assert "2,67" not in page.text and "2,68" in page.text
+    assert page.text.count("+2,32") == 2
+    assert page.text.count("<dd>2,68</dd>") == 3
+
+
 def test_missing_exact_anchor_never_uses_separate_series(database, desktop):
     seed_samples(database, PAST)
     seed(database, PAST, 50, 6, delta_ms=-60_000)
