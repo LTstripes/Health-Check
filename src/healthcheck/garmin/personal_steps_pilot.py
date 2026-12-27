@@ -149,9 +149,10 @@ def _import(profile, pilot, end, at, *, token=None):
     counts, accounts, incomplete = _rows("summaries", raw, days)
     # The comparison accepts an omitted source. An import requires explicit Garmin rows.
     rows = json.loads(raw)["data"]
-    if any(isinstance(row, dict) and row.get("userProfilePk") not in (None, pilot.profile_pk)
-           for row in rows):
-        raise PersonalError("summaries", "identity_conflict")
+    for row in rows:
+        if isinstance(row, dict) and (pk := row.get("userProfilePk")) is not None:
+            if type(pk) is not int or pk != pilot.profile_pk:
+                raise PersonalError("summaries", "identity_conflict")
     if incomplete or any(row.get("source") is None for row in rows):
         raise PersonalError("summaries", "invalid_window")
     if any(accounts.get(day) != pilot.profile_pk for day in days):
@@ -159,9 +160,11 @@ def _import(profile, pilot, end, at, *, token=None):
     if received < at or (pilot.last_success_at and received < pilot.last_success_at):
         raise PersonalError("summaries", "invalid_receipt")
 
+    # The combined job reads this model after a rejected import. Publish only saved state.
+    candidate = pilot.model_copy(deep=True)
     changed = 0
     for day, (_, value) in counts.items():
-        versions = pilot.days.setdefault(day, [])
+        versions = candidate.days.setdefault(day, [])
         if versions and versions[-1].value == value:
             versions[-1].received_at = received
         else:
@@ -169,8 +172,10 @@ def _import(profile, pilot, end, at, *, token=None):
                 raise PersonalError("summaries", "conflicting_receipt")
             versions.append(_Version(value=value, first_received_at=received, received_at=received))
             changed += 1
+    candidate.last_success_at = received
+    _save(profile / STATE, candidate)
+    pilot.days = candidate.days
     pilot.last_success_at = received
-    _save(profile / STATE, pilot)
     return {
         "status": "ok", "window": [days[0], end], "changed_days": changed,
         "last_success_at": received,

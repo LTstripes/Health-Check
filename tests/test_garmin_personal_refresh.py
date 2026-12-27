@@ -9,6 +9,7 @@ from healthcheck.config import Settings
 from healthcheck.external_runtime_lock import ExternalRuntimeOperationLock
 from healthcheck.garmin import personal_api as api
 from healthcheck.garmin import personal_refresh as refresh
+from healthcheck.garmin import personal_steps_pilot as steps
 from healthcheck.garmin import personal_vitals_pilot as vitals_cli
 from healthcheck.runtime import resolve_runtime_paths
 from test_garmin_observed_steps import saved_database as saved_database
@@ -67,24 +68,28 @@ def test_combined_offline_and_repeated_import(batch, wire, bound, vitals):
     assert len(calls) == 36
 
 
-def test_shared_budget_across_exchange_and_gets_and_isolation(batch, wire, bound):
+def test_shared_budget_across_exchange_and_gets_and_isolation(batch, wire, bound, monkeypatch):
     calls, queue = wire
+    delays = []
+    monkeypatch.setattr(api, "sleep", delays.append)
     week = _week_responses()
     queue.extend([response(ECHO, 504), *week[:2], response(ECHO, 503), *week[3:]])
     report = batch(code=1)
     assert report["status"] == "partial" and report["requests"] == 19
     assert report["streams"]["hrv"]["error"] == "server_error"
     assert report["streams"][BB]["status"] == "ok"
-    assert report["retries"] == 1 and not queue
+    assert report["retries"] == 1 and delays == [1] and not queue
     queue.extend([*week[:2], response(ECHO, 502), *week[2:]])
-    assert batch()["retries"] == 1 and not queue
+    assert batch()["retries"] == 1 and delays == [1, 1] and not queue
     assert calls[-17] == calls[-16]
     queue.extend([response(ECHO, 500), response(TOKEN.encode())])
     assert bound[0]("import", code=1)["error"] == "server_error"
     assert len(queue) == 1  # Standalone pilots have no automatic retry.
 
 
-@pytest.mark.parametrize(("status", "reason"), [(401, "token_refused"), (429, "rate_limited")])
+@pytest.mark.parametrize(("status", "reason"), [
+    (401, "token_refused"), (403, "token_refused"), (429, "rate_limited"),
+])
 def test_refusal_stops_remaining_requests(batch, wire, status, reason):
     calls, queue = wire
     queue.extend([response(TOKEN.encode()), response(ECHO, status)])
@@ -153,3 +158,52 @@ def test_preflight_and_conflicting_profile(batch, wire, vitals, bound):
     queue.extend([response(TOKEN.encode()), response({"data": foreign})])
     assert batch(code=1)["error"] == "identity_conflict" and len(calls) == 2
     assert bound[0](*READ)["state"] == "unavailable" and state.read_bytes() == prior
+
+
+def test_zero_null_and_conflicting_receipt_coverage(batch, wire, bound, monkeypatch):
+    rows = _replies()
+    rows[0]["hrvSummaries"][-1].update(weeklyAvg=None, lastNightAvg=None)
+    wire[1].extend([response(TOKEN.encode()), response({"data": _week(0)}),
+                    *map(response, rows), *map(response, _oxygen_week())])
+    report = batch()["streams"]
+    assert report["steps"]["with_data"] == 7 and report["hrv"]["with_data"] == 6
+    initial = bound[1].read_bytes()
+    # The same timestamp cannot add a date. Reject before publishing even an empty list.
+    previous = steps._load(bound[1])
+    with pytest.raises(api.PersonalError, match="conflicting_receipt"):
+        wire[1].append(response({"data": _week(0, DAY + timedelta(days=1))}))
+        steps._import(bound[1].parent, previous, DAY + timedelta(days=1), AT, token=TOKEN)
+    assert previous == steps._load(bound[1])
+    wire[1].extend(_week_responses())
+    _clock(monkeypatch, AT + timedelta(seconds=1))
+    report = batch(code=1)
+    assert report["status"] == "partial"
+    assert report["streams"]["steps"]["error"] == "conflicting_receipt"
+    assert report["streams"]["steps"]["confirmed_days"] == 7
+    assert bound[1].read_bytes() == initial
+
+
+def test_missing_group_unsafe_link_and_non_test_path(batch, wire, vitals, tmp_path, capsys):
+    state = vitals[1]
+    other = tmp_path / "other"
+    state.rename(other)
+    assert batch(code=1)["error"] == "not_configured"
+    state.hardlink_to(other)
+    assert batch(code=1)["error"] == "unsafe_path"
+    assert refresh.main(["--profile", str(tmp_path), "status"]) == 1
+    assert json.loads(capsys.readouterr().out)["error"] == "test_profile_required"
+    assert not wire[0]
+
+
+def test_verified_steps_avoid_second_proof_and_conflict_blocks_battery(batch, wire):
+    calls, queue = wire
+    week = _week_responses()
+    queue.extend([*week[:2], response({}, 400), response({}, 400), *week[10:]])
+    report = batch(code=1)
+    assert report["streams"][BB]["status"] == "ok" and not queue
+    assert sum(b"/v2/dailysummaries?" in request for request in calls) == 1
+    hrv = _replies()[0]
+    hrv["userProfilePk"] += 1
+    queue.extend([*week[:2], response(hrv), *week[3:10], *week[11:]])
+    assert batch(code=1)["streams"][BB]["error"] == "identity_conflict" and not queue
+    assert sum(b"/bodyBattery/" in request for request in calls) == 1

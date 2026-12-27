@@ -217,6 +217,7 @@ def _confirm(name, stream, days, rows, at, rejected=()):
 def _import(profile, pilot, days, at, path, streams, *, token=None, steps_verified=False):
     if token is None:
         token = steps._exchange(profile)
+        steps_verified = False
     results = {}
     for name in streams:
         stream = pilot.streams[name]
