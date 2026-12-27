@@ -17,6 +17,10 @@ def main():
     parser.add_argument("--google-hrv-source")
     parser.add_argument("--google-exercise-source")
     parser.add_argument(
+        "--preview-incomplete", action="store_true",
+        help="Print a diagnostic preview even if a bounded read failed. Never publish it.",
+    )
+    parser.add_argument(
         "--include-comparisons",
         action="store_true",
         help="Add saved schedule, timed event and comparable weight summaries locally.",
@@ -32,6 +36,8 @@ def main():
         google=google,
         comparisons=args.include_comparisons,
     )
+    if history.read_issues and not args.preview_incomplete:
+        parser.error("incomplete read, no report emitted. Retry or use --preview-incomplete")
     sys.stdout.buffer.write(render(history, end))
 
 

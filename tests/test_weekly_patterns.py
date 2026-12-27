@@ -117,6 +117,109 @@ def test_each_available_series_can_stand_alone_and_zero_is_real():
     assert "Есть данные за вчера." in s and "0,0 (1/1)" in s
 
 
+def test_history_timeout_preserves_week_and_baseline_without_prefix_or_replacement(
+    profile, monkeypatch,
+):
+    from dataclasses import replace
+
+    from scripts.weekly_patterns import history
+
+    from healthcheck.db.engine import session_scope
+    from healthcheck.garmin.storage import ContentAddressedGarminPayloadStore
+    from test_garmin_completed_steps import BOUNDARY, DAY, acquire
+
+    store = ContentAddressedGarminPayloadStore(profile[0].root / "artifacts")
+    with session_scope(profile[1]) as session:
+        for age in (*range(8), 96, 97):
+            saved = acquire(
+                session, store, count=age, at=BOUNDARY - timedelta(days=age),
+                day=DAY - timedelta(days=age), account="separate-windows", receipt=True,
+                extra={"bodyBatteryAtWakeTime": 0, "restingHeartRate": 51,
+                       "vigorousIntensityMinutes": 0, "activeKilocalories": 100},
+            )
+        source = saved.source.id
+
+    def run():
+        return history.read(profile[0].root, source, BOUNDARY)[1]
+
+    normal = run()
+    assert not normal.read_issues
+    assert normal.days[str(DAY - timedelta(days=97))]["steps"] == 97
+    full = render(normal, DAY)
+    assert render(run(), DAY) == full
+    original = history.read_completed_steps_all_time
+
+    def timeout(*args, **kwargs):
+        # Even if an incomplete reader exposes cells, none are trusted.
+        return replace(original(*args, **kwargs), search_complete=False,
+                       reason="time_limit_exceeded")
+
+    monkeypatch.setattr(history, "read_completed_steps_all_time", timeout)
+    preview = run()
+    assert preview.read_issues and "steps" not in preview.days[str(DAY - timedelta(days=97))]
+    for age in (*range(8), 96):
+        day = str(DAY - timedelta(days=age))
+        assert preview.days[day] == normal.days[day]
+        assert preview.days[day]["steps"] == age
+    report = render(preview, DAY)
+    assert report.count(b"(7/7)") == 5
+    assert "Предварительный расчёт" in report.decode()
+    assert "Вся доступная история" not in report.decode()
+    with pytest.raises(ValueError, match="incomplete read"):
+        replace_block(full, report, DAY)
+
+    windows = history.read_completed_steps_windows
+
+    def limited(*args, **kwargs):
+        recent, prior = windows(*args, **kwargs)
+        return recent, replace(prior, search_complete=False)
+
+    monkeypatch.setattr(history, "read_completed_steps_windows", limited)
+    partial = run()
+    assert render(partial, DAY).count(b"(7/7)") == 5
+    assert "steps" not in partial.days[str(DAY - timedelta(days=7))]
+    assert "чтение не завершено (90)" in render(partial, DAY).decode()
+    monkeypatch.setattr(history, "read_completed_steps_windows",
+                        lambda *a, **kw: limited(*a, **kw)[::-1])
+    with pytest.raises(ValueError, match="weekly Garmin"):
+        run()
+
+
+def test_prevent_same_week_loss_even_when_other_records_are_fresh():
+    h = History()
+    for i in range(8):
+        day = str(END - timedelta(days=i))
+        h.put(day, "steps", 0)
+        h.put(day, "hrv", 50)
+    saved = b"manual\r\n" + render(h, END) + b"footer"
+    h.exclude(day, "steps", "нет записи")
+    with pytest.raises(ValueError, match="coverage regression"):
+        replace_block(saved, render(h, END), END)
+    later = END + timedelta(days=7)
+    updated = replace_block(saved, render(h, later), later)
+    assert updated == b"manual\r\n" + render(h, later) + b"footer"
+    with pytest.raises(ValueError, match="newer report"):
+        replace_block(updated, render(h, END), END)
+
+
+def test_incomplete_cli_requires_explicit_preview(monkeypatch, capsys):
+    import sys
+
+    from scripts.weekly_patterns import __main__ as cli
+
+    h = History()
+    h.put(str(END), "steps", 0)
+    h.read_issues.add("архив дневных сводок Garmin")
+    monkeypatch.setattr(cli, "read", lambda *a, **kw: (END, h))
+    monkeypatch.setattr(sys, "argv", ["weekly", "--profile", ".", "--garmin-source", "test"])
+    with pytest.raises(SystemExit, match="2"):
+        cli.main()
+    assert capsys.readouterr().out == ""
+    sys.argv.append("--preview-incomplete")
+    cli.main()
+    assert "Предварительный расчёт" in capsys.readouterr().out
+
+
 def test_sports_exact_membership_and_simultaneous_types():
     from scripts.weekly_patterns.history import sports_present
 

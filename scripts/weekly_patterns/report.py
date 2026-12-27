@@ -1,6 +1,7 @@
 """Build a validated #708 report in memory, independent of delivery."""
 
 import math
+import re
 from collections import Counter
 from datetime import date, timedelta
 from statistics import median
@@ -321,9 +322,34 @@ def context(data, lines):
         table(lines, ["Период", "Засыпание", "Подъём", "Сон", "HRV, мс", "Шаги"], rows)
 
 
+PREVIEW = "Предварительный расчёт. Чтение не завершено"
+
+
+def _coverage(blocks):
+    """Read the existing v1 coverage table, also present in archived reports."""
+    header = ("Показатель", "Последняя дата", "Вчера", "7 дней", "Прошлые 7", "28 дней", "90 дней")
+    tables = [b.rows for b in blocks if b.kind == "table" and b.rows[0] == header]
+    if len(tables) != 1:
+        raise ValueError("missing or ambiguous coverage")
+    result = {}
+    for label, _, *cells in tables[0][1:]:
+        if label in result:
+            raise ValueError("duplicate coverage")
+        counts = []
+        for cell, size in zip(cells, (1, 7, 7, 28, 90), strict=True):
+            match = re.search(rf"\(([0-9]+)/{size}\)$", cell)
+            if not match or int(match[1]) > size:
+                raise ValueError("invalid coverage")
+            counts.append(int(match[1]))
+        result[label] = counts
+    return result
+
+
 def replace_block(current, report, end):
     """Pure preview. Reject ambiguous, damaged or newer content, preserve manual bytes."""
-    parse_report(report, end)
+    candidate = parse_report(report, end)
+    if any(block.text == PREVIEW for block in candidate):
+        raise ValueError("incomplete read")
     prefix = b"<!-- healthcheck-patterns-v1 "
     suffix = b"<!-- /healthcheck-patterns-v1 -->"
     if current.count(prefix) != 1 or current.count(suffix) != 1:
@@ -332,9 +358,16 @@ def replace_block(current, report, end):
     stop = current.index(suffix) + len(suffix)
     previous = current[start:stop]
     day = date.fromisoformat(previous[len(prefix) : len(prefix) + 10].decode())
-    parse_report(previous, day)
+    saved = parse_report(previous, day)
     if day > end:
         raise ValueError("newer report")
+    new = _coverage(candidate)
+    for metric, old in _coverage(saved).items():
+        # Compare like windows only. Real gaps in a different week are legitimate.
+        if metric not in new or (day == end and any(
+            a < b for a, b in zip(new[metric], old, strict=True)
+        )):
+            raise ValueError("coverage regression")
     return current[:start] + report.rstrip(b"\n") + current[stop:]
 
 
@@ -357,13 +390,22 @@ def render(history, end):
     if last is None:
         raise ValueError("no reportable measurements")
     days.setdefault(str(end), {})
-    data = Data(days)
     lines = [
         f"<!-- healthcheck-patterns-v1 {end} -->",
         "# Сон, нагрузка и восстановление",
         f"## Неделя {dt(end - timedelta(days=6))} – {dt(end)}",
+    ]
+    if history.read_issues:
+        lines += [
+            "## " + PREVIEW,
+            "Не удалось проверить " + ", ".join(sorted(history.read_issues)) + ". "
+            "Сравнения по всей истории пропущены. Повтори расчёт перед заменой отчёта.",
+        ]
+    yesterday = len(reportable.intersection(days[str(end)]))
+    lines += [
         f"Последняя дата с данными — {dt(date.fromisoformat(last))}. "
-        + ("Есть данные за вчера." if last == str(end) else "Данные отстают от даты отчёта."),
+        + (f"Есть данные за вчера. Показателей с записью — {yesterday} из {len(specs)}."
+           if yesterday else "Данные отстают от даты отчёта."),
         "Личные медианы за завершённые дни. Ориентиры за 28 и 90 дней заканчиваются "
         "перед отчётной неделей. Для медианы нужны измерения более чем за половину периода.",
     ]
@@ -395,26 +437,28 @@ def render(history, end):
     )
     if gaps:
         lines += ["## Пропуски за неделю и предшествующие 90 дней", *["- " + g for g in gaps]]
-    lines += [
-        "## Вся доступная история",
-        f"{dt(data.dates[0])} – {dt(end)}. Дни без измерений не заменены нулями.",
-    ]
     if not history.exercise_complete:
         lines.append("Проверка занятий Google пропущена из-за неполного чтения.")
-    context(data, lines)
-    compare(data, lines)
-    contrasts(data, lines)
+    if not history.read_issues:
+        data = Data(days)
+        lines += [
+            "## Вся доступная история",
+            f"{dt(data.dates[0])} – {dt(end)}. Дни без измерений не заменены нулями.",
+        ]
+        context(data, lines)
+        compare(data, lines)
+        contrasts(data, lines)
     lines.extend(history.comparisons)
-    lines += [
-        "## Границы анализа",
-        "Пары привязаны к календарным датам без заполнения промежутков. Для корреляций "
-        "и моделей требуется от 12 пар и изменчивость. Сравнения учитывают месяц года "
-        "с привязкой к году и день недели. Интервалы по методу Ньюи — Уэста учитывают "
-        "до семи соседних суток. Поправки на множественные сравнения нет. Это наблюдения "
-        "одного человека. По ним нельзя установить причину или медицинскую норму.",
-        "<!-- /healthcheck-patterns-v1 -->",
-        "",
-    ]
+    if not history.read_issues:
+        lines += [
+            "## Границы анализа",
+            "Пары привязаны к календарным датам без заполнения промежутков. Для корреляций "
+            "и моделей требуется от 12 пар и изменчивость. Сравнения учитывают месяц года "
+            "с привязкой к году и день недели. Интервалы по методу Ньюи — Уэста учитывают "
+            "до семи соседних суток. Поправки на множественные сравнения нет. Это наблюдения "
+            "одного человека. По ним нельзя установить причину или медицинскую норму.",
+        ]
+    lines += ["<!-- /healthcheck-patterns-v1 -->", ""]
     result = "\n".join(lines).encode("utf-8")
     parse_report(result, end)
     return result

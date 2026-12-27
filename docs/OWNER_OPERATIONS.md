@@ -1706,6 +1706,16 @@ Changes restart at method boundaries and excluded dates. The sleep and previous-
 step columns use calendar dates only. This option does not enable any AI client fields
 or delivery job.
 
+The report verifies the last seven completed Garmin days and the preceding 90
+days independently from the all-time scan, within the same saved snapshot.
+Missing observations remain gaps. Failure to verify the weekly read stops the
+calculation. If the comparison window, archive or a selected bounded stream
+cannot be read completely, the default command fails without printing a report.
+Use `--preview-incomplete` only for diagnosis. The marked preview omits historical
+models and cannot replace a saved block. For the same end date, `replace_block`
+also rejects lower coverage in any of the five windows for any existing metric.
+Different weeks may legitimately have different observed coverage.
+
 For a recovery rehearsal, restore the code revision and lock into a clean isolated checkout,
 supply the previously preserved private history and dated reports in a separate test location,
 validate each dated file with `parse_report`, and compare two runs at the same frozen clock.
