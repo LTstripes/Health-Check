@@ -837,7 +837,17 @@ The same object reports `foreign_key_check_ms` for the full foreign-key scan whe
 This time is already included in preparation. The migration connection temporarily requests
 128 MiB of SQLite page cache for the scan if its configured cache is smaller. It restores
 the original setting even on failure. The scan still runs before provider access and a broken
-reference still stops refresh.
+reference still stops refresh. Compare preparation wall time with `process_cpu_ms`
+(CPU across the entire process). A large gap can include waiting or descheduling.
+It does not identify disk latency by itself.
+
+`timing.phases.garmin_normal.duration_ms` includes `authorization_ms` (loading the
+existing client), `provider_calls_ms` (time inside client methods, including failed
+calls, activities pages and client-side decoding) and `other_ms` (remaining work,
+including normalization, storage, checkpoints and rounding). These are parts of
+the total. Compare the same window, request counts and outcome across runs.
+Training has its own phase.
+
 When Steps is enabled, `timing.phases.google_steps` includes time spent on authorization, data
 HTTP requests, retry waits and persistence. Use these phases to diagnose a slow run. The total
 also includes work outside the individual phases.
@@ -1705,6 +1715,24 @@ A date-only event has no usable time. Selected daily scale medians cover 30 days
 Changes restart at method boundaries and excluded dates. The sleep and previous-day
 step columns use calendar dates only. This option does not enable any AI client fields
 or delivery job.
+
+The report verifies the last seven completed Garmin days and the preceding 90
+days independently from the all-time scan, within the same saved snapshot.
+Missing observations remain gaps. Failure to verify the weekly read stops the
+calculation. If the comparison window, archive or a selected bounded stream
+cannot be read completely, the default command fails without printing a report.
+Use `--preview-incomplete` only for diagnosis. The marked preview omits historical
+models and cannot replace a saved block. For the same end date, `replace_block`
+also rejects lower coverage in any of the five windows for any existing metric.
+Different weeks may legitimately have different observed coverage.
+
+The local Garmin reference table compares the report week's median with the
+preceding 28 and 90 calendar days. Both references end the day before the
+week. Each estimate requires values for more than half its own dates, including
+zero when valid. The central interval uses linearly interpolated 25th and 75th
+percentiles. Sleep differences use the displayed whole-minute medians.
+Wake charge describes a device observation at wake time only. There is no
+subjective energy rating, medical target, predicted outcome or additional read.
 
 For a recovery rehearsal, restore the code revision and lock into a clean isolated checkout,
 supply the previously preserved private history and dated reports in a separate test location,

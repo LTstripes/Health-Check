@@ -8,7 +8,7 @@ from contextlib import ExitStack
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from enum import StrEnum
-from time import monotonic_ns
+from time import monotonic_ns, perf_counter_ns, process_time_ns
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -31,6 +31,7 @@ from healthcheck.garmin.auth import GarminAuthService
 from healthcheck.garmin.personal_fitness_age import refresh_for_owner as refresh_fitness_age
 from healthcheck.garmin.sync import (
     GarminIncrementalSync,
+    GarminPhaseTiming,
     GarminSyncReport,
     GarminSyncStatus,
     compute_sync_window,
@@ -797,10 +798,12 @@ def run_owner_refresh(
 
         preflight_timing: dict[str, int] = {}
         preflight_started_ns = monotonic_ns()
+        cpu_started_ns = process_time_ns()
         try:
             resources.enter_context(ingestion_database(paths, preflight_timing=preflight_timing))
         except (OSError, ValueError, SQLAlchemyError, CommandError, RuntimeError) as exc:
             raise OwnerRefreshRuntimeError("database_preparation_failed") from exc
+        preflight_timing["process_cpu_ms"] = max(0, process_time_ns() - cpu_started_ns) // 1_000_000
         preflight_timing["duration_ms"] = _elapsed_milliseconds(preflight_started_ns)
 
         if google_steps_catchup:
@@ -811,12 +814,17 @@ def run_owner_refresh(
                 raise OwnerRefreshRuntimeError("steps_catchup_state_invalid") from exc
 
         garmin_started_ns = monotonic_ns()
+        auth_started_ns = perf_counter_ns()
         garmin_auth = GarminAuthService(settings, is_cn=is_cn)
         garmin_client, garmin_auth_result = garmin_auth.load_existing()
+        garmin_timing = GarminPhaseTiming(
+            authorization_ns=max(0, perf_counter_ns() - auth_started_ns)
+        )
         garmin = GarminIncrementalSync(
             settings,
             client=garmin_client,
             auth_result=garmin_auth_result,
+            phase_timing=garmin_timing,
         ).run(as_of=as_of_date, trailing_window_days=window_days)
         garmin_duration_ms = _elapsed_milliseconds(garmin_started_ns)
 
@@ -948,7 +956,7 @@ def run_owner_refresh(
             "unit": "milliseconds",
             "phases": {
                 "sqlite_preflight": preflight_timing,
-                "garmin_normal": {"duration_ms": garmin_duration_ms},
+                "garmin_normal": garmin_timing.as_dict(garmin_duration_ms),
                 "garmin_training": {"duration_ms": garmin_training_duration_ms},
                 "google_normal": {
                     "duration_ms": google_normal_duration_ms,

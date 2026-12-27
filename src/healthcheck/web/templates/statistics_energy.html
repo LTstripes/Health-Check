@@ -6,7 +6,12 @@
   <div class="statistics-energy-layout">
     <dl class="statistics-energy-summary">
       {% if not energy.summary.total.count and not energy.summary.active.count and not energy.summary.bmr.count %}
-      <div><dt>Оценки за период</dt><dd class="statistics-empty">Нет сохранённых оценок Garmin за {{ energy.start|owner_date }} — {{ energy.end|owner_date }}. Это не ноль калорий. <a href="/imports#data-status">Проверь данные →</a></dd></div>
+      <div><dt>Оценки за период</dt><dd class="statistics-empty" role="status">
+        {% if energy.reason == 'source_not_selected' %}Выбери источник Garmin для просмотра оценок.
+        {% elif energy.reason %}Поиск сохранённых данных не завершён. Оценки за период неизвестны.
+        {% else %}Нет пригодных оценок Garmin за {{ energy.start|owner_date }} — {{ energy.end|owner_date }}. Это не ноль калорий.
+        {% endif %}<a href="/imports#data-status">Проверь данные →</a>
+      </dd></div>
       {% else %}
       {% for key, label in [('total', 'В среднем за день с данными'), ('active', 'Активные'), ('bmr', 'Базовый обмен')] %}
       {% set metric = energy.summary[key] %}
@@ -16,7 +21,6 @@
       {% endif %}
     </dl>
     <div>
-      {% if energy.reason %}<p role="status">{{ 'Выбери источник Garmin.' if energy.reason == 'source_not_selected' else 'Поиск сохранённых данных не завершён.' }}</p>{% endif %}
       {% if energy.rows %}
       <div class="owner-chart-frame statistics-energy-chart">
         <div class="owner-chart-y" aria-hidden="true">{% for tick in energy_chart.ticks %}<span>{{ tick|owner_number(0) }}</span>{% endfor %}</div>
@@ -25,7 +29,7 @@
           {% for tick in energy_chart.ticks %}<line class="steps-grid" x1="0" x2="{{ energy.rows|length * 12 }}" y1="{{ 100 - tick * 100 / energy_chart.ticks[0] }}" y2="{{ 100 - tick * 100 / energy_chart.ticks[0] }}"/>{% endfor %}
           {% for row in energy.rows %}
           {% set bar = energy_chart.bars[loop.index0] %}
-          <g class="overview-observed" tabindex="0" data-energy-date="{{ row.date }}" data-energy-state="{{ 'value' if row.total is not none else 'missing' }}" aria-label="{{ row.label }}">
+          <g class="overview-observed" tabindex="0" data-energy-date="{{ row.date }}" data-energy-state="{{ 'value' if row.total is not none else 'unknown' if energy.reason else 'missing' }}" aria-label="{{ row.label }}">
             <title>{{ row.label }}</title>
             <rect class="statistics-energy-hit" x="{{ loop.index0 * 12 }}" y="0" width="12" height="100"/>
             {% if row.total is not none %}
@@ -39,7 +43,7 @@
         </svg></div>
         <div class="owner-chart-x" data-chart-start="{{ energy.start }}" data-chart-end="{{ energy.end }}"><span>{{ energy.start|owner_short_date }}</span><span>{{ energy.end|owner_short_date }}</span></div>
       </div>
-      <p class="owner-chart-legend"><span class="statistics-key statistics-key-bmr"></span> базовый обмен · <span class="statistics-key statistics-key-active"></span> активные / только итог · <span class="owner-chart-hatch"></span> нет данных — это не ноль</p>
+      <p class="owner-chart-legend"><span class="statistics-key statistics-key-bmr"></span> базовый обмен · <span class="statistics-key statistics-key-active"></span> активные / только итог · <span class="owner-chart-hatch"></span> {{ 'оценки неизвестны' if energy.reason else 'нет данных — это не ноль' }}</p>
       <p class="owner-chart-selection" aria-live="polite">Выбери день на графике</p>
       {% endif %}
     </div>
@@ -48,7 +52,7 @@
     <p>Средние рассчитаны за дни с данными; пропуски не заполняются. Дата Garmin не подтверждает полный день. Если компонент отсутствует, показан только итог. Компоненты — отдельные оценки Garmin, их сумма не подставляется вместо итога.</p>
     <div class="table-scroll" role="region" tabindex="0" aria-label="Дневные оценки Garmin">
       <table><caption>Дневные оценки Garmin, ккал</caption><thead><tr><th scope="col">Дата</th><th scope="col">Всего, ккал</th><th scope="col">Активные, ккал</th><th scope="col">Базовый обмен, ккал</th></tr></thead><tbody>
-      {% for row in energy.rows %}<tr><th scope="row">{{ row.date|owner_short_date }}</th>{% for key in ['total', 'active', 'bmr'] %}<td>{{ row.display[key]|replace(' ', ' ') if row.display[key] is not none else 'нет данных' }}</td>{% endfor %}</tr>{% endfor %}
+      {% for row in energy.rows %}<tr><th scope="row">{{ row.date|owner_short_date }}</th>{% for key in ['total', 'active', 'bmr'] %}<td>{{ row.display[key]|replace(' ', ' ') if row.display[key] is not none else 'неизвестно' if energy.reason else 'нет данных' }}</td>{% endfor %}</tr>{% endfor %}
       </tbody></table>
     </div>
     <p>Поля: $.totalKilocalories, $.activeKilocalories, $.bmrKilocalories. Текущий контракт r02-garmin-normalization-contract-v5.</p>

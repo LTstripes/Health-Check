@@ -16,6 +16,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from enum import StrEnum
 from numbers import Real
+from time import monotonic_ns
 from typing import Any
 
 from sqlalchemy import select
@@ -1149,6 +1150,32 @@ def _attempt_status_for(coverage_status: str) -> GarminSyncStatus:
     return GarminSyncStatus.PARTIAL
 
 
+@dataclass
+class GarminPhaseTiming:
+    """Cumulative wall time for a single sequential owner refresh."""
+
+    authorization_ns: int = 0
+    provider_calls_ns: int = 0
+
+    @contextmanager
+    def provider_call(self):
+        start = monotonic_ns()
+        try:
+            yield
+        finally:
+            self.provider_calls_ns += max(0, monotonic_ns() - start)
+
+    def as_dict(self, duration_ms: int) -> dict[str, int]:
+        authorization = self.authorization_ns // 1_000_000
+        calls = self.provider_calls_ns // 1_000_000
+        return {
+            "duration_ms": duration_ms,
+            "authorization_ms": authorization,
+            "provider_calls_ms": calls,
+            "other_ms": max(0, duration_ms - authorization - calls),
+        }
+
+
 class GarminIncrementalSync:
     """Fetch, normalize and persist one bounded incremental Garmin window."""
 
@@ -1164,8 +1191,10 @@ class GarminIncrementalSync:
         checkpoint_namespace: str | None = None,
         skip_complete_coverage: bool = False,
         reprocess_outdated: bool = False,
+        phase_timing: GarminPhaseTiming | None = None,
     ) -> None:
         self.settings = settings
+        self.phase_timing = phase_timing or GarminPhaseTiming()
         self.client = client
         self.auth_result = auth_result or GarminAuthResult(status=GarminAuthStatus.AUTHENTICATED)
         self.clock = clock or (lambda: datetime.now(UTC))
@@ -1682,7 +1711,7 @@ class GarminIncrementalSync:
             return None, GarminSafeError("runtime", "method_unavailable"), 1, False
         day_text = (day or window_end).isoformat()
         try:
-            with _silence_provider_logging():
+            with _silence_provider_logging(), self.phase_timing.provider_call():
                 if surface.code == "body_battery":
                     payload = method(day_text, day_text)
                 else:
@@ -1712,7 +1741,7 @@ class GarminIncrementalSync:
                 break
             used += 1
             try:
-                with _silence_provider_logging():
+                with _silence_provider_logging(), self.phase_timing.provider_call():
                     page_payload = connectapi(
                         endpoint,
                         params={

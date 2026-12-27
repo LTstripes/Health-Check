@@ -100,7 +100,7 @@ window.healthcheckDataClock = function () {
       label.htmlFor = select.id;
       const empty = node("option", p === "google_health"
         ? "Автоматический выбор пригодного источника"
-        : "Без override — требуется единственный источник");
+        : "Автоматически, если источник один");
       empty.value = "";
       select.append(empty);
       for (const identity of inventory[p].values()) {
@@ -135,7 +135,7 @@ window.healthcheckDataClock = function () {
         card.append(override);
       } else card.append(controls);
       card.append(node("p", labels[dto.state]));
-      if (dto.reason === "source_selection_required") card.append(node("p", "Выберите источник явно. Значения разных identities не объединяются."));
+      if (dto.reason === "source_selection_required") card.append(node("p", "Выберите источник явно. Показатели разных источников отображаются отдельно."));
       if (dto.reason === "saved_value_read_failed") card.append(node("p", "Ошибка чтения; это не отсутствие измерений."));
       if (dto.reason === "source_not_found") card.append(node("p", "Источник не найден; наличие других измерений не определено."));
       if (dto.observation) {
@@ -143,7 +143,7 @@ window.healthcheckDataClock = function () {
         card.append(node("p", value.value + " " + value.unit),
           node("p", "Исходная дата: " + displayDate(value.source_local_date) + ". Возраст: " + value.observation_age_days + " дн. относительно " + displayDate(payload.evaluation_local_date) + "."),
           node("p", "Источник: " + dto.source_identity.source_instance_id + " · " + dto.source_identity.source_id));
-        if (value.record_status === "partial") card.append(node("p", "Запись частичная; пригодность этого RHR подтверждена reader. Полнота остальных данных неизвестна."));
+        if (value.record_status === "partial") card.append(node("p", "Запись частичная. Значение пульса в покое проверено. Полнота остальных данных неизвестна."));
       }
       if (dto.newer_exclusions.length) {
         const extra = node("details"); extra.className = "owner-details";
@@ -160,7 +160,7 @@ window.healthcheckDataClock = function () {
       card.append(node("p", "Обновление потока: " + (disabled ? "Сбор отключён" : ({reauth_required: "Нужен повторный вход", disabled: "Сбор отключён", failed: "Ошибка обновления"}[dto.refresh.terminal_status] || dto.refresh.terminal_status || "Не определено"))),
         node("p", "Последняя попытка: " + displayDate(dto.refresh.last_attempt_utc) + ". Последнее успешное обновление: " + displayDate(dto.refresh.last_successful_refresh_utc) + "."),
         node("p", "Полнота сбора: неизвестна. Происхождение и возраст снимка: неизвестны. Правило возраста: не настроено."),
-        disclosure("Точные значения и provenance", dto));
+        disclosure("Точные значения и происхождение данных", dto));
       grid.append(card);
     }
     host.replaceChildren(grid);
@@ -192,7 +192,7 @@ window.healthcheckDataClock = function () {
       const payload = validate(body, params);
       failure = "render_failed";
       render(payload);
-      clock.textContent = "Дата оценки возраста: " + displayDate(payload.evaluation_local_date) + ". Чтение (UTC): " + displayDate(payload.evaluated_at_utc) + ". Режим: default_latest.";
+      clock.textContent = "Возраст на " + displayDate(payload.evaluation_local_date) + ". Последние пригодные значения проверены " + displayDate(payload.evaluated_at_utc) + ".";
       feedback.textContent = "Сохранённые значения прочитаны. Состояние обновления показано отдельно.";
     } catch (_) {
       if (mine !== generation) return;
@@ -228,6 +228,18 @@ window.healthcheckDataClock = function () {
   }
   const host = document.getElementById("data-results");
   if (!host) return;
+  const links = Array.from(document.querySelectorAll('nav[aria-label="Разделы данных"] a'));
+  if (links.length) {
+    const markSection = () => {
+      const active = links.find(link => link.hash === location.hash) || links[0];
+      for (const link of links) {
+        if (link === active) link.setAttribute("aria-current", "page");
+        else link.removeAttribute("aria-current");
+      }
+    };
+    markSection();
+    window.addEventListener("hashchange", markSection);
+  }
   const button = document.getElementById("data-refresh");
   const feedback = document.getElementById("data-feedback");
   const clock = document.getElementById("data-clock");

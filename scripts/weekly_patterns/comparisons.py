@@ -259,12 +259,16 @@ def describe(session, profile, source, clock, end, history, packets):
         changes = travel_night_reasons(inputs)
         lines.extend(_night_summary(verified, changes, end, history))
     except UNAVAILABLE:
+        history.read_issues.add("сравнение ночей Garmin")
         lines.append("Регулярность и привязка событий недоступны для этого источника.")
     else:
         try:
             context = read_sleep_context(session, start=end - timedelta(days=6), end=end)
+            if context["has_more"]:
+                history.read_issues.add("события за неделю")
             lines.extend(_event_summary(inputs, verified, changes, context, end))
         except UNAVAILABLE:
+            history.read_issues.add("события за неделю")
             lines.append("Сравнение событий со сном недоступно.")
     try:
         start = end - timedelta(days=29)
@@ -273,5 +277,6 @@ def describe(session, profile, source, clock, end, history, packets):
         )
         lines.extend(_weight_summary(packet, history, start, end))
     except UNAVAILABLE:
+        history.read_issues.add("измерения веса")
         lines.append("Сопоставимые измерения веса недоступны.")
     return lines

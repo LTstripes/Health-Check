@@ -190,7 +190,7 @@ def test_acceptance_12_owner_refresh_and_period_brief_agree_from_same_persisted_
             return object(), SimpleNamespace()
 
     class FakeGarminSync:
-        def __init__(self, settings, *, client, auth_result):
+        def __init__(self, settings, *, client, auth_result, phase_timing=None):
             pass
 
         def run(self, *, as_of, trailing_window_days):

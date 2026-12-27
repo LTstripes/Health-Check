@@ -14,7 +14,10 @@ from sqlalchemy.exc import SQLAlchemyError
 from healthcheck.analytics.activity_period_sessions import SPORTS
 from healthcheck.analytics.sleep_source_view import read_source_sleep_range
 from healthcheck.chat_evidence import _read_session
-from healthcheck.garmin.completed_steps_read import read_completed_steps_all_time
+from healthcheck.garmin.completed_steps_read import (
+    read_completed_steps_all_time,
+    read_completed_steps_windows,
+)
 from healthcheck.garmin.daily_fields import SavedDailyFields
 from healthcheck.garmin.observed_steps import _reject_constant, _unique_object
 from healthcheck.garmin.storage import ContentAddressedGarminPayloadStore
@@ -32,6 +35,7 @@ class History:
         self.days = defaultdict(dict)
         self.exclusions = {}
         self.exercise_complete = True
+        self.read_issues = set()
         self.sleep_records = {}
         self.comparisons = []
 
@@ -77,20 +81,43 @@ class Daily(SavedDailyFields):
 
 
 def daily_totals(session, store, history, source, clock, end):
+    """Keep the week independent of both comparison and all-time read budgets."""
+    start = end - timedelta(days=6)
+    baseline = start - timedelta(days=90)
+    args = dict(payload_store=store, source_id=source, evaluated_at=clock)
     fields = Daily()
-    report = read_completed_steps_all_time(
-        session,
-        payload_store=store,
-        source_id=source,
-        evaluated_at=clock,
-        end_date=end,
+    week, prior = read_completed_steps_windows(
+        session, **args, windows=[(start, end), (baseline, start - timedelta(days=1))],
         on_original=fields.collect,
     )
-    if not report.search_complete or report.reason:
-        history.exclude(str(end), "steps", "итог не подтверждён")
+    if not week.search_complete or week.reason:
+        raise ValueError("weekly Garmin daily summaries could not be verified")
+    _add_totals(history, source, fields, week)
+    if not prior.search_complete or prior.reason:
+        history.read_issues.add("дневные сводки Garmin за предыдущие 90 дней")
+        for age in range(90):
+            for key in ("steps", "wake", "vig", "rest", "kcal"):
+                history.exclude(str(baseline + timedelta(days=age)), key, "чтение не завершено")
         return
+    _add_totals(history, source, fields, prior)
+
+    # One global all-time budget. Never splice a prefix into historical comparisons.
+    fields = Daily()
+    report = read_completed_steps_all_time(
+        session, **args, end_date=end, on_original=fields.collect,
+    )
+    empty_reasons = ("no_completed_days", "source_not_evidenced")
+    if not report.search_complete or (report.reason and report.reason not in empty_reasons):
+        history.read_issues.add("архив дневных сводок Garmin")
+        return
+    _add_totals(history, source, fields, report, before=baseline)
+
+
+def _add_totals(history, source, fields, report, *, before=None):
     daily = fields.select(report, source)
     for cell in report.cells:
+        if before is not None and cell.calendar_date >= before:
+            continue
         day = str(cell.calendar_date)
         if cell.value is not None:
             history.put(day, "steps", cell.value)
@@ -171,7 +198,10 @@ def confirmed_sleep(session, source, end, history, *, comparisons):
                             valid.add(day)
                 if last in recent:
                     kept[last] = packet
+            else:
+                history.read_issues.add("проверка ночей Garmin")
         except (ValueError, KeyError, TypeError, OverflowError, SQLAlchemyError):
+            history.read_issues.add("проверка ночей Garmin")
             valid.clear()
         for day in blocks[last] - valid:
             if "sleep" in history.days[day]:
@@ -291,6 +321,7 @@ def google_rows(session, history, end, sources):
                 session, provider="google", wake_date=stop, days=30, source_id=sources.sleep
             )
             if result["state"] == "read_limit_exceeded":
+                history.read_issues.add("сон Google")
                 for i in range(30):
                     history.exclude(str(stop - timedelta(days=i)), "gsleep", "лимит чтения")
             for series in result["series"]:
@@ -323,6 +354,7 @@ def google_rows(session, history, end, sources):
                     history.days[day]["google_sport"] = 1
         stop = first - timedelta(days=1)
     if not history.exercise_complete:
+        history.read_issues.add("занятия Google")
         for row in history.days.values():
             row.pop("google_sport", None)
     stop = end
@@ -338,6 +370,7 @@ def google_rows(session, history, end, sources):
                 max_records=2000,
             ).as_dict()
         except DailyVitalsReadCapError:
+            history.read_issues.add("HRV Google")
             for i in range((stop - first).days + 1):
                 history.exclude(str(stop - timedelta(days=i)), "ghrv", "лимит чтения")
         else:

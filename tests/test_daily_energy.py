@@ -215,10 +215,26 @@ def test_overview_and_statistics_html(database, days, monkeypatch):
             assert 'owner-value-low' in section
         if days == 7:
             assert 'data-coverage-qualifier=' not in section
-        if days < 7:
+        if 0 < days < 7:
             assert 'data-energy-state="missing"' in section and 'нет данных' in section
         if days:
             assert 'class="energy-bmr"' in section and 'class="energy-active"' in section
             assert 'tabindex="0"' in section
         else:
             assert '0 ккал' not in section
+            assert 'Выбери источник Garmin' in section
+            assert section.count('data-energy-state="unknown"') == 7
+            assert 'нет данных' not in section
+            assert 'Нет сохранённых оценок' not in section
+        if days == 2:
+            monkeypatch.setattr("healthcheck.garmin.daily_energy.MAX_METRICS", 1)
+            capped = client.get('/statistics', params={
+                "period": "7", "end_date": "2099-01-07", "garmin_source_id": source,
+            })
+            section = capped.text.split('data-statistics-energy', 1)[1].split('</section>', 1)[0]
+            assert 'Поиск сохранённых данных не завершён' in section
+            assert 'Нет пригодных оценок' not in section
+            assert section.count('data-energy-state="unknown"') == 7
+            assert section.count('<td>неизвестно</td>') == 21
+            assert section.count(' · неизвестно · активные неизвестно') == 14
+            assert 'нет данных' not in section

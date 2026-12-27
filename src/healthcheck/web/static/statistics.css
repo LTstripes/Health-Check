@@ -25,7 +25,8 @@
 .statistics-energy-summary dt { color: var(--muted); font-size: .8125rem; }
 .statistics-energy-summary dd { margin: 0; font-size: 1.125rem; font-variant-numeric: tabular-nums; }
 .statistics-energy-summary dd small { font-size: .8125rem; }
-.statistics-energy-summary > div:first-child > dd:first-of-type { font: 300 2rem/1.15 var(--owner-heading-font); }
+.statistics-energy-summary > div:first-child > dd:first-of-type:not(.statistics-empty) { font: 300 2rem/1.15 var(--owner-heading-font); }
+.statistics-energy-summary dd.statistics-empty { font-size: .875rem; line-height: 1.5; margin-top: 4px; }
 .statistics-energy-hit { fill: transparent; }
 .statistics-energy-chart g:focus-visible .statistics-energy-hit { stroke: var(--accent); stroke-width: 3px; vector-effect: non-scaling-stroke; }
 .statistics-energy-chart .energy-bmr { fill: var(--muted); opacity: .45; }

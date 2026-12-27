@@ -91,6 +91,33 @@ function setup(mode = 'saved') {
   assert.match(garmin.textContent, /Пробуждение: 2 января 2099.*потока сна Garmin — 3 января 2099, 12:45 UTC/s);
   assert.match(google.textContent, /Пробуждение: 1 января 2099.*потока сна Google — неизвестно/s);
   current.requests.pop();
+  const capped = structuredClone(sleep);
+  const item = capped.items.find(entry => entry.provider === "google");
+  item.evaluation_night = {source_id: item.source.source_id,
+    observation: {...item.observation, wake_date: capped.evaluation_local_date,
+      observation_age_days: 0, partial: true, role_uncertain: true}};
+  Object.assign(item, {state: "search_incomplete", search_complete: false,
+    source: null, observation: null, reason: "search_work_cap",
+    source_selection: {state: "search_incomplete", mode: "auto", selected_source_id: null}});
+  const readSleep = async body => {
+    current.elements['saved-sleep-refresh'].events.click();
+    current.requests.pop().resolve({ok: true, json: async () => body});
+    await tick();
+    return current.elements['saved-sleep-results'];
+  };
+  const night = (await readSleep(capped)).children[0].children[1].textContent;
+  assert.match(night, /проверена только эта дата.*Запись частичная.*роль этой сессии не подтверждена.*лимит поиска/s);
+  assert.doesNotMatch(night, /Последний пригодный/);
+  for (const mutate of [
+    packet => {packet.evaluation_night.source_id = "unknown";},
+    packet => {packet.evaluation_night.observation.wake_date = "2099-01-03";},
+    packet => {packet.evaluation_night.observation.value = null;},
+    packet => {packet.search_complete = true;},
+  ]) {
+    const invalid = structuredClone(capped);
+    mutate(invalid.items.find(entry => entry.provider === "google"));
+    assert.equal((await readSleep(invalid)).children.length, 0);
+  }
   const text = current.elements['saved-rhr-results'].textContent;
   assert.match(text, /0 bpm/); assert.match(text, /59 bpm/); assert.match(text, /Возраст: 3 дн/);
   assert.match(text, /Нужен повторный вход/); assert.match(text, /Отдельный поток «Пульс» отключён/);

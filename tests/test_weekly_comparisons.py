@@ -5,7 +5,7 @@ from datetime import UTC, date, datetime, timedelta
 import pytest
 from scripts.weekly_patterns import comparisons as extra
 from scripts.weekly_patterns.history import History, read
-from scripts.weekly_patterns.report import render
+from scripts.weekly_patterns.report import render, replace_block
 
 from healthcheck.db.engine import session_scope
 from healthcheck.garmin.normalization import normalize_garmin_payload
@@ -197,3 +197,35 @@ def test_unavailable_context_does_not_erase_other_sections(monkeypatch):
     assert "## Измерения веса за 30 дней" in lines
     assert "## Режим сна Garmin за 30 дней" in lines
     assert "DO-NOT-EXPORT" not in str(lines)
+    assert history.read_issues == {"события за неделю"}
+
+
+@pytest.mark.parametrize("limit", [
+    "events", "weight_input_rows_exceed_limit", "weight_selected_points_exceed_max",
+])
+def test_optional_read_limit_prevents_replacing_complete_report(monkeypatch, limit):
+    history = History()
+    history.put(str(END), "steps", 0)
+    saved = render(history, END)
+    monkeypatch.setattr(extra, "_sleep_inputs", lambda *_: _nights())
+    monkeypatch.setattr(extra, "read_sleep_context", lambda *a, **kw: {
+        "has_more": limit == "events", "rows": [],
+    })
+
+    def weight(*args):
+        if limit != "events":
+            raise extra.EvidenceError(limit)
+        return {
+            "derived_results": {"canonical": {"available": True, "fresh": True, "stale": False}},
+            "measured_facts": {"rows": []},
+            "daily_series": {"rows": []},
+        }
+
+    monkeypatch.setattr(extra, "read_weight", weight)
+    history.comparisons = extra.describe(None, None, "synthetic", None, END, history, {})
+    assert history.read_issues == {"события за неделю" if limit == "events" else "измерения веса"}
+    preview = render(history, END)
+    assert "## Режим сна Garmin" in preview.decode()
+    assert "Предварительный расчёт" in preview.decode()
+    with pytest.raises(ValueError):
+        replace_block(saved, preview, END)

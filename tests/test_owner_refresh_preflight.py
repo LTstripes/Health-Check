@@ -87,7 +87,12 @@ def test_shared_preflight_across_collectors_and_steps_dates(monkeypatch, tmp_pat
         assert len(count_checks) == 1
         count_checks.clear()
         preflight = report.timing["phases"]["sqlite_preflight"]
-        assert set(preflight) == {"duration_ms", "foreign_key_check_ms"}
+        assert set(preflight) == {"duration_ms", "foreign_key_check_ms", "process_cpu_ms"}
+        assert preflight["process_cpu_ms"] >= 0
+        normal = report.timing["phases"]["garmin_normal"]
+        assert normal["duration_ms"] == sum(
+            normal[key] for key in ("authorization_ms", "provider_calls_ms", "other_ms")
+        )
         assert type(preflight["foreign_key_check_ms"]) is int
         assert 0 <= preflight["foreign_key_check_ms"] <= preflight["duration_ms"]
         timing = report.timing["phases"]["google_steps"]
@@ -115,6 +120,31 @@ def test_shared_preflight_across_collectors_and_steps_dates(monkeypatch, tmp_pat
         settings, start=day, end=day, auth_service=google, streams=["sleep"],
     )
     assert len(count_checks) == 1
+
+
+def test_garmin_client_timing_includes_errors_and_each_page_once(monkeypatch, tmp_path):
+    from test_garmin_incremental_sync import AS_OF, FakeSyncClient
+
+    pages = iter([[{}] * garmin_sync.ACTIVITY_PAGE_SIZE, []])
+    client = FakeSyncClient(
+        errors={"get_sleep_data": TimeoutError("private")},
+        responses={"connectapi": lambda *a, **k: next(pages)},
+    )
+    timing = garmin_sync.GarminPhaseTiming(authorization_ns=2_000_000)
+    sync = garmin_sync.GarminIncrementalSync(
+        Settings(data_dir=tmp_path / "unused"), client=client, phase_timing=timing,
+    )
+    ticks = iter([0, 1_900_000, 5_000_000, 5_200_000, 9_000_000, 10_100_000])
+    monkeypatch.setattr(garmin_sync, "monotonic_ns", ticks.__next__)
+    surfaces = {s.code: s for s in garmin_sync.PRODUCTION_SYNC_SURFACES}
+    budget = garmin_sync._SyncBudget(max_requests=3)
+    assert sync._fetch(surfaces["sleep"], AS_OF, AS_OF, AS_OF, budget)[1] is not None
+    assert sync._fetch(surfaces["activities"], None, AS_OF, AS_OF, budget)[2] == 2
+    assert sync._fetch(surfaces["sleep"], AS_OF, AS_OF, AS_OF, budget)[2] == 0
+    assert len(client.calls) == 3
+    assert timing.as_dict(15) == {
+        "duration_ms": 15, "authorization_ms": 2, "provider_calls_ms": 3, "other_ms": 10,
+    }
 
 
 def test_invalid_foreign_key_stops_before_auth_and_retry_scans_again(

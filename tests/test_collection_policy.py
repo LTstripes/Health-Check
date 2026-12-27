@@ -69,7 +69,7 @@ class _FakeGarminAuth:
 
 
 class _FakeGarminSync:
-    def __init__(self, settings, *, client, auth_result):
+    def __init__(self, settings, *, client, auth_result, phase_timing=None):
         pass
 
     def run(self, *, as_of, trailing_window_days):
