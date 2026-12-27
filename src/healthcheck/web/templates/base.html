@@ -57,6 +57,7 @@
       {% elif section == 'statistics' and not request.state.home_server|default(false) %}
       {% call owner_ui.tabs('Разделы статистики') %}
         <a href="/statistics"{% if request.url.path == '/statistics' %} aria-current="page"{% endif %}>За период</a>
+        <a href="/statistics/charge"{% if request.url.path == '/statistics/charge' %} aria-current="page"{% endif %}>Заряд дня</a>
         <a href="/statistics/patterns"{% if request.url.path == '/statistics/patterns' %} aria-current="page"{% endif %}>Закономерности</a>
       {% endcall %}
       {% elif section == 'labs' %}

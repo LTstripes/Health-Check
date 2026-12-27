@@ -1,0 +1,160 @@
+{% extends "base.html" %}
+{% block title %}Заряд дня — Health-Check{% endblock %}
+{% block styles %}<link rel="stylesheet" href="/static/charge.css">{% endblock %}
+{% macro day_link(day) -%}
+/statistics/charge?day={{ day }}&amp;garmin_source_id={{ view.selected|urlencode }}
+{%- endmacro %}
+{% block content %}
+<article class="charge" aria-label="Заряд дня">
+  {% if view.state in ['ok', 'choose'] %}
+  <form method="get" action="/statistics/charge">
+    <label>Дата<input type="date" name="day" max="{{ view.today }}" value="{{ view.day }}" required></label>
+    {% if view.sources|length > 1 %}
+    <label>Источник
+      <select name="garmin_source_id" required>
+        {% if view.state == 'choose' %}<option value="">Выбери источник</option>{% endif %}
+        {% for key, label in view.sources.items() %}
+        <option value="{{ key }}"{% if key == view.selected %} selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    {% else %}
+    <input type="hidden" name="garmin_source_id" value="{{ view.selected }}">
+    {% endif %}
+    <button type="submit">Показать</button>
+    {% if view.day != view.today and view.selected %}<a href="{{ day_link(view.today) }}">Сегодня</a>{% endif %}
+  </form>
+  {% endif %}
+  {% if view.state == 'ok' %}
+    {% set m = view.target %}
+    {% set peers = view.comparison %}
+    {% set q = peers.quartiles %}
+    <header class="charge-title">
+      <h2>{{ view.day|owner_date }}{% if view.day == view.today %} · сегодня{% endif %}</h2>
+      <span>{{ view.sources[view.selected] }} · Body Battery · UTC+3</span>
+    </header>
+    <div class="charge-pair">
+      <section class="charge-panel">
+        <h3>При пробуждении</h3>
+        <div class="charge-value"><strong>{{ m.charge|owner_number if m.charge is not none else '—' }}</strong> из 100</div>
+        <dl class="charge-stats">
+          <div><dt>Сон</dt><dd>{{ m.sleep_seconds|owner_duration if m.sleep_seconds is not none else '—' }}</dd></div>
+          <div><dt>Подъём</dt><dd>{{ m.wake_clock or '—' }}</dd></div>
+        </dl>
+        {% if not m.complete %}
+          <p>Для подбора нужны заряд при пробуждении, длительность сна и время подъёма в UTC+3. Прочерк означает, что подтвердить значение не удалось.</p>
+        {% elif not m.comparable %}
+          <p>Подъём пришёлся на 15:45 или позже. Дневной замер мог предшествовать пробуждению.</p>
+        {% endif %}
+        {% if not m.comparable and view.latest %}<p><a href="{{ day_link(view.latest) }}">Последнее утро с данными · {{ view.latest|owner_date }}</a></p>{% endif %}
+      </section>
+      <section class="charge-panel charge-reference">
+        <h3>В похожие дни к 16:00</h3>
+        {% if q %}
+          <div class="charge-value"><strong>{{ q[1]|owner_number(2) }}</strong> из 100 · медиана</div>
+          <div class="charge-track" aria-hidden="true">
+            <span style="left:{{ q[0] }}%;width:{{ q[2] - q[0] }}%"></span>
+            <i style="left:{{ q[1] }}%"></i>
+          </div>
+          <p>Центральные 50% значений <b>{{ q[0]|owner_number(2) }}–{{ q[2]|owner_number(2) }}</b></p>
+        {% elif peers.rows %}
+          <p>Мало измерений для надёжного сравнения. Нужны пять или больше и свыше половины подобранных дней.</p>
+        {% elif m.comparable %}
+          <p>За предыдущие 180 дней подходящих утр не нашлось.</p>
+        {% else %}
+          <p>Сравнение недоступно. Нужны все три показателя и подъём до 15:45.</p>
+        {% endif %}
+        {% if peers.rows %}<a href="#similar">С замером {{ peers.measured }} из {{ peers.rows|length }} · посмотреть дни</a>{% endif %}
+      </section>
+    </div>
+    <section class="charge-panel charge-hours" aria-label="Заряд и изменения по часам">
+      <h3>Как менялся заряд</h3>
+      <div class="charge-table" role="region" aria-label="Замеры и сравнение по часам" tabindex="0">
+        <table>
+          <thead><tr><th scope="col">Время</th><th scope="col">Заряд</th><th scope="col">Медиана</th><th scope="col">Разница</th><th scope="col">От подъёма</th><th scope="col">Обычно от подъёма</th><th scope="col">Дней</th></tr></thead>
+          <tbody>
+            {% for slot in view.hours %}
+            <tr>
+              <th scope="row">{{ slot.reading.clock if slot.reading else ('около 16:00' if slot.hour == 16 else slot.hour|string ~ ':00') }}</th>
+              <td><b>{{ slot.reading.level|owner_number if slot.reading else '—' }}</b></td>
+              <td>{{ slot.typical|owner_number(2) if slot.typical is not none else '—' }}</td>
+              <td>{{ (slot.reading.level - slot.typical)|owner_signed_number(2) if slot.reading and slot.typical is not none else '—' }}</td>
+              <td>{{ slot.change|owner_signed_number(2) if slot.change is not none else '—' }}</td>
+              <td>{{ slot.typical_change|owner_signed_number(2) if slot.typical_change is not none else '—' }}</td>
+              <td>{% if peers.rows %}{{ slot.measured }} из {{ peers.rows|length }}{% else %}—{% endif %}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      <p>Разница показывает отклонение от медианы похожих дней в этот час. Изменение от подъёма учитывает и расход, и пополнение заряда. Минус означает снижение.</p>
+      <p>В 12:00, 20:00 и 22:00 берём только точные измерения из подробного ряда Garmin. К 16:00 — ближайший замер из отдельной сводки в пределах 15 минут. Прочерк означает, что данных нет или их недостаточно.</p>
+    </section>
+    <section class="charge-panel charge-points">
+      <div class="charge-title">
+        <h3>Сводка Body Battery за {{ view.day|owner_short_date }}</h3>
+        {% if view.actual %}<b>В {{ view.actual.clock }} · {{ view.actual.level|owner_number }} из 100{% if q %} · {{ (view.actual.level - q[1])|owner_signed_number(2) }} к медиане{% endif %}</b>
+        {% else %}<span>Около 16:00 нет подтверждённого замера</span>{% endif %}
+      </div>
+      {% if view.points %}
+        <ol aria-label="Замеры Body Battery в баллах">
+          {% for point in view.points %}
+            <li{% if point == view.actual %} class="charge-hit"{% endif %}>
+              <time datetime="{{ point.local.isoformat() }}">{{ point.clock }}</time>
+              <strong>{{ point.level|owner_number }}</strong>
+              <span aria-hidden="true"><i style="width:{{ point.level }}%"></i></span>
+            </li>
+          {% endfor %}
+        </ol>
+      {% else %}
+        <p>Нет проверенных точек за эту дату в UTC+3. Дневной максимум и утренний заряд их не заменяют.</p>
+      {% endif %}
+      <p>{% if view.day == view.today %}Данные за сегодня предварительные. {% endif %}Это показания часов. Самочувствие может отличаться.</p>
+    </section>
+    <section id="similar" aria-label="Похожие дни">
+      <div class="charge-title">
+        <h3>Похожие дни{% if peers.rows %} · {{ peers.rows|length }}{% endif %}</h3>
+        <span>{{ view.start|owner_date }} — {{ view.end|owner_date }}</span>
+      </div>
+      <p>Утренние данные для сравнения есть за {{ view.mornings }} из 180 дней.{% if peers.rows %} Ближайшие совпадения идут первыми. Открой дату, чтобы увидеть её замеры.{% endif %}</p>
+      {% if peers.rows %}
+      <div class="charge-table" role="region" aria-label="Утро и дневной замер" tabindex="0">
+        <table>
+          <thead><tr><th scope="col">Дата</th><th scope="col">Утром</th><th scope="col">12:00</th><th scope="col">К 16:00</th><th scope="col">20:00</th><th scope="col">22:00</th><th scope="col">Сон</th><th scope="col">Подъём</th></tr></thead>
+          <tbody>
+          {% for other, point in peers.rows %}
+          <tr>
+            <th scope="row"><a href="{{ day_link(other.day) }}">{{ other.day|owner_date }}</a></th>
+            <td>{{ other.charge|owner_number }}</td>
+            {% set levels = view.detailed.get(other.day, {}) %}
+            <td>{{ levels[12].level|owner_number if 12 in levels and other.wake_minute < 720 else '—' }}</td>
+            {% if point %}<td><b>{{ point.level|owner_number }}</b> <small class="muted">в {{ point.clock }}</small></td>
+            {% else %}<td class="muted">Нет замера</td>{% endif %}
+            {% for hour in (20, 22) %}<td>{{ levels[hour].level|owner_number if hour in levels else '—' }}</td>{% endfor %}
+            <td>{{ other.sleep_seconds|owner_duration }}</td><td>{{ other.wake_clock }}</td>
+          </tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% endif %}
+    </section>
+    <details>
+      <summary>Как подбираются дни</summary>
+      <p>Берём до 12 предыдущих утр одного источника. Допускаем разницу до 12 баллов заряда, 90 минут сна и двух часов во времени подъёма. Время начала и конца сна должно быть в UTC+3.</p>
+      <p>Складываем различия по трём признакам. Пять баллов заряда имеют тот же вес, что час сна или полтора часа во времени подъёма. При одинаковой сумме выбираем более свежую дату.</p>
+      <p>Только после подбора ищем ближайший замер между 15:45 и 16:15. При равном расстоянии, смене часового пояса или неподтверждённом значении оставляем пропуск. Другой день вместо него не подставляем.</p>
+      <p>Подробный ряд Body Battery сохраняется вместе со стрессом. Пропускаем смоделированные значения и сбросы. Для каждого часа сравниваем только замеры после пробуждения. Нужны минимум пять дней с замером и больше половины подборки. «Обычно от подъёма» — медиана изменений, рассчитанных отдельно за каждый день.</p>
+      <p>Медиана и границы центральной половины описывают прошлые дни. Это сравнение по текущим сохранённым версиям, которые могли уточниться позже. Дневные тренировки и планы в подбор не входят.</p>
+    </details>
+  {% else %}
+    <h2>Заряд дня</h2>
+    {% if view.state == 'choose' %}<p>Выбери один источник Garmin. Данные разных учётных записей хранятся отдельно.</p>
+    {% elif view.state == 'empty' %}<p>Пока нет сохранённых источников Garmin Connect.</p>
+    {% elif view.state == 'invalid' %}<p>Проверь дату и источник. Дата должна быть не позже сегодняшней.</p>
+    {% elif view.state == 'missing' %}<p>Выбранный источник Garmin недоступен.</p>
+    {% else %}<p>Проверить весь период не удалось. Сравнение не рассчитано. Попробуй ещё раз.</p>{% endif %}
+    {% if view.state in ['invalid', 'missing', 'unavailable'] %}<a href="/statistics/charge">Открыть заново</a>{% endif %}
+  {% endif %}
+</article>
+{% endblock %}

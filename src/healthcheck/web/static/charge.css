@@ -1,0 +1,65 @@
+.charge {
+  max-width: 65rem;
+  min-width: 0;
+  margin: 0 auto;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+}
+.charge form, .charge-title, .charge-stats { display: flex; flex-wrap: wrap; gap: .6rem 1rem; }
+.charge form { align-items: end; margin-bottom: 1.2rem; }
+.charge label { display: grid; min-width: 0; gap: .25rem; }
+.charge form a { padding-block: .6rem; }
+.charge .charge-title { justify-content: space-between; align-items: baseline; margin: 0 0 .75rem; }
+.charge h2, .charge h3, .charge dd { margin: 0; }
+.charge h2 { font-size: 1.3rem; }
+.charge h3 { font-size: 1.08rem; font-weight: 600; }
+.charge p, .charge-title span, .charge dt, .charge time, .charge label {
+  font-size: .93rem;
+  color: var(--muted);
+}
+.charge p { margin: .5rem 0 0; }
+.charge p b, .charge input, .charge select { color: var(--ink); }
+.charge-pair { display: grid; grid-template-columns: 1fr 1.25fr; gap: 1rem; }
+.charge-panel {
+  min-width: 0;
+  background: var(--card);
+  padding: 1.1rem 1.25rem;
+  border: 1px solid var(--line-strong);
+  border-radius: 14px;
+}
+.charge-stats { gap: .5rem 2.25rem; margin: .5rem 0 0; }
+.charge dd { font-weight: 600; font-size: 1.12rem; }
+.charge-value { color: var(--muted); margin: .45rem 0; }
+.charge-value strong { font-size: 2.55rem; line-height: 1.1; color: var(--series-1); font-weight: 600; }
+.charge-reference .charge-value strong, .charge-points b, .charge td b { color: var(--series-4); }
+.charge-reference a { display: inline-block; margin-top: .5rem; font-size: .93rem; }
+.charge-track { height: .5rem; margin: 1rem 0 .8rem; border-radius: 8px; background: var(--line-strong); position: relative; }
+.charge-track span, .charge-track i { position: absolute; border-radius: 4px; background: var(--series-4); height: 100%; }
+.charge-track i { width: 4px; height: 1rem; top: -.25rem; transform: translateX(-50%); background: var(--ink); }
+.charge-hours { margin-top: 1rem; }
+.charge-hours .charge-table { margin: .65rem 0 .85rem; }
+.charge-hours .charge-table th, .charge-hours .charge-table td { padding: .6rem; }
+.charge-points { margin: 1rem 0 1.5rem; }
+.charge ol { display: grid; grid-template-columns: repeat(auto-fit, minmax(6.4rem, 1fr)); gap: .65rem; list-style: none; margin: 0; padding: 0; max-height: 18rem; overflow: auto; }
+.charge li { display: grid; gap: .17rem; background: var(--sunken); padding: .6rem .8rem .8rem; border-radius: 9px; }
+.charge li strong { font-size: 1.3rem; }
+.charge li span, .charge li i { display: block; height: .3rem; border-radius: .3rem; background: var(--line-strong); }
+.charge li i { background: var(--series-1); }
+.charge li.charge-hit { box-shadow: inset 0 0 0 1px var(--series-4); }
+.charge li.charge-hit i { background: var(--series-4); }
+.charge #similar { scroll-margin-top: 1.25rem; }
+.charge-table { margin-top: 1rem; max-width: 100%; overflow: auto; }
+.charge-table table { white-space: nowrap; font-size: .97rem; }
+.charge-table th, .charge-table td { padding: .7rem .85rem; }
+.charge-table tbody th { font-weight: 500; }
+.charge-table tbody tr:hover, .charge-table tbody tr:focus-within { background: var(--sunken); }
+.charge details { margin-top: 1rem; max-width: 78ch; }
+.charge summary { cursor: pointer; padding: .65rem 0; color: var(--accent); }
+@media (max-width: 760px) {
+  .charge-pair { grid-template-columns: minmax(0, 1fr); gap: .75rem; }
+  .charge-panel { padding: 1rem; }
+  .charge-table th, .charge-table td { padding: .6rem; }
+  .charge-table th:first-child { position: sticky; left: 0; background: var(--bg); }
+  .charge-table thead th:first-child { z-index: 2; background: var(--card); }
+  .charge .charge-title { gap: .35rem; }
+}
