@@ -30,6 +30,13 @@ def test_earlier_dates_only_complete_and_inclusive_limits():
     assert not similar_mornings(replace(TARGET, charge=None), history)
 
 
+def test_morning_must_precede_the_whole_measurement_window():
+    late = earlier(1, wake_minute=945)
+    early = replace(TARGET, wake_minute=944)
+    assert not similar_mornings(early, {late.day: late})
+    assert not similar_mornings(replace(early, wake_minute=945), {late.day: late})
+
+
 def test_distance_tie_broken_by_recent_date_not_insertion_order():
     pool = [earlier(4, charge=65), earlier(3, sleep_seconds=23400),
             earlier(2, wake_minute=330), earlier(1, charge=66)]

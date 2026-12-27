@@ -7,6 +7,8 @@ from statistics import quantiles
 LOOKBACK = 180
 MAX_MATCHES = 12
 MIN_RESULTS = 5
+AFTERNOON_HOUR = 16
+TOLERANCE = timedelta(minutes=15)
 
 
 @dataclass(frozen=True)
@@ -19,6 +21,13 @@ class Morning:
     @property
     def complete(self):
         return None not in (self.charge, self.sleep_seconds, self.wake_minute)
+
+    @property
+    def comparable(self):
+        # Even the earliest possible afternoon observation must follow waking.
+        return self.complete and (
+            timedelta(minutes=self.wake_minute) + TOLERANCE < timedelta(hours=AFTERNOON_HOUR)
+        )
 
     @property
     def wake_clock(self):
@@ -37,12 +46,12 @@ class Reading:
 
 
 def similar_mornings(target: Morning, history: dict[date, Morning]) -> list[Morning]:
-    if not target.complete:
+    if not target.comparable:
         return []
     ranked = []
     for day, other in history.items():
         age = (target.day - day).days
-        if other.day != day or not 0 < age <= LOOKBACK or not other.complete:
+        if other.day != day or not 0 < age <= LOOKBACK or not other.comparable:
             continue
         charge = abs(target.charge - other.charge)
         sleep = abs(target.sleep_seconds - other.sleep_seconds)
@@ -54,15 +63,16 @@ def similar_mornings(target: Morning, history: dict[date, Morning]) -> list[Morn
     return [other for _, _, other in sorted(ranked)[:MAX_MATCHES]]
 
 
-def afternoon(readings: tuple[Reading, ...]) -> Reading | None:
-    def distance(sample):
-        at = sample.local.replace(hour=16, minute=0, second=0, microsecond=0)
-        return abs(sample.local - at)
+def afternoon_distance(sample: Reading) -> timedelta:
+    at = sample.local.replace(hour=AFTERNOON_HOUR, minute=0, second=0, microsecond=0)
+    return abs(sample.local - at)
 
-    closest = sorted(readings, key=distance)
-    if not closest or distance(closest[0]) > timedelta(minutes=15):
+
+def afternoon(readings: tuple[Reading, ...]) -> Reading | None:
+    closest = sorted(readings, key=afternoon_distance)
+    if not closest or afternoon_distance(closest[0]) > TOLERANCE:
         return None
-    if len(closest) > 1 and distance(closest[0]) == distance(closest[1]):
+    if len(closest) > 1 and afternoon_distance(closest[0]) == afternoon_distance(closest[1]):
         return None
     return closest[0]
 

@@ -8,7 +8,14 @@ from hashlib import sha256
 
 from sqlalchemy import and_, select
 
-from healthcheck.analytics.similar_mornings import LOOKBACK, MAX_MATCHES, Morning, Reading
+from healthcheck.analytics.similar_mornings import (
+    LOOKBACK,
+    MAX_MATCHES,
+    TOLERANCE,
+    Morning,
+    Reading,
+    afternoon_distance,
+)
 from healthcheck.analytics.sleep_source_view import (
     read_source_sleep_range,
     resolve_source_sleep_point,
@@ -165,14 +172,16 @@ def _samples(item, day, at):
     bounds = _bounds(item, day, at.astimezone(ZONE).date())
     if not bounds:
         return {}
-    columns = {}
+    columns, indices = {}, set()
     for descriptor in item["bodyBatteryValueDescriptorDTOList"]:
         key = descriptor["bodyBatteryValueDescriptorKey"]
         index = descriptor["bodyBatteryValueDescriptorIndex"]
         if (type(index) is not int or index < 0 or not isinstance(key, str)
-                or not key or key in columns or index in columns.values()):
+                or not key or key in columns or index in indices
+                or descriptor.get("key", key) != key or descriptor.get("index", index) != index):
             return {}
         columns[key] = index
+        indices.add(index)
     clock, level = columns["timestamp"], columns["bodyBatteryLevel"]
     values = item["bodyBatteryValuesArray"]
     if not isinstance(values, list) or len(values) > MAX_RECORDS_PER_DAY:
@@ -233,9 +242,7 @@ def _verified_day(session, store, day, rows, at):
     # A missing typed point near 16:00 could change the nearest reading. A missing
     # evening sample does not invalidate an independently verified afternoon.
     for index in expected.keys() - found.keys():
-        instant = expected[index].local
-        target = instant.replace(hour=16, minute=0, second=0, microsecond=0)
-        if abs(instant - target) <= timedelta(minutes=15):
+        if afternoon_distance(expected[index]) <= TOLERANCE:
             return ()
     return tuple(sorted(found.values(), key=lambda x: x.local))
 

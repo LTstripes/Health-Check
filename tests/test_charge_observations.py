@@ -114,6 +114,24 @@ def test_partial_today_no_future_or_scalar_alias(database):
         DAY][-1].level == 0
 
 
+def test_original_duplicate_policy_and_ambiguous_descriptors():
+    pair = [milliseconds(DAY, 13), 0]
+    body = {
+        "date": str(DAY), "startTimestampLocal": f"{DAY}T00:00:00",
+        "startTimestampGMT": f"{DAY - timedelta(days=1)}T21:00:00",
+        "endTimestampLocal": f"{DAY}T18:00:00", "endTimestampGMT": f"{DAY}T15:00:00",
+        "bodyBatteryValueDescriptorDTOList": [
+            {"bodyBatteryValueDescriptorIndex": i, "bodyBatteryValueDescriptorKey": k}
+            for i, k in enumerate(("timestamp", "bodyBatteryLevel"))
+        ],
+        "bodyBatteryValuesArray": [pair, pair],
+    }
+    assert list(reader._samples([body], DAY, NOW)) == [0]
+    assert not reader._samples(dict(body, bodyBatteryValuesArray=[pair, [pair[0], 9]]), DAY, NOW)
+    body["bodyBatteryValueDescriptorDTOList"][0]["index"] = 1
+    assert not reader._samples(body, DAY, NOW)
+
+
 @pytest.mark.parametrize("fault", ["digest", "unit", "path", "collision", "value", "instant"])
 def test_reject_bad_evidence(database, fault):
     source = seed_samples(database)
