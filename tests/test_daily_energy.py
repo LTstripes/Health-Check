@@ -222,3 +222,13 @@ def test_overview_and_statistics_html(database, days, monkeypatch):
             assert 'tabindex="0"' in section
         else:
             assert '0 ккал' not in section
+            assert 'Выбери источник Garmin' in section
+            assert 'Нет сохранённых оценок' not in section
+        if days == 2:
+            monkeypatch.setattr("healthcheck.garmin.daily_energy.MAX_METRICS", 1)
+            capped = client.get('/statistics', params={
+                "period": "7", "end_date": "2099-01-07", "garmin_source_id": source,
+            })
+            section = capped.text.split('data-statistics-energy', 1)[1].split('</section>', 1)[0]
+            assert 'Поиск сохранённых данных не завершён' in section
+            assert 'Нет пригодных оценок' not in section

@@ -6,7 +6,12 @@
   <div class="statistics-energy-layout">
     <dl class="statistics-energy-summary">
       {% if not energy.summary.total.count and not energy.summary.active.count and not energy.summary.bmr.count %}
-      <div><dt>Оценки за период</dt><dd class="statistics-empty">Нет сохранённых оценок Garmin за {{ energy.start|owner_date }} — {{ energy.end|owner_date }}. Это не ноль калорий. <a href="/imports#data-status">Проверь данные →</a></dd></div>
+      <div><dt>Оценки за период</dt><dd class="statistics-empty" role="status">
+        {% if energy.reason == 'source_not_selected' %}Выбери источник Garmin для просмотра оценок.
+        {% elif energy.reason %}Поиск сохранённых данных не завершён. Оценки за период неизвестны.
+        {% else %}Нет пригодных оценок Garmin за {{ energy.start|owner_date }} — {{ energy.end|owner_date }}. Это не ноль калорий.
+        {% endif %}<a href="/imports#data-status">Проверь данные →</a>
+      </dd></div>
       {% else %}
       {% for key, label in [('total', 'В среднем за день с данными'), ('active', 'Активные'), ('bmr', 'Базовый обмен')] %}
       {% set metric = energy.summary[key] %}
@@ -16,7 +21,6 @@
       {% endif %}
     </dl>
     <div>
-      {% if energy.reason %}<p role="status">{{ 'Выбери источник Garmin.' if energy.reason == 'source_not_selected' else 'Поиск сохранённых данных не завершён.' }}</p>{% endif %}
       {% if energy.rows %}
       <div class="owner-chart-frame statistics-energy-chart">
         <div class="owner-chart-y" aria-hidden="true">{% for tick in energy_chart.ticks %}<span>{{ tick|owner_number(0) }}</span>{% endfor %}</div>
