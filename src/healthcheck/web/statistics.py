@@ -16,6 +16,7 @@ from healthcheck.analytics.cycling_source_discovery import (
 )
 from healthcheck.analytics.period_summary import PeriodSummaryService
 from healthcheck.db.engine import session_scope
+from healthcheck.garmin.charge_observations import IncompleteChargeRead
 from healthcheck.garmin.completed_steps_read import (
     DISPLAY_ZONE,
     read_completed_steps_all_time,
@@ -26,6 +27,7 @@ from healthcheck.garmin.intensity_minutes import read_intensity_minutes
 from healthcheck.garmin.storage import ContentAddressedGarminPayloadStore
 from healthcheck.google.steps_read import read_saved_steps_window
 from healthcheck.owner_time import owner_today
+from healthcheck.web.charge import charge_query, charge_view
 from healthcheck.web.common import database_unavailable, request_engine
 from healthcheck.web.owner_presentation import (
     owner_activity_count,
@@ -120,6 +122,32 @@ def statistics_energy_chart(energy: dict | None) -> dict | None:
         'bars': [{key: Decimal(str(row[key])) / top * 100 if row[key] is not None else None
                   for key in ('total', 'bmr', 'active')} for row in energy['rows']],
     }
+
+
+@router.get("/statistics/charge")
+def charge_page(request: Request):
+    if getattr(request.state, "home_server", False):
+        raise HTTPException(status_code=404)
+    at = steps_evaluation_instant()
+    today = at.astimezone(ZoneInfo(DISPLAY_ZONE)).date()
+    try:
+        day, source = charge_query(request.query_params, today)
+    except (ValueError, OverflowError):
+        view = {"state": "invalid"}
+    else:
+        try:
+            store = ContentAddressedGarminPayloadStore(
+                request.app.state.runtime_paths.root / "artifacts"
+            )
+            with session_scope(request_engine(request)) as session:
+                view = charge_view(session, store, day, source, at)
+        except (SQLAlchemyError, IncompleteChargeRead, OSError, ValueError, OverflowError):
+            view = {"state": "unavailable"}
+    return templates.TemplateResponse(
+        request=request, name="charge.html", context={"page": "statistics", "view": view},
+        headers={"Cache-Control": "private, no-store"},
+        status_code={"invalid": 400, "missing": 404, "unavailable": 503}.get(view["state"], 200),
+    )
 
 
 @router.get("/statistics/patterns")

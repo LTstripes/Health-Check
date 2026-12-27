@@ -341,6 +341,14 @@ Steps, energy and intensity use completed days through yesterday in Moscow.
 When these windows differ, show the actual dates and explain the shift.
 An explicit past end date stays fixed. Garmin snapshots carry their own dates.
 
+Local Statistics also offers «Заряд дня». The owner can select a date, inspect
+actual Garmin Body Battery readings and open earlier days with similar mornings.
+Show the morning charge, sleep duration and wake time alongside the historical
+distribution around 16:00. Keep the selected day's own reading visually separate.
+Disclose missing results, the comparison window and the number of contributing
+days. Today is provisional. This retrospective describes wearable observations.
+It cannot establish how the owner feels or what caused a change.
+
 Slow internal page links announce loading after 180 ms. Keep the current
 page usable while waiting and clear the status on return. In-page controls,
 downloads and links opening a new tab keep their usual behavior.

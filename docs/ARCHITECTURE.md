@@ -608,6 +608,39 @@ saved maximum contributes once; mean weights days equally with exact rational ar
 100000/window, 10000/day; incomplete yields no maxima/mean/partial denominator. Not full-day
 peaks/morning values/wear coverage.
 
+**Local charge comparison (#740–742)**
+
+`/statistics/charge` is an independent, no-store, loopback-only read. Use one
+SQLite snapshot and a single Garmin Connect identity. With multiple registered
+accounts require explicit selection even if one appears empty. A missing override
+never falls back. Automatic inventory is capped at 32. No new stored metrics,
+provider calls, account preference, export or MCP surface.
+
+For the selected date and previous 180 calendar dates use the verified completed
+daily-summary field at wake. Only today may use a provisional current singleton
+with matching original date. Reuse the exact-source Sleep duration decision and
+saved analysis endpoints, requiring one clock regime and UTC+3 at both ends.
+Never infer a clock from device family. Both target and comparison mornings
+require all three fields and a wake time before 15:45.
+Maximum absolute differences are 12 points, 90 minutes asleep and 120 wall-clock
+minutes at wake. Rank by the sum of these absolute differences divided by 5,
+60 and 90 respectively, breaking ties by recency. Use at most 12 dates. This
+uses current saved versions, including any later corrections, without claiming
+to reconstruct what had been synced at a historical instant.
+
+Only then read the selected and matched dates' typed Body Battery samples.
+Keep the record caps above. Require a current parent, matching source, JSON
+artifact path, digest and size (at most 1 MiB each), explicit timestamp and
+level columns, matching index, UTC instant, value, unit and confirmed local
+window. Require UTC+3 from midnight to the following midnight for prior dates.
+Today can have a shorter window. Check repeated original samples against the
+adapter's first identical occurrence. Conflicting coordinates exclude the day.
+The closest verified sample within 15 minutes of 16:00 wins. Ties and missing
+typed counterparts inside the interval yield no result. Do not interpolate or
+replace a missing outcome with another date. Publish inclusive quartiles only
+for five or more results covering a strict majority of the matches. Incomplete
+search withholds the comparison. These rules leave the maxima reader unchanged.
+
 | Version | Where used | Preserves | Limitations |
 | --- | --- | --- | --- |
 | `r02-garmin-auth-spike-v1` | Auth report | Session/protection | Not device proof. |
@@ -1548,6 +1581,7 @@ and remain keyboard accessible without JS.
 | `/sleep` | Source-separated 7/30 timeline and selected night. Legacy comparison links show the timeline. |
 | `/api/agreement/archive`, `/api/agreement/report/{run_id}/nights` | Read-only local historical runs and saved nights. The former aggregate endpoint returns 410. |
 | `/statistics` | 7/30, trailing365, YTD/calendar year; Garmin Steps-only `steps_period=all_time`; Google Steps 7/30. |
+| `/statistics/charge` | Local saved Body Battery samples and similar mornings. Optional `day` and exact `garmin_source_id`. |
 | `/statistics/sessions`, `/garmin/session` | Exact source/window sessions and saved session detail. |
 | `/garmin#activity-journal`, `/garmin#training-recovery` | Five recent sessions/history/A-B and native Training/series/lag views. |
 | `/google/exercise` | Separate saved Google exercise surface. |
