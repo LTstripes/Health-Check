@@ -74,12 +74,13 @@ def read_daily_energy(session, *, source_id, start: date | None, end: date | Non
                         and isfinite(number) and number >= 0):
                     row[key] = number
         row["display"] = {key: energy_display(row[key]) for key in FIELDS}
+        unknown = "неизвестно" if packet["reason"] else "нет данных"
         row["label"] = (f"{('пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'вс')[day.weekday()]} "
                         f"{day:%d.%m} · "
                         + (f"{row['display']['total']} ккал" if row["total"] is not None
-                           else "нет данных")
-                        + f" · активные {row['display']['active'] or 'нет данных'}"
-                        + f" · BMR {row['display']['bmr'] or 'нет данных'}")
+                           else unknown)
+                        + f" · активные {row['display']['active'] or unknown}"
+                        + f" · базовый обмен {row['display']['bmr'] or unknown}")
         packet["rows"].append(row)
     for key in FIELDS:
         values = [Decimal(str(row[key])) for row in packet["rows"] if row[key] is not None]
