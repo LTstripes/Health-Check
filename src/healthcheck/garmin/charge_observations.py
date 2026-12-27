@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from sqlalchemy import and_, select
 
 from healthcheck.analytics.similar_mornings import (
+    AFTERNOON_HOUR,
     DETAIL_HOURS,
     LOOKBACK,
     MAX_MATCHES,
@@ -54,20 +55,33 @@ class IncompleteChargeRead(ValueError):
     """Never present a prefix of the requested history as a complete search."""
 
 
-def _original(session, store, record):
+def _artifacts():
     raw, artifact = GarminRawPayload, RawArtifact
-    row = session.execute(
-        select(artifact.content_hash, artifact.relative_storage_path, artifact.byte_size)
+    return (
+        select(raw.id, artifact.content_hash, artifact.relative_storage_path, artifact.byte_size)
+        .select_from(artifact)
         .join(raw, raw.raw_artifact_id == artifact.id).where(
-            raw.id == record.raw_payload_id, raw.garmin_source_id == record.garmin_source_id,
-            raw.stream_code == record.stream_code, raw.content_hash == artifact.content_hash,
+            raw.content_hash == artifact.content_hash,
             raw.payload_format == "json", raw.parse_status.in_(("ok", "partial")),
             artifact.kind == "garmin_payload", artifact.media_type == "application/json",
         )
+    )
+
+
+def _original(session, store, record):
+    raw = GarminRawPayload
+    row = session.execute(
+        _artifacts().where(raw.id == record.raw_payload_id,
+                           raw.garmin_source_id == record.garmin_source_id,
+                           raw.stream_code == record.stream_code)
     ).one_or_none()
+    return _verified_content(store, record, row)
+
+
+def _verified_content(store, record, row):
     if not row or record.record_status not in ("ok", "partial"):
         return None
-    digest, path, size = row
+    _, digest, path, size = row
     if (not re.fullmatch("[0-9a-f]{64}", digest) or path != f"payloads/{digest[:2]}/{digest}.json"
             or not 0 < size <= _MAX_BYTES):
         return None
@@ -320,7 +334,7 @@ def read_samples(session, store, source, days, at):
     return {d: _verified_day(session, store, d, group, at) for d, group in groups.items()}
 
 
-def _measured_hours(payload, day, at):
+def _measured_hours(payload, day, at, *, hours_to_read=DETAIL_HOURS):
     """Separate saved stress response. Only exact MEASURED levels at the named hours."""
     if not isinstance(payload, dict):
         return {}
@@ -347,7 +361,7 @@ def _measured_hours(payload, day, at):
         if not bounds[0] <= local < bounds[1] or instant in seen:
             return {}
         seen.add(instant)
-        if (local.hour in DETAIL_HOURS and local.time() == time(local.hour)
+        if (local.hour in hours_to_read and local.time() == time(local.hour)
                 and instant <= at and row[state] == "MEASURED"
                 and type(row[level]) in (int, float) and 0 <= row[level] <= 100):
             hours[local.hour] = Reading(local, row[level])
@@ -355,9 +369,21 @@ def _measured_hours(payload, day, at):
 
 
 def read_detailed_hours(session, store, source, days, at):
-    ensure_read_snapshot(session)
     if len(days) > MAX_MATCHES + 1 or any(d > at.astimezone(ZONE).date() for d in days):
         raise ValueError("invalid detail dates")
+    return _read_hours(session, store, source, days, at, DETAIL_HOURS)
+
+
+def read_evening_window(session, store, source, day, at):
+    """Include exact 16:00 for a past-day check only. No nearest-sample substitution."""
+    if day >= at.astimezone(ZONE).date() or day < date.min + timedelta(days=LOOKBACK):
+        raise ValueError("invalid evening date")
+    days = [day - timedelta(days=i) for i in range(LOOKBACK + 1)]
+    return _read_hours(session, store, source, days, at, (*DETAIL_HOURS, AFTERNOON_HOUR))
+
+
+def _read_hours(session, store, source, days, at, hours):
+    ensure_read_snapshot(session)
     record = GarminSourceRecord
     parents = session.scalars(select(record).where(
         record.garmin_source_id == source, record.projection_status == "current",
@@ -369,13 +395,20 @@ def read_detailed_hours(session, store, source, days, at):
     grouped = defaultdict(list)
     for parent in parents:
         grouped[parent.source_local_date].append(parent)
+    # Batch only the metadata. Load and verify each original separately, never
+    # discarding a duplicate parent just because its payload is unavailable.
+    raw = GarminRawPayload
+    evidence = {row.id: row for row in session.execute(_artifacts().where(
+        raw.id.in_([p.raw_payload_id for p in parents]), raw.garmin_source_id == source,
+        raw.stream_code == "intraday",
+    ))}
     result = {}
     for day, group in grouped.items():
         if len(group) != 1 or not _compatible_record(group[0], day):
             continue
-        payload = _original(session, store, group[0])
+        payload = _verified_content(store, group[0], evidence.get(group[0].raw_payload_id))
         try:
-            result[day] = _measured_hours(payload, day, at)
+            result[day] = _measured_hours(payload, day, at, hours_to_read=hours)
         except (ValueError, KeyError, TypeError, IndexError, OverflowError):
             continue
     return result

@@ -352,6 +352,13 @@ Disclose missing results, the comparison window and the number of contributing
 days. Today is provisional. This retrospective describes wearable observations.
 It cannot establish how the owner feels or what caused a change.
 
+After the usual morning sync, «Вчера» opens the previous local date. On a
+past day the owner can check the 20:00 reading against two historical medians,
+one from similar mornings and another from similar exact 16:00 readings.
+Show both absolute errors when possible, including an unchanged or worse
+result. The second list opens separately. A later sync can revise the history.
+No intraday refresh or live prediction is implied.
+
 Slow internal page links announce loading after 180 ms. Keep the current
 page usable while waiting and clear the status on return. In-page controls,
 downloads and links opening a new tab keep their usual behavior.

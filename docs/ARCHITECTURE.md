@@ -658,6 +658,32 @@ level. Net change is the signed level minus that day's wake charge. The usual
 change is the median of paired changes. A missing wake keeps both the actual
 reading and the uncertainty about change.
 
+**Past evening check (#745)**. «Вчера» selects the previous UTC+3 calendar
+date for the same source. Only a date before today enables this second
+comparison. The morning median remains the #743 value at 20:00. The independent
+afternoon comparison uses the exact 16:00 and 20:00 MEASURED slots from the
+same verified detailed series. Never feed this 16:00 slot to the #740 nearest
+sample calculation, or use that calculation to fill this exact slot.
+
+Read the selected date and 180 earlier dates in the same snapshot. Bound
+the parent search to twice the number of dates plus one overflow sentinel,
+batch the artifact metadata and check original bytes individually. An
+overflow withholds the new comparison. The smaller morning selection may
+still be read under its own cap. An ambiguous parent or unverified original
+withholds that day's detailed slots. Today keeps the original short read.
+
+Rank earlier days solely by absolute difference from the selected 16:00
+level (at most 10 points), then recency. Freeze at most 12 matches before
+reading their outcomes for the calculation. Keep missing outcomes in the
+list. The 20:00 median needs at least five outcomes and a strict majority.
+It does not depend on morning availability or the target's 20:00 reading.
+Compare each available median to the actual 20:00 level by absolute distance
+in points. Use decimal levels for distance, level medians and errors. Decide
+ties and exact matches before rounding for display. Without both medians and
+the fact, do not name a closer estimate.
+This is a retrospective recalculation on current saved versions. It adds
+no acquisition, scheduling, persistence or access.
+
 | Version | Where used | Preserves | Limitations |
 | --- | --- | --- | --- |
 | `r02-garmin-auth-spike-v1` | Auth report | Session/protection | Not device proof. |
