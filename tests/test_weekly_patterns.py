@@ -148,6 +148,12 @@ def test_history_timeout_preserves_week_and_baseline_without_prefix_or_replaceme
     full = render(normal, DAY)
     assert render(run(), DAY) == full
     original = history.read_completed_steps_all_time
+    with monkeypatch.context() as lowered:
+        lowered.setattr("healthcheck.garmin.completed_steps_read.MAX_ALL_TIME_ARTIFACTS", 1)
+        capped = run()
+        assert "архив дневных сводок Garmin" in capped.read_issues
+        assert render(capped, DAY).count(b"(7/7)") == 5
+        assert "steps" not in capped.days[str(DAY - timedelta(days=97))]
 
     def timeout(*args, **kwargs):
         # Even if an incomplete reader exposes cells, none are trusted.
