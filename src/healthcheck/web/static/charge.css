@@ -36,6 +36,9 @@
 .charge-track { height: .5rem; margin: 1rem 0 .8rem; border-radius: 8px; background: var(--line-strong); position: relative; }
 .charge-track span, .charge-track i { position: absolute; border-radius: 4px; background: var(--series-4); height: 100%; }
 .charge-track i { width: 4px; height: 1rem; top: -.25rem; transform: translateX(-50%); background: var(--ink); }
+.charge-hours { margin-top: 1rem; }
+.charge-hours .charge-table { margin: .65rem 0 .85rem; }
+.charge-hours .charge-table th, .charge-hours .charge-table td { padding: .6rem; }
 .charge-points { margin: 1rem 0 1.5rem; }
 .charge ol { display: grid; grid-template-columns: repeat(auto-fit, minmax(6.4rem, 1fr)); gap: .65rem; list-style: none; margin: 0; padding: 0; max-height: 18rem; overflow: auto; }
 .charge li { display: grid; gap: .17rem; background: var(--sunken); padding: .6rem .8rem .8rem; border-radius: 9px; }

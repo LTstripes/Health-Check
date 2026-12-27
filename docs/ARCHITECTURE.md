@@ -641,6 +641,20 @@ replace a missing outcome with another date. Publish inclusive quartiles only
 for five or more results covering a strict majority of the matches. Incomplete
 search withholds the comparison. These rules leave the maxima reader unchanged.
 
+For #743 use the **same** selected mornings at 12:00, 20:00 and 22:00. These
+three exact hours have a separate evidence path. Read at most one current
+`intraday/stress` parent per date (ambiguity withholds the day), with the
+same identity, original byte checks and clock bounds. Read named timestamp,
+status and Body Battery level columns from the saved JSON. Only exact
+`MEASURED` instants at or before evaluation qualify. Reject duplicate times
+and incompatible clocks. Never use estimated values or substitute this series
+for the 16:00 comparison. No new projection, export, saved result or access.
+Compare each slot after waking with its own available denominator, retaining
+the same minimum count and majority. Level deviation is actual minus median
+level. Net change is the signed level minus that day's wake charge. The usual
+change is the median of paired changes. A missing wake keeps both the actual
+reading and the uncertainty about change.
+
 | Version | Where used | Preserves | Limitations |
 | --- | --- | --- | --- |
 | `r02-garmin-auth-spike-v1` | Auth report | Session/protection | Not device proof. |

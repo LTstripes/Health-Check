@@ -9,6 +9,7 @@ from hashlib import sha256
 from sqlalchemy import and_, select
 
 from healthcheck.analytics.similar_mornings import (
+    DETAIL_HOURS,
     LOOKBACK,
     MAX_MATCHES,
     TOLERANCE,
@@ -143,8 +144,11 @@ def read_mornings(session, store, source, day, at):
         raise IncompleteChargeRead("calendar")
     return history
 
-def _bounds(item, day, today):
-    if item.get("date") != str(day) or item.get("calendarDate", str(day)) != str(day):
+
+def _bounds(item, day, today, *, day_field="date"):
+    if item.get(day_field) != str(day) or any(
+        item.get(key, str(day)) != str(day) for key in ("date", "calendarDate")
+    ):
         return None
     bounds = []
     for key in ("startTimestamp", "endTimestamp"):
@@ -163,6 +167,22 @@ def _bounds(item, day, today):
     return start, end
 
 
+def _columns(descriptors):
+    if not isinstance(descriptors, list) or len(descriptors) > 64:
+        return {}
+    columns, indices = {}, set()
+    for descriptor in descriptors:
+        key = descriptor["bodyBatteryValueDescriptorKey"]
+        index = descriptor["bodyBatteryValueDescriptorIndex"]
+        if (type(index) is not int or index < 0 or not isinstance(key, str)
+                or not key or key in columns or index in indices
+                or descriptor.get("key", key) != key or descriptor.get("index", index) != index):
+            return {}
+        columns[key] = index
+        indices.add(index)
+    return columns
+
+
 def _samples(item, day, at):
     """Require explicit columns and a proven clock. No scalar or positional fallback."""
     if isinstance(item, list) and len(item) == 1:
@@ -172,16 +192,9 @@ def _samples(item, day, at):
     bounds = _bounds(item, day, at.astimezone(ZONE).date())
     if not bounds:
         return {}
-    columns, indices = {}, set()
-    for descriptor in item["bodyBatteryValueDescriptorDTOList"]:
-        key = descriptor["bodyBatteryValueDescriptorKey"]
-        index = descriptor["bodyBatteryValueDescriptorIndex"]
-        if (type(index) is not int or index < 0 or not isinstance(key, str)
-                or not key or key in columns or index in indices
-                or descriptor.get("key", key) != key or descriptor.get("index", index) != index):
-            return {}
-        columns[key] = index
-        indices.add(index)
+    columns = _columns(item.get("bodyBatteryValueDescriptorDTOList"))
+    if not {"timestamp", "bodyBatteryLevel"} <= columns.keys():
+        return {}
     clock, level = columns["timestamp"], columns["bodyBatteryLevel"]
     values = item["bodyBatteryValuesArray"]
     if not isinstance(values, list) or len(values) > MAX_RECORDS_PER_DAY:
@@ -267,3 +280,64 @@ def read_samples(session, store, source, days, at):
             raise IncompleteChargeRead("intraday samples")
         group.append(row)
     return {d: _verified_day(session, store, d, group, at) for d, group in groups.items()}
+
+
+def _measured_hours(payload, day, at):
+    """Separate saved stress response. Only exact MEASURED levels at the named hours."""
+    if not isinstance(payload, dict):
+        return {}
+    bounds = _bounds(payload, day, at.astimezone(ZONE).date(), day_field="calendarDate")
+    if not bounds:
+        return {}
+    columns = _columns(payload.get("bodyBatteryValueDescriptorsDTOList"))
+    if not {"timestamp", "bodyBatteryStatus", "bodyBatteryLevel"} <= columns.keys():
+        return {}
+    clock = columns["timestamp"]
+    state = columns["bodyBatteryStatus"]
+    level = columns["bodyBatteryLevel"]
+    values = payload["bodyBatteryValuesArray"]
+    if not isinstance(values, list) or len(values) > MAX_RECORDS_PER_DAY:
+        return {}
+    last = max(columns.values())
+    hours, seen = {}, set()
+    epoch = datetime(1970, 1, 1, tzinfo=UTC)
+    for row in values:
+        if not isinstance(row, list) or len(row) <= last or type(row[clock]) is not int:
+            return {}
+        instant = epoch + timedelta(milliseconds=row[clock])
+        local = instant.astimezone(ZONE)
+        if not bounds[0] <= local < bounds[1] or instant in seen:
+            return {}
+        seen.add(instant)
+        if (local.hour in DETAIL_HOURS and local.time() == time(local.hour)
+                and instant <= at and row[state] == "MEASURED"
+                and type(row[level]) in (int, float) and 0 <= row[level] <= 100):
+            hours[local.hour] = Reading(local, row[level])
+    return hours
+
+
+def read_detailed_hours(session, store, source, days, at):
+    ensure_read_snapshot(session)
+    if len(days) > MAX_MATCHES + 1 or any(d > at.astimezone(ZONE).date() for d in days):
+        raise ValueError("invalid detail dates")
+    record = GarminSourceRecord
+    parents = session.scalars(select(record).where(
+        record.garmin_source_id == source, record.projection_status == "current",
+        record.stream_code == "intraday", record.surface_code == "stress",
+        record.source_path == "payload", record.source_local_date.in_(days),
+    ).limit(2 * len(days) + 1)).all()
+    if len(parents) > 2 * len(days):
+        raise IncompleteChargeRead("stress originals")
+    grouped = defaultdict(list)
+    for parent in parents:
+        grouped[parent.source_local_date].append(parent)
+    result = {}
+    for day, group in grouped.items():
+        if len(group) != 1 or group[0].source_utc_offset_minutes not in (None, 180):
+            continue
+        payload = _original(session, store, group[0])
+        try:
+            result[day] = _measured_hours(payload, day, at)
+        except (ValueError, KeyError, TypeError, IndexError, OverflowError):
+            continue
+    return result

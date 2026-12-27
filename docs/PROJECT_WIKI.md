@@ -144,6 +144,12 @@
 <a id="history"></a>
 ## История
 
+27.12.2026 · В [«Заряде дня»](https://github.com/LTstripes/Health-Check/pull/744)
+появилось сравнение с похожими утрами. [Проверка вечерних замеров](https://github.com/LTstripes/Health-Check/issues/743)
+показала, что подробный ряд Body Battery хранится вместе со стрессом Garmin.
+Доступны отдельные сравнения по часам и изменение заряда с пробуждения.
+Установка и результаты проверок фиксируются в задаче.
+
 20.12.2026 · переход с `a12755af` на [`aa593c77`](https://github.com/LTstripes/Health-Check/pull/707#issuecomment-7885795788)
 после [CI на main](https://github.com/LTstripes/Health-Check/actions/runs/50615323098).
 Проверены восстановление резервной копии, история шагов Google и первый ручной запуск

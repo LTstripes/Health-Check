@@ -4,11 +4,18 @@ from datetime import date, timedelta
 
 from sqlalchemy import select
 
-from healthcheck.analytics.similar_mornings import LOOKBACK, afternoon, compare, similar_mornings
+from healthcheck.analytics.similar_mornings import (
+    LOOKBACK,
+    afternoon,
+    charge_hours,
+    compare,
+    similar_mornings,
+)
 from healthcheck.db.models import GarminSource
 from healthcheck.garmin.charge_observations import (
     ZONE,
     IncompleteChargeRead,
+    read_detailed_hours,
     read_mornings,
     read_samples,
 )
@@ -50,9 +57,14 @@ def charge_view(session, store, day, requested, at):
     history = read_mornings(session, store, source, day, at)
     target = history.pop(day)
     matches = similar_mornings(target, history)
-    samples = read_samples(session, store, source, [day, *(m.day for m in matches)], at)
+    dates = [day, *(m.day for m in matches)]
+    samples = read_samples(session, store, source, dates, at)
+    detailed = read_detailed_hours(session, store, source, dates, at)
     points = samples.get(day, ())
+    actual = afternoon(points)
+    comparison = compare(matches, samples)
     available = [d for d, morning in history.items() if morning.comparable]
     return dict(result, state="ok", selected=source, target=target, points=points,
-                actual=afternoon(points), comparison=compare(matches, samples),
+                actual=actual, comparison=comparison, detailed=detailed,
+                hours=charge_hours(target, actual, comparison, detailed),
                 mornings=len(available), latest=max(available, default=None))

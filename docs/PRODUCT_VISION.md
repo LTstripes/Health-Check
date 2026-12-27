@@ -344,7 +344,10 @@ An explicit past end date stays fixed. Garmin snapshots carry their own dates.
 Local Statistics also offers «Заряд дня». The owner can select a date, inspect
 actual Garmin Body Battery readings and open earlier days with similar mornings.
 Show the morning charge, sleep duration and wake time alongside the historical
-distribution around 16:00. Keep the selected day's own reading visually separate.
+distribution around 16:00. Show exact noon and evening readings alongside
+their own comparisons. Distinguish a deviation from the typical level from
+the net change since waking, which includes any replenishment during the day.
+Keep the selected day's own reading visually separate.
 Disclose missing results, the comparison window and the number of contributing
 days. Today is provisional. This retrospective describes wearable observations.
 It cannot establish how the owner feels or what caused a change.
