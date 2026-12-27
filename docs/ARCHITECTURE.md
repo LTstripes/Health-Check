@@ -678,7 +678,9 @@ reading their outcomes for the calculation. Keep missing outcomes in the
 list. The 20:00 median needs at least five outcomes and a strict majority.
 It does not depend on morning availability or the target's 20:00 reading.
 Compare each available median to the actual 20:00 level by absolute distance
-in points. Without both medians and the fact, do not name a closer estimate.
+in points. Use decimal levels for distance, level medians and errors. Decide
+ties and exact matches before rounding for display. Without both medians and
+the fact, do not name a closer estimate.
 This is a retrospective recalculation on current saved versions. It adds
 no acquisition, scheduling, persistence or access.
 

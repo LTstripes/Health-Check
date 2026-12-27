@@ -1,12 +1,13 @@
 """Completed dates only. The second cohort knows the level at 16:00 and nothing later."""
 
 from datetime import UTC, datetime, time, timedelta
+from decimal import Decimal
 
 import pytest
 from sqlalchemy import event, select
 
 from healthcheck.analytics.similar_mornings import Reading, evening_check
-from healthcheck.db.models import GarminRawPayload
+from healthcheck.db.models import GarminRawPayload, GarminSourceRecord
 from healthcheck.garmin import charge_observations as reader
 from healthcheck.web import charge, statistics
 from test_charge_hours import detail_payload
@@ -50,6 +51,16 @@ def test_freeze_twelve_even_with_missing_outcomes_and_zeros():
     changed = evening_check(PAST, 12, window)
     assert changed.rows == complete.rows and changed.updated == changed.updated_error == 0
     assert changed.morning_error == 12
+
+
+def test_fractional_boundary_ties_and_even_median_before_display_rounding():
+    levels = [22.2, 32.2, 12.2, 32.2001, 12.1999, 22, 23, 22, 23]
+    window = {prior(i): slots(i, x, 0.1 if i % 2 else 0.2) for i, x in enumerate(levels)}
+    result = evening_check(PAST, Decimal("0.25"), window)
+    assert [d for d, _, _ in result.rows] == [prior(i) for i in (5, 7, 6, 8, 1, 2)]
+    assert result.updated == Decimal("0.15")
+    assert result.morning_error == result.updated_error == Decimal("0.05")
+    assert result.improvement == 0
 
 
 def test_four_are_too_few_and_a_missing_anchor_does_not_hide_the_fact():
@@ -104,6 +115,42 @@ def test_hash_damage_is_local_to_the_day(database):
     result = reader.read_evening_window(*database[2:], source, PAST, NOW)
     assert not result.get(PAST)
     assert result[prior(1)][16].level == 34
+
+
+def test_duplicate_parent_with_unavailable_original_excludes_date(database):
+    source = seed(database, PAST, 30, 20)
+    other = seed(database, PAST, 29, 27, account="separate")
+    session = database[2]
+    record = GarminSourceRecord
+    parent = session.scalar(select(record).where(
+        record.garmin_source_id == source, record.source_path == "payload",
+    ))
+    unrelated = session.scalar(select(GarminRawPayload.id).where(
+        GarminRawPayload.garmin_source_id == other,
+    ))
+    fields = {c.name: getattr(parent, c.name) for c in record.__table__.columns
+              if c.name not in {"id", "idempotency_key", "raw_payload_id"}}
+    session.add(record(**fields, raw_payload_id=unrelated, idempotency_key="synthetic-duplicate"))
+    session.flush()
+    window = reader.read_evening_window(*database[2:], source, PAST, NOW)
+    assert not window.get(PAST)
+
+
+@pytest.mark.parametrize(("offset", "message"), [
+    (0.004, "Разница меньше 0,01 балла"),
+    (0.01, "Разница 0,01 балла"),
+])
+def test_exact_match_is_decided_before_rounding(database, desktop, offset, message):
+    for i in range(7):
+        seed_morning(database, prior(i), 62)
+        seed(database, prior(i), 60 if i else 30, 20 + offset if i else 20)
+        seed(database, prior(10 + i), 30, 20)
+    page = desktop.get(URL, params={"day": str(PAST)})
+    check = page.context["view"]["evening"]
+    assert check.improvement == Decimal(str(offset))
+    assert page.text.count("Точное совпадение") == 1
+    assert message in page.text and "Уточнение по 16:00 ближе к факту" in page.text
+    assert "одинаково близки" not in page.text
 
 
 @pytest.mark.parametrize(("actual", "label"), [

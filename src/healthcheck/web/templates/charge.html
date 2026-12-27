@@ -84,7 +84,7 @@
               <th scope="row">{{ slot.reading.clock if slot.reading else ('около 16:00' if slot.hour == 16 else slot.hour|string ~ ':00') }}</th>
               <td><b>{{ slot.reading.level|owner_number if slot.reading else '—' }}</b></td>
               <td>{{ slot.typical|owner_number(2) if slot.typical is not none else '—' }}</td>
-              <td>{{ (slot.reading.level - slot.typical)|owner_signed_number(2) if slot.reading and slot.typical is not none else '—' }}</td>
+              <td>{{ slot.deviation|owner_signed_number(2) if slot.deviation is not none else '—' }}</td>
               <td>{{ slot.change|owner_signed_number(2) if slot.change is not none else '—' }}</td>
               <td>{{ slot.typical_change|owner_signed_number(2) if slot.typical_change is not none else '—' }}</td>
               <td>{% if peers.rows %}{{ slot.measured }} из {{ peers.rows|length }}{% else %}—{% endif %}</td>

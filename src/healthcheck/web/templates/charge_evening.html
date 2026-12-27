@@ -1,4 +1,8 @@
 {% set e = view.evening %}
+{% macro points(value) -%}
+  {% set rounded = value|round(2) -%}
+  {{ rounded|owner_number(2) }} {{ 'балла' if rounded % 1 else rounded|owner_plural('балл', 'балла', 'баллов') }}
+{%- endmacro %}
 <section id="evening" class="charge-panel charge-evening" aria-labelledby="evening-title">
   <div class="charge-title">
     <h3 id="evening-title">Проверка вечера · 20:00</h3>
@@ -17,15 +21,20 @@
           <dt>{{ label }}</dt>
           <dd>{{ value|owner_number(2) if value is not none else '—' }}</dd>
           {% if error is not none %}
-            {% set distance = error|round(2) %}
-            <dd class="evening-error">{% if distance == 0 %}Точное совпадение{% else %}Разница {{ distance|owner_number(2) }} {{ distance|owner_plural('балл', 'балла', 'баллов') }}{% endif %}</dd>
+            <dd class="evening-error">
+              {% if error == 0 %}Точное совпадение{% elif error * 100 < 1 %}Разница меньше 0,01 балла{% else %}Разница {{ points(error) }}{% endif %}
+            </dd>
           {% endif %}
         </div>
       {% endfor %}
     </dl>
-    {% if e.morning_error is not none and e.updated_error is not none %}
-      {% set gap = (e.morning_error|round(2) - e.updated_error|round(2))|round(2) %}
-      <p><b>{% if gap == 0 %}Оба ориентира одинаково близки к факту.{% else %}{{ 'Уточнение по 16:00' if gap > 0 else 'Утренний ориентир' }} ближе к факту на {{ gap|abs|owner_number(2) }} {{ gap|abs|owner_plural('балл', 'балла', 'баллов') }}.{% endif %}</b></p>
+    {% set gap = e.improvement %}
+    {% if gap is not none %}
+      <p><b>
+        {% if gap == 0 %}Оба ориентира одинаково близки к факту.
+        {% else %}{{ 'Уточнение по 16:00' if gap > 0 else 'Утренний ориентир' }} ближе к факту{% if gap|abs * 100 < 1 %}. Разница меньше 0,01 балла.{% else %} на {{ points(gap|abs) }}.{% endif %}
+        {% endif %}
+      </b></p>
     {% endif %}
     {% if e.anchor is none %}
       <p>Нет подтверждённого замера ровно в 16:00. Ближайшая точка из сводки для уточнения не подходит.</p>

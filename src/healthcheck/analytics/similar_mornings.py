@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
+from decimal import Decimal
 from statistics import median, quantiles
 
 LOOKBACK = 180
@@ -95,24 +96,33 @@ def _sufficient(count, total):
     return count >= MIN_RESULTS and 2 * count > total
 
 
+def _median_level(values):
+    return median(Decimal(str(value)) for value in values)
+
+
 @dataclass(frozen=True)
 class EveningCheck:
     anchor: float | None
     rows: list[tuple[date, float, float | None]]
     measured: int
-    morning: float | None
-    updated: float | None
+    morning: Decimal | None
+    updated: Decimal | None
     actual: float | None
 
     @property
     def morning_error(self):
         if self.morning is not None and self.actual is not None:
-            return abs(self.morning - self.actual)
+            return abs(self.morning - Decimal(str(self.actual)))
 
     @property
     def updated_error(self):
         if self.updated is not None and self.actual is not None:
-            return abs(self.updated - self.actual)
+            return abs(self.updated - Decimal(str(self.actual)))
+
+    @property
+    def improvement(self):
+        if self.morning_error is not None and self.updated_error is not None:
+            return self.morning_error - self.updated_error
 
 
 def _similar_afternoons(day: date, anchor: float, levels: dict[date, float]) -> list[date]:
@@ -120,13 +130,13 @@ def _similar_afternoons(day: date, anchor: float, levels: dict[date, float]) -> 
     candidates = []
     for prior, level in levels.items():
         age = (day - prior).days
-        distance = abs(level - anchor)
+        distance = abs(Decimal(str(level)) - Decimal(str(anchor)))
         if 1 <= age <= LOOKBACK and distance <= 10:
             candidates.append((distance, age, prior))
     return [prior for _, _, prior in sorted(candidates)[:MAX_MATCHES]]
 
 
-def evening_check(day: date, morning: float | None,
+def evening_check(day: date, morning: Decimal | None,
                   detailed: dict[date, dict[int, Reading]]) -> EveningCheck:
     levels = {d: slots[AFTERNOON_HOUR].level for d, slots in detailed.items()
               if AFTERNOON_HOUR in slots}
@@ -139,7 +149,7 @@ def evening_check(day: date, morning: float | None,
 
     rows = [(d, levels[d], outcome(d)) for d in dates]
     values = [value for _, _, value in rows if value is not None]
-    updated = median(values) if _sufficient(len(values), len(rows)) else None
+    updated = _median_level(values) if _sufficient(len(values), len(rows)) else None
     return EveningCheck(anchor, rows, len(values), morning, updated, outcome(day))
 
 
@@ -156,8 +166,13 @@ class ChargeHour:
     reading: Reading | None
     change: float | None
     measured: int
-    typical: float | None
+    typical: Decimal | None
     typical_change: float | None
+
+    @property
+    def deviation(self):
+        if self.reading is not None and self.typical is not None:
+            return Decimal(str(self.reading.level)) - self.typical
 
 
 def charge_hours(target: Morning, actual: Reading | None, peers: Comparison,
@@ -182,6 +197,6 @@ def charge_hours(target: Morning, actual: Reading | None, peers: Comparison,
         enough = after_wake and _sufficient(len(values), len(peers.rows))
         hours.append(ChargeHour(
             hour, reading, change, len(values),
-            median(values) if enough else None, median(changes) if enough else None,
+            _median_level(values) if enough else None, median(changes) if enough else None,
         ))
     return hours
