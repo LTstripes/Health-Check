@@ -681,6 +681,67 @@ def test_google_actual_v2_original_replay_adds_role_without_changing_identity(
     assert again[0].inserted_count == 0 and again[0].updated_count == 0
 
 
+@pytest.mark.parametrize("version", ["v1", "v2"])
+def test_offline_sleep_replay_matches_main_and_nap_by_name_not_array_index(
+    projection_database, version,
+):
+    from healthcheck.db.models import GooglePayloadObservation
+    from healthcheck.google.contracts import FAMILY_GOOGLE_WEARABLES, GoogleQueryContext
+    from healthcheck.google.persistence import GooglePersistenceRepository
+    from healthcheck.google.replay import replay_google_observations
+    from healthcheck.google.storage import ContentAddressedGooglePayloadStore
+    from healthcheck.google.sync import query_level_source_identity
+
+    session, paths = projection_database
+    query = GoogleQueryContext(query_mode="reconcile", data_source_family=FAMILY_GOOGLE_WEARABLES)
+    points = {}
+    for name in ("main", "nap"):
+        point = _google_sleep_payload(name=name)["dataPoints"][0]
+        point["dataPointName"] = point.pop("name")
+        point.pop("dataSource")
+        point["sleep"]["metadata"] = {"mainSleep": name == "main", "nap": name == "nap"}
+        points[name] = point
+    legacy = "r04-google-normalization-contract-" + version
+
+    def normalize(payload):
+        return normalize_google_payload(
+            payload, stream=GoogleStream.SLEEP, query=query,
+            source_identity=query_level_source_identity(query),
+            normalization_contract_version=legacy,
+        )
+
+    ordered = normalize({"dataPoints": list(points.values())}).records
+    payload = {"dataPoints": [points[r.external_record_id] for r in reversed(ordered)]}
+    store = ContentAddressedGooglePayloadStore(paths.root / "google-artifacts")
+    old = GooglePersistenceRepository(session, payload_store=store).persist_result(
+        normalize(payload), payload=payload, received_at=datetime(2099, 1, 3, tzinfo=UTC))
+    session.commit()
+    obs = old.observation.id
+    ids = {r.external_record_id: r.id for r in old.records}
+    assert ids.keys() == points.keys()
+    for r in old.records:
+        assert payload["dataPoints"][r.record_index]["dataPointName"] != r.external_record_id
+    for updates in (2, 0):
+        result, = replay_google_observations(session, payload_store=store, observation_ids=[obs])
+        session.commit()
+        assert (result.inserted_count, result.updated_count) == (0, updates)
+        assert session.get(GooglePayloadObservation, obs).normalization_contract_version == legacy
+        assert {r.external_record_id: r.id for r in result.records} == ids
+        for r in result.records:
+            assert r.raw_payload_id == old.raw_payload.id
+            assert r.normalization_contract_version == SLEEP_MAIN_CONTRACT_VERSION
+            metric = session.scalar(select(GoogleRecordMetric).where(
+                GoogleRecordMetric.record_id == r.id,
+                GoogleRecordMetric.metric_code == "sleep_metadata_main_sleep"))
+            assert metric.state == "value"
+            assert metric.value_text == ("true" if r.id == ids["main"] else "false")
+        series, = read_source_sleep_range(
+            session, provider="google", source_id=result.source.id, wake_date=DAY, days=7,
+        )["series"]
+        day, = [p for p in series["points"] if str(p["wake_date"]) == str(DAY)]
+        assert day["record_id"] == ids["main"] and not day["role_uncertain"]
+
+
 @pytest.mark.parametrize("problem", ["none", "hash", "byte_cap", "foreign", "stale", "invalid"])
 def test_preview_uses_verified_read_only_snapshot_and_discloses_currentness(
     projection_database, problem, monkeypatch,
