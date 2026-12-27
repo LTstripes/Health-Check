@@ -624,7 +624,8 @@ Never infer a clock from device family. Both target and comparison mornings
 require all three fields and a wake time before 15:45.
 Maximum absolute differences are 12 points, 90 minutes asleep and 120 wall-clock
 minutes at wake. Rank by the sum of these absolute differences divided by 5,
-60 and 90 respectively, breaking ties by recency. Use at most 12 dates. This
+60 and 90 respectively, breaking ties by recency. Retain subminute precision
+for eligibility and ranking. Use at most 12 dates. This
 uses current saved versions, including any later corrections, without claiming
 to reconstruct what had been synced at a historical instant.
 
@@ -632,7 +633,9 @@ Only then read the selected and matched dates' typed Body Battery samples.
 Keep the record caps above. Require a current parent, matching source, JSON
 artifact path, digest and size (at most 1 MiB each), explicit timestamp and
 level columns, matching index, UTC instant, value, unit and confirmed local
-window. Require UTC+3 from midnight to the following midnight for prior dates.
+window. Check the stored index against both the path and original. Require
+explicit clocks, compatible zone and offset evidence, and UTC+3 from midnight
+to the following midnight for prior dates.
 Today can have a shorter window. Check repeated original samples against the
 adapter's first identical occurrence. Conflicting coordinates exclude the day.
 The closest verified sample within 15 minutes of 16:00 wins. Ties and missing

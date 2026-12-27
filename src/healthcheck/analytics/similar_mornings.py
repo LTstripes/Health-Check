@@ -10,6 +10,7 @@ MIN_RESULTS = 5
 AFTERNOON_HOUR = 16
 DETAIL_HOURS = (12, 20, 22)
 TOLERANCE = timedelta(minutes=15)
+_MINUTE_US = 60_000_000
 
 
 @dataclass(frozen=True)
@@ -18,6 +19,11 @@ class Morning:
     charge: float | None
     sleep_seconds: int | None
     wake_minute: int | None
+    wake_subminute_us: int = 0
+
+    @property
+    def wake_us(self):
+        return self.wake_minute * _MINUTE_US + self.wake_subminute_us
 
     @property
     def complete(self):
@@ -56,10 +62,10 @@ def similar_mornings(target: Morning, history: dict[date, Morning]) -> list[Morn
             continue
         charge = abs(target.charge - other.charge)
         sleep = abs(target.sleep_seconds - other.sleep_seconds)
-        clock = abs(target.wake_minute - other.wake_minute)
-        if charge <= 12 and sleep <= 5400 and clock <= 120:
+        clock_us = abs(target.wake_us - other.wake_us)
+        if charge <= 12 and sleep <= 5400 and clock_us <= 120 * _MINUTE_US:
             # 5 points, 1 hour asleep and 90 minutes on the clock have equal weight.
-            score = charge * 2160 + sleep * 3 + clock * 120
+            score = (charge * 2160 + sleep * 3) * _MINUTE_US + clock_us * 120
             ranked.append((score, age, other))
     return [other for _, _, other in sorted(ranked)[:MAX_MATCHES]]
 

@@ -70,6 +70,28 @@ def test_short_window_valid_only_today():
     assert not reader._measured_hours(payload, DAY, NOW + timedelta(days=1))
 
 
+@pytest.mark.parametrize("extra", [
+    {"startTimestampLocal": str(DAY)},
+    {"endTimestampLocal": str(DAY + timedelta(days=1))},
+    {"startTimestampGMT": str(DAY - timedelta(days=1))},
+    {"utcOffsetMinutes": 120}, {"timeZoneId": "UTC"}, {"timeZone": "Unknown/Nowhere"},
+    {"sourceUtcOffsetMinutes": 180, "utcOffset": "-01:00"},
+    {"timeZone": "Europe/Moscow", "timezone": "UTC"},
+])
+def test_both_series_reject_date_only_or_conflicting_time_evidence(extra):
+    body = detail_payload(DAY)
+    body.update(extra)
+    assert not reader._measured_hours(body, DAY, NOW)
+    body["date"] = body.pop("calendarDate")
+    body["bodyBatteryValueDescriptorDTOList"] = body.pop("bodyBatteryValueDescriptorsDTOList")
+    assert not reader._samples(body, DAY, NOW)
+
+
+def test_stress_original_zone_checked_even_when_parent_loses_zone(database):
+    source = detail(database, DAY, zone="UTC")
+    assert not reader.read_detailed_hours(*database[2:], source, [DAY], NOW).get(DAY)
+
+
 @pytest.mark.parametrize("fault", ["duplicate", "descriptor", "wrong_day", "timezone", "digest"])
 def test_reject_conflicts_and_bad_artifact(database, fault):
     body = detail_payload(DAY)

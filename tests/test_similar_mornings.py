@@ -37,6 +37,17 @@ def test_morning_must_precede_the_whole_measurement_window():
     assert not similar_mornings(replace(early, wake_minute=945), {late.day: late})
 
 
+def test_clock_distance_preserves_subminute_precision_before_display():
+    target = replace(TARGET, wake_subminute_us=500_000)
+    boundary = earlier(2, wake_minute=540, wake_subminute_us=500_000)
+    outside = earlier(1, wake_minute=540, wake_subminute_us=500_001)
+    near = earlier(5, wake_subminute_us=900_000)
+    further = earlier(3, wake_subminute_us=59_000_000)
+    history = {m.day: m for m in (boundary, outside, near, further)}
+    assert near.wake_clock == further.wake_clock == target.wake_clock
+    assert similar_mornings(target, history) == [near, further, boundary]
+
+
 def test_distance_tie_broken_by_recent_date_not_insertion_order():
     pool = [earlier(4, charge=65), earlier(3, sleep_seconds=23400),
             earlier(2, wake_minute=330), earlier(1, charge=66)]

@@ -132,7 +132,10 @@ def test_original_duplicate_policy_and_ambiguous_descriptors():
     assert not reader._samples(body, DAY, NOW)
 
 
-@pytest.mark.parametrize("fault", ["digest", "unit", "path", "collision", "value", "instant"])
+@pytest.mark.parametrize("fault", [
+    "digest", "unit", "path", "collision", "value", "instant", "index", "parent_zone",
+    "parent_offset", "sample_zone",
+])
 def test_reject_bad_evidence(database, fault):
     source = seed_samples(database)
     session, store = database[2:]
@@ -148,6 +151,17 @@ def test_reject_bad_evidence(database, fault):
         metric.field_path = "payload.bodyBattery"
     elif fault == "value":
         metric.value_number = 99
+    elif fault == "index":
+        record.record_index += 1
+    elif fault == "sample_zone":
+        record.source_timezone = "UTC"
+    elif fault.startswith("parent_"):
+        parent = session.scalar(select(GarminSourceRecord).where(
+            GarminSourceRecord.source_path == "payload"))
+        if fault == "parent_zone":
+            parent.source_timezone = "UTC"
+        else:
+            parent.source_utc_offset_minutes = 120
     else:
         record.source_timestamp_utc += timedelta(minutes=1)
     session.flush()

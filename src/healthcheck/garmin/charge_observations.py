@@ -5,6 +5,7 @@ import re
 from collections import defaultdict
 from datetime import UTC, date, datetime, time, timedelta, timezone
 from hashlib import sha256
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sqlalchemy import and_, select
 
@@ -31,6 +32,11 @@ from healthcheck.db.repositories import restore_stored_utc
 from healthcheck.garmin.body_battery_read import MAX_PERIOD_RECORDS, MAX_RECORDS_PER_DAY
 from healthcheck.garmin.completed_steps_read import read_completed_steps_windows
 from healthcheck.garmin.daily_fields import SavedDailyFields
+from healthcheck.garmin.normalization import (
+    _TIMEZONE_PATHS,
+    _UTC_OFFSET_PATHS,
+    _parse_source_offset,
+)
 from healthcheck.garmin.observed_steps import _reject_constant, _unique_object
 from healthcheck.saved_sleep_analysis import _endpoint
 from healthcheck.web.read_snapshot import ensure_read_snapshot
@@ -38,6 +44,10 @@ from healthcheck.web.read_snapshot import ensure_read_snapshot
 ZONE = timezone(timedelta(hours=3))
 _SAMPLE = re.compile(r"payload\.bodyBatteryValuesArray\[([0-9]{1,5})\]")
 _MAX_BYTES = 1024 * 1024
+_DATE_TIME = re.compile(
+    r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}"
+    r"(?::[0-9]{2}(?:\.[0-9]{1,6})?)?(?:Z|[+-][0-9]{2}:[0-9]{2})?"
+)
 
 
 class IncompleteChargeRead(ValueError):
@@ -103,7 +113,7 @@ def _sleep(source, day, at):
     begin, wake = (datetime.fromisoformat(x["local"]) for x in (start, end))
     if (begin.utcoffset() == wake.utcoffset() == timedelta(hours=3)
             and wake.date() == day and begin < wake <= at and wake - begin < timedelta(days=1)):
-        return seconds, wake.hour * 60 + wake.minute
+        return seconds, wake.hour * 60 + wake.minute, wake.second * 1_000_000 + wake.microsecond
 
 
 def read_mornings(session, store, source, day, at):
@@ -145,15 +155,43 @@ def read_mornings(session, store, source, day, at):
     return history
 
 
+def _zone_matches(name, day):
+    if name is None:
+        return True
+    if not isinstance(name, str) or not name:
+        return False
+    try:
+        zone = ZoneInfo(name)
+        midnight = datetime.combine(day, time(), ZONE)
+        return all((midnight + timedelta(hours=h)).astimezone(zone).utcoffset()
+                   == timedelta(hours=3) for h in (0, 12, 24))
+    except (ZoneInfoNotFoundError, ValueError, OverflowError, OSError):
+        return False
+
+
+def _compatible_record(record, day):
+    return (record.source_utc_offset_minutes in (None, 180)
+            and _zone_matches(record.source_timezone, day))
+
+
 def _bounds(item, day, today, *, day_field="date"):
     if item.get(day_field) != str(day) or any(
         item.get(key, str(day)) != str(day) for key in ("date", "calendarDate")
     ):
         return None
+    # An adapter may retain only the first alias. Check all explicit evidence
+    # on the original as well as the stored parent and sample coordinates.
+    if any(not _zone_matches(item.get(key), day) for key in _TIMEZONE_PATHS):
+        return None
+    if any(item.get(key) is not None and _parse_source_offset(key, item[key]) != 180
+           for key in _UTC_OFFSET_PATHS):
+        return None
     bounds = []
     for key in ("startTimestamp", "endTimestamp"):
-        local = datetime.fromisoformat(item[key + "Local"])
-        utc = datetime.fromisoformat(item[key + "GMT"])
+        clocks = item.get(key + "Local"), item.get(key + "GMT")
+        if not all(isinstance(x, str) and _DATE_TIME.fullmatch(x) for x in clocks):
+            return None
+        local, utc = map(datetime.fromisoformat, clocks)
         if (local.utcoffset() not in (None, timedelta(hours=3))
                 or utc.utcoffset() not in (None, timedelta())
                 or local.replace(tzinfo=ZONE) != utc.replace(tzinfo=UTC)):
@@ -220,7 +258,7 @@ def _samples(item, day, at):
 
 def _verified_day(session, store, day, rows, at):
     parents = [record for record, _ in rows if record.source_path == "payload"]
-    if len(parents) != 1:
+    if len(parents) != 1 or not _compatible_record(parents[0], day):
         return ()
     parent = parents[0]
     original = _original(session, store, parent)
@@ -238,7 +276,7 @@ def _verified_day(session, store, day, rows, at):
         instant = restore_stored_utc(record.source_timestamp_utc)
         if (instant is None or record.temporal_precision != "instant"
                 or record.raw_payload_id != parent.raw_payload_id
-                or record.source_utc_offset_minutes not in (None, 180)
+                or record.record_index != index or not _compatible_record(record, day)
                 or record.record_status not in ("ok", "partial") or instant in instants):
             return ()
         instants.add(instant)
@@ -333,7 +371,7 @@ def read_detailed_hours(session, store, source, days, at):
         grouped[parent.source_local_date].append(parent)
     result = {}
     for day, group in grouped.items():
-        if len(group) != 1 or group[0].source_utc_offset_minutes not in (None, 180):
+        if len(group) != 1 or not _compatible_record(group[0], day):
             continue
         payload = _original(session, store, group[0])
         try:
