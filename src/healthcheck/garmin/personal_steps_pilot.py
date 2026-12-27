@@ -131,19 +131,28 @@ def _binding(profile, source_id, end, at):
     return pk
 
 
-def _import(profile, pilot, end, at):
-    days = _week(end)
+def _exchange(profile):
     key = api._key_path(profile)
     if key != profile / "garmin/auth/personal_key.json" or (
         key.exists() and key.stat().st_nlink != 1
     ):
         raise PersonalError("key", "unsafe_path")
-    token = api.exchange_key(profile)
+    return api.exchange_key(profile)
+
+
+def _import(profile, pilot, end, at, *, token=None):
+    days = _week(end)
+    if token is None:
+        token = _exchange(profile)
     raw = api.fetch_steps("summaries", days[0], end, token)
     received = _now()
     counts, accounts, incomplete = _rows("summaries", raw, days)
     # The comparison accepts an omitted source. An import requires explicit Garmin rows.
-    if incomplete or any(row.get("source") is None for row in json.loads(raw)["data"]):
+    rows = json.loads(raw)["data"]
+    if any(isinstance(row, dict) and row.get("userProfilePk") not in (None, pilot.profile_pk)
+           for row in rows):
+        raise PersonalError("summaries", "identity_conflict")
+    if incomplete or any(row.get("source") is None for row in rows):
         raise PersonalError("summaries", "invalid_window")
     if any(accounts.get(day) != pilot.profile_pk for day in days):
         raise PersonalError("summaries", "identity_conflict")

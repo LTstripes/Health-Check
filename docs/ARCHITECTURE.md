@@ -797,6 +797,30 @@ the supplied GMT bounds. A null slot is a gap. A missing slot rejects the window
 Percentages must be within 0–100. Single readings and sleep series stay outside
 this pilot. No scheduled jobs are added.
 
+### Combined Garmin Personal Test run (#667)
+
+`python -m healthcheck.garmin.personal_refresh --profile $TestProfile import`
+requires all three enabled Test files above. Validate them under one nonblocking
+profile lock. Check their shared source, profile and anchor against saved originals
+before exchanging the key. Freeze seven completed Moscow dates. Fetch Steps, HRV,
+heart rate, Body Battery and SpO₂ in sequence with one token. A confirmed Steps
+window can also prove the account for Body Battery within this session. An account
+conflict in Steps stops the run. The existing per-stream validation and per-file
+atomic saves apply. A later failure does not undo earlier confirmations.
+
+A normal run uses 18 requests including exchange. If Steps, HRV and heart rate all
+fail without an identity conflict, Body Battery can require one additional identity
+GET. One more request total is allowed after a one-second pause on a network error,
+timeout or HTTP 5xx, including exchange. Refusal or HTTP 429 stops further requests.
+Standalone comparisons and imports keep their existing transport behavior.
+
+`status` instead of `import` reads the same window offline. `saved_days` excludes
+unresolved dates. `with_data` counts saved dates with a value, including zero.
+`confirmed_days` counts saved dates carrying the latest successful receipt for
+that stream, which may precede the last attempt. Read the attempt status and
+receipt times together. Exit 1 covers partial runs, disabled groups and failures.
+The command installs no task and changes neither Stable nor the main database.
+
 ### Garmin Personal API daily comparison (#667, stage 2a)
 
 Run `python -m healthcheck.garmin.personal_daily [--profile PATH] compare [--source-id ID]`
