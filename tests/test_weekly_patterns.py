@@ -220,6 +220,42 @@ def test_incomplete_cli_requires_explicit_preview(monkeypatch, capsys):
     assert "Предварительный расчёт" in capsys.readouterr().out
 
 
+def test_personal_ranges_exclude_week_and_preserve_window_boundaries_and_zeros():
+    h = History()
+    for i in range(98):
+        day = str(END - timedelta(days=i))
+        if i < 7:
+            h.put(day, "wake", 0)
+            h.put(day, "sleep", 6.5)
+            h.put(day, "hrv", 50)
+        else:
+            h.put(day, "wake", i - 7)
+            h.put(day, "sleep", 7)
+            h.put(day, "hrv", 40 if i < 35 else 45)
+    h.put(str(END + timedelta(days=1)), "hrv", 999)
+    blocks = parse_report(render(h, END), END)
+    rows, = [b.rows for b in blocks if b.kind == "table" and b.rows[0][1] == "Неделя"]
+    assert rows[1][1:] == ("0,0 (7/7)", "13,5 (28/28)", "6,8 – 20,2", "−13,5")
+    assert rows[2][2:] == ("44,5 (90/90)", "22,2 – 66,8", "−44,5")
+    assert rows[3][4] == rows[4][4] == "−30 мин"
+    assert [row[4] for row in rows[5:]] == ["+10,0", "+5,0"]
+
+
+def test_personal_ranges_require_a_majority_in_each_calendar_window():
+    h = History()
+    for i in (*range(3), *range(7, 21), *range(35, 66)):
+        h.put(str(END - timedelta(days=i)), "hrv", 42)
+    first = render(h, END).decode()
+    assert "— (3/7) | — (14/28) | — | —" in first
+    assert "— (3/7) | — (45/90) | — | —" in first
+    h.put(str(END - timedelta(days=21)), "hrv", 42)
+    second = render(h, END).decode()
+    assert "— (3/7) | 42,0 (15/28) | 42,0 – 42,0 | —" in second
+    h.put(str(END - timedelta(days=3)), "hrv", 40)
+    third = render(h, END).decode()
+    assert "42,0 (4/7) | 42,0 (46/90) | 42,0 – 42,0 | +0,0" in third
+
+
 def test_sports_exact_membership_and_simultaneous_types():
     from scripts.weekly_patterns.history import sports_present
 

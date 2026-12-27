@@ -46,6 +46,53 @@ def table(lines, headers, rows):
     lines.append("")
 
 
+def _sample(days, key, last, size):
+    return [
+        row[key] for i in range(size)
+        if key in (row := days.get(str(last - timedelta(days=i)), {}))
+    ]
+
+
+def personal_ranges(days, end, lines):
+    """Never include the report week in either reference window."""
+    stop = end - timedelta(days=7)
+    lines += [
+        "## Личные ориентиры Garmin",
+        f"За 28 дней берём период с {dt(stop - timedelta(days=27))} по {dt(stop)}, "
+        f"за 90 дней — с {dt(stop - timedelta(days=89))} по {dt(stop)}.",
+        "Сравниваем медиану недели с медианой каждого периода. "
+        "Диапазон охватывает центральные 50% наблюдений. В скобках — число дней с данными. "
+        "Утренний заряд показывает оценку часов при пробуждении. "
+        "Для оценки самочувствия в течение дня нужны отдельные наблюдения.",
+    ]
+    rows = []
+    for key, label, display in (
+        ("wake", "Утренний заряд, баллы", fmt),
+        ("sleep", "Сон", duration),
+        ("hrv", "Ночной HRV, мс", fmt),
+    ):
+        week = _sample(days, key, end, 7)
+        current = median(week) if len(week) >= 4 else None
+        value = display(current) if current is not None else "—"
+        for size in (28, 90):
+            prior = _sample(days, key, stop, size)
+            typical = band = diff = "—"
+            if len(prior) > size // 2:
+                low, mid, high = np.percentile(prior, [25, 50, 75], method="linear")
+                typical = display(mid)
+                band = f"{display(low)} – {display(high)}"
+                if current is not None:
+                    if key == "sleep":
+                        diff = fmt(minute(current) - minute(mid), 0, True) + " мин"
+                    else:
+                        diff = fmt(current - mid, sign=True)
+            rows.append([
+                f"{label} · {size} дней", f"{value} ({len(week)}/7)",
+                f"{typical} ({len(prior)}/{size})", band, diff,
+            ])
+    table(lines, ["Показатель", "Неделя", "Ориентир", "Обычный диапазон", "Разница"], rows)
+
+
 def rank_link(a, b):
     ok = np.isfinite(a) & np.isfinite(b)
     a, b = a[ok], b[ok]
@@ -435,6 +482,8 @@ def render(history, end):
         ["Показатель", "Последняя дата", "Вчера", "7 дней", "Прошлые 7", "28 дней", "90 дней"],
         rows,
     )
+    if not history.read_issues:
+        personal_ranges(days, end, lines)
     if gaps:
         lines += ["## Пропуски за неделю и предшествующие 90 дней", *["- " + g for g in gaps]]
     if not history.exercise_complete:

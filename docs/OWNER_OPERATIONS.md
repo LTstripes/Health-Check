@@ -1716,6 +1716,14 @@ models and cannot replace a saved block. For the same end date, `replace_block`
 also rejects lower coverage in any of the five windows for any existing metric.
 Different weeks may legitimately have different observed coverage.
 
+The local Garmin reference table compares the report week's median with the
+preceding 28 and 90 calendar days. Both references end the day before the
+week. Each estimate requires values for more than half its own dates, including
+zero when valid. The central interval uses linearly interpolated 25th and 75th
+percentiles. Sleep differences use the displayed whole-minute medians.
+Wake charge describes a device observation at wake time only. There is no
+subjective energy rating, medical target, predicted outcome or additional read.
+
 For a recovery rehearsal, restore the code revision and lock into a clean isolated checkout,
 supply the previously preserved private history and dated reports in a separate test location,
 validate each dated file with `parse_report`, and compare two runs at the same frozen clock.
