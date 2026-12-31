@@ -10,6 +10,7 @@ from healthcheck.external_runtime_lock import (
     ExternalRuntimeOperationLock,
 )
 from healthcheck.garmin import personal_api as api
+from healthcheck.garmin import personal_daily_pilot as daily
 from healthcheck.garmin import personal_steps_pilot as steps
 from healthcheck.garmin import personal_vitals_pilot as vitals
 from healthcheck.garmin.completed_steps_read import DISPLAY_ZONE
@@ -49,10 +50,12 @@ def _coverage(stream, days):
     }
 
 
-def _collect(profile, binding, groups, days, at):
+def _collect(profile, binding, groups, days, at, daily_summary):
     token = steps._exchange(profile)
     try:
-        result = steps._import(profile, binding, days[-1], at, token=token)
+        result = steps._import(
+            profile, binding, days[-1], at, token=token, daily_summary=daily_summary,
+        )
         out = {"steps": {"status": "ok", "changed_days": result["changed_days"]}}
     except PersonalError as exc:
         if exc.category == "identity_conflict":
@@ -68,7 +71,7 @@ def _collect(profile, binding, groups, days, at):
     return out
 
 
-def _run(profile, action):
+def _run(profile, action, *, include_daily=False):
     at = _now()
     end = at.astimezone(ZoneInfo(DISPLAY_ZONE)).date() - timedelta(days=1)
     days = steps._week(end)
@@ -76,15 +79,22 @@ def _run(profile, action):
     with api.refresh_budget() as budget:
         report = {"window": [days[0], end], "status": "saved"}
         results = {}
+        daily_summary = {} if include_daily and action == "import" else None
         if action == "import":
             try:
-                results = _collect(profile, binding, groups, days, at)
+                results = _collect(profile, binding, groups, days, at, daily_summary)
                 states = {row["status"] for row in results.values()}
                 report["status"] = (
                     "ok" if states == {"ok"} else "failed" if states == {"error"} else "partial"
                 )
             except PersonalError as exc:
                 report.update(status="failed", stage=exc.stage, error=exc.category)
+                if daily_summary:
+                    daily_summary.clear()
+        if include_daily:
+            if any(row.get("error") == "identity_conflict" for row in results.values()):
+                daily_summary = {}
+            report["daily"] = daily.report(profile, binding, days, daily_summary)
         streams = {"steps": binding}
         for _, group, _ in groups:
             streams.update(group.streams)
@@ -100,11 +110,12 @@ def main(argv=None) -> int:
     parser = _Parser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--profile", type=Path, required=True, help="Absolute Test profile path")
     parser.add_argument("action", choices=("import", "status"))
+    parser.add_argument("--daily", action="store_true", help="Include Test daily summary fields")
     args = parser.parse_args(argv)
     try:
         paths = steps._paths(args.profile)
         with ExternalRuntimeOperationLock(paths, allow_reentrant=False):
-            report = _run(paths.root, args.action)
+            report = _run(paths.root, args.action, include_daily=args.daily)
     except PersonalError as exc:
         report = {"status": "failed", "stage": exc.stage, "error": exc.category}
     except ExternalRuntimeOperationBusyError:

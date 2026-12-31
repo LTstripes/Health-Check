@@ -8,6 +8,7 @@ import pytest
 from healthcheck.config import Settings
 from healthcheck.external_runtime_lock import ExternalRuntimeOperationLock
 from healthcheck.garmin import personal_api as api
+from healthcheck.garmin import personal_daily_pilot as daily
 from healthcheck.garmin import personal_refresh as refresh
 from healthcheck.garmin import personal_steps_pilot as steps
 from healthcheck.garmin import personal_vitals_pilot as vitals_cli
@@ -32,8 +33,9 @@ def batch(bound, vitals, monkeypatch, capsys):
     monkeypatch.setattr(refresh, "_now", lambda: AT)
     monkeypatch.setattr(api, "sleep", lambda seconds: None)
 
-    def run(action="import", *, code=0):
-        assert refresh.main(["--profile", str(state.parent), action]) == code
+    def run(action="import", *, code=0, include_daily=False):
+        args = ["--profile", str(state.parent), action]
+        assert refresh.main(args + (["--daily"] if include_daily else [])) == code
         out, err = capsys.readouterr()
         assert not err
         assert all(s not in out for s in (source, str(state.parent), str(ACCOUNT), ECHO.decode(),
@@ -207,3 +209,151 @@ def test_verified_steps_avoid_second_proof_and_conflict_blocks_battery(batch, wi
     queue.extend([*week[:2], response(hrv), *week[3:10], *week[11:]])
     assert batch(code=1)["streams"][BB]["error"] == "identity_conflict" and not queue
     assert sum(b"/bodyBattery/" in request for request in calls) == 1
+
+
+def _daily_week():
+    rows = _week()
+    for row in rows:
+        for group, keys in daily.GROUPS.items():
+            row[group] = dict.fromkeys(keys, 0)
+        row["calories"].update(burnedTotal=1500, ignored=ECHO.decode())
+        row["stress"].update(avgLevel=20, totalDurationInMillis=86400000)
+        row["bodyBattery"].update(chargedValue=120, latestValue=100)
+    return rows
+
+
+def _enqueue(wire, rows):
+    replies = _week_responses()
+    replies[1] = response({"data": rows})
+    wire[1].extend(replies)
+
+
+def test_daily_opt_in_uses_verified_get_and_same_receipt(batch, wire, bound, monkeypatch):
+    path = bound[1].parent / daily.STATE
+    assert batch("status", include_daily=True)["daily"] == {"status": "empty"}
+    _enqueue(wire, _daily_week())
+    assert "daily" not in batch() and not path.exists()
+    rows = _daily_week()
+    for i in range(2):
+        monkeypatch.setattr(steps, "_now", lambda: AT + timedelta(seconds=i))
+        _enqueue(wire, [*rows, rows[0]])
+        result = batch(include_daily=True)
+        assert result["requests"] == 18 and not wire[1]
+        assert result["daily"]["status"] == "ok"
+        assert result["daily"]["changed_days"] == (7 if i == 0 else 0)
+        assert result["daily"]["complete_days"] == result["daily"]["confirmed_days"] == 7
+        assert result["daily"]["last_success_at"] == result["streams"]["steps"]["last_success_at"]
+    assert len(wire[0]) == 54 and sum(b"/v2/dailysummaries?" in req for req in wire[0]) == 3
+    assert ECHO not in path.read_bytes() and b"movement" not in path.read_bytes()
+    saved = json.loads(path.read_bytes())["days"][str(DAY)]
+    assert len(saved) == 1 and saved[0]["value"]["intensityMinutes.vigorous"] == 0
+    assert saved[0]["value"]["stress.totalDurationInMillis"] == 86400000
+    assert len(saved[0]["value"]) == 20
+    before = path.read_bytes()
+    rows[0]["stress"]["avgLevel"] = 33
+    _enqueue(wire, rows)
+    assert batch(include_daily=True)["daily"]["error"] == "conflicting_receipt"
+    assert path.read_bytes() == before
+    monkeypatch.setattr(steps, "_now", lambda: AT + timedelta(seconds=2))
+    _enqueue(wire, rows)
+    assert batch(include_daily=True)["daily"]["changed_days"] == 1
+    versions = json.loads(path.read_bytes())["days"][str(DAY)]
+    assert [v["value"]["stress.avgLevel"] for v in versions] == [20, 33]
+    assert batch("status", include_daily=True)["requests"] == 0 and len(wire[0]) == 90
+
+
+def test_daily_distinguishes_conflict_missing_null_and_invalid(batch, wire, bound, monkeypatch):
+    rows = _daily_week()
+    _enqueue(wire, rows)
+    batch(include_daily=True)
+    monkeypatch.setattr(steps, "_now", lambda: AT + timedelta(seconds=1))
+    rows[0]["calories"].update(burnedActive=None, burnedTotal=True, burnedResting=-1)
+    rows[0]["bodyBattery"]["latestValue"] = 101
+    del rows[0]["stress"]["maxLevel"]
+    rows[1]["intensityMinutes"] = "bad"
+    duplicate = _daily_week()[2]
+    duplicate["bodyBattery"]["minValue"] = 15
+    _enqueue(wire, [*rows, duplicate, rows[2]])
+    report = batch(include_daily=True)
+    assert report["status"] == "ok" and report["daily"]["status"] == "partial"
+    assert report["daily"]["complete_days"] == 4
+    gaps = report["daily"]["gaps"]
+    assert gaps["calories.burnedActive"] == {"null": 1}
+    assert gaps["calories.burnedTotal"] == gaps["calories.burnedResting"] == {"invalid": 1}
+    assert gaps["bodyBattery.latestValue"] == gaps["intensityMinutes.goal"] == {"invalid": 1}
+    assert gaps["bodyBattery.minValue"] == {"conflict": 1}
+    assert gaps["stress.maxLevel"] == {"missing": 1} and "stress.avgLevel" not in gaps
+    previous = json.loads((bound[1].parent / daily.STATE).read_bytes())["days"][str(DAY)]
+    assert [v["value"]["stress.maxLevel"] for v in previous] == [0, "missing"]
+    monkeypatch.setattr(refresh, "_now", lambda: AT + timedelta(days=1))
+    offline = batch("status", include_daily=True)["daily"]
+    assert offline["saved_days"] == offline["confirmed_days"] == 6
+    assert offline["gaps"] == gaps
+
+
+def test_daily_failures_do_not_relabel_the_five(batch, wire, bound, monkeypatch, tmp_path):
+    path = bound[1].parent / daily.STATE
+    _enqueue(wire, _daily_week())
+    batch(include_daily=True)
+    old = path.read_bytes()
+    for field, error in (("profile_pk", "identity_conflict"), ("other", "invalid_state")):
+        data = json.loads(old)
+        data[field] = ACCOUNT + 1
+        path.write_text(json.dumps(data))
+        before = path.read_bytes()
+        _enqueue(wire, _daily_week())
+        result = batch(include_daily=True)
+        assert result["status"] == "ok" and result["daily"]["error"] == error
+        assert path.read_bytes() == before
+    path.write_bytes(old)
+    (tmp_path / "alias").hardlink_to(path)
+    assert batch("status", include_daily=True)["daily"]["error"] == "unsafe_path"
+    (tmp_path / "alias").unlink()
+    original = steps._save
+
+    def broken(target, model):
+        if target == path:
+            raise OSError(ECHO)
+        original(target, model)
+
+    monkeypatch.setattr(steps, "_save", broken)
+    monkeypatch.setattr(steps, "_now", lambda: AT + timedelta(seconds=1))
+    _enqueue(wire, _daily_week())
+    report = batch(include_daily=True)
+    assert report["daily"]["error"] == "unavailable" and report["status"] == "ok"
+    assert path.read_bytes() == old
+    wire[1].append(response(ECHO, 401))
+    failed = batch(code=1, include_daily=True)["daily"]
+    assert failed["status"] == "skipped" and failed["saved_days"] == 7
+    assert failed["last_success_at"] != report["streams"]["steps"]["last_success_at"]
+
+
+def test_daily_no_update_from_invalid_or_conflicting_origin(batch, wire, bound):
+    path = bound[1].parent / daily.STATE
+    rows = _daily_week()
+    rows[-1]["userProfilePk"] += 1
+    wire[1].extend([response(TOKEN.encode()), response({"data": rows})])
+    assert batch(code=1, include_daily=True)["daily"]["status"] == "skipped"
+    assert not path.exists() and not wire[1]
+    replies = _week_responses()
+    hrv = _replies()[0]
+    hrv["userProfilePk"] += 1
+    wire[1].extend([*replies[:2], response(hrv), *replies[3:10], *replies[11:]])
+    assert batch(code=1, include_daily=True)["daily"]["status"] == "skipped"
+    assert not path.exists() and not wire[1]
+
+
+@pytest.mark.parametrize(("root", "field", "value"), [
+    (True, "userProfilePk", ACCOUNT + 1), (True, "source", "foreign"),
+    (False, "userProfilePK", ACCOUNT + 1), (False, "userProfileId", True),
+])
+def test_daily_checks_envelope_and_other_profile_hints(batch, wire, bound, root, field, value):
+    summary = {"data": _daily_week()}
+    target = summary if root else summary["data"][2]
+    target[field] = value
+    replies = _week_responses()
+    replies[1] = response(summary)
+    wire[1].extend(replies)
+    result = batch(include_daily=True)
+    assert result["status"] == "ok" and result["daily"]["error"] == "identity_conflict"
+    assert not (bound[1].parent / daily.STATE).exists() and not wire[1]

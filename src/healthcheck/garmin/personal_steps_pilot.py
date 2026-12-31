@@ -95,7 +95,7 @@ def _load(path: Path) -> _Pilot | None:
         raise PersonalError("pilot", "invalid_state") from None
 
 
-def _save(path: Path, pilot: _Pilot):
+def _save(path: Path, pilot: BaseModel):
     temporary = path.with_name(f".{path.name}.{uuid4().hex}.tmp")
     try:
         with temporary.open("x", encoding="utf-8") as handle:
@@ -140,7 +140,7 @@ def _exchange(profile):
     return api.exchange_key(profile)
 
 
-def _import(profile, pilot, end, at, *, token=None):
+def _import(profile, pilot, end, at, *, token=None, daily_summary=None):
     days = _week(end)
     if token is None:
         token = _exchange(profile)
@@ -148,7 +148,8 @@ def _import(profile, pilot, end, at, *, token=None):
     received = _now()
     counts, accounts, incomplete = _rows("summaries", raw, days)
     # The comparison accepts an omitted source. An import requires explicit Garmin rows.
-    rows = json.loads(raw)["data"]
+    summary = json.loads(raw)
+    rows = summary["data"]
     for row in rows:
         if isinstance(row, dict) and (pk := row.get("userProfilePk")) is not None:
             if type(pk) is not int or pk != pilot.profile_pk:
@@ -176,6 +177,8 @@ def _import(profile, pilot, end, at, *, token=None):
     _save(profile / STATE, candidate)
     pilot.days = candidate.days
     pilot.last_success_at = received
+    if daily_summary is not None:
+        daily_summary.update(summary)
     return {
         "status": "ok", "window": [days[0], end], "changed_days": changed,
         "last_success_at": received,
