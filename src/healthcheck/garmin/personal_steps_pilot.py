@@ -95,7 +95,7 @@ def _load(path: Path) -> _Pilot | None:
         raise PersonalError("pilot", "invalid_state") from None
 
 
-def _save(path: Path, pilot: _Pilot):
+def _save(path: Path, pilot: BaseModel):
     temporary = path.with_name(f".{path.name}.{uuid4().hex}.tmp")
     try:
         with temporary.open("x", encoding="utf-8") as handle:
@@ -140,7 +140,7 @@ def _exchange(profile):
     return api.exchange_key(profile)
 
 
-def _import(profile, pilot, end, at, *, token=None):
+def _import(profile, pilot, end, at, *, token=None, daily_rows=None):
     days = _week(end)
     if token is None:
         token = _exchange(profile)
@@ -176,6 +176,8 @@ def _import(profile, pilot, end, at, *, token=None):
     _save(profile / STATE, candidate)
     pilot.days = candidate.days
     pilot.last_success_at = received
+    if daily_rows is not None:
+        daily_rows.extend(rows)
     return {
         "status": "ok", "window": [days[0], end], "changed_days": changed,
         "last_success_at": received,

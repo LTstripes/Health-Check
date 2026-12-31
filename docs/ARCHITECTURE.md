@@ -905,6 +905,32 @@ that stream, which may precede the last attempt. Read the attempt status and
 receipt times together. Exit 1 covers partial runs, disabled groups and failures.
 The command installs no task and changes neither Stable nor the main database.
 
+#### Optional daily summaries (#748)
+
+With `--daily`, only the verified rows of a committed Steps window can feed
+`personal_daily_pilot.json` in the same Test profile. No extra GET or token exchange.
+An account conflict anywhere in the session prevents a daily update. The fourth file
+retains the Steps binding, origin, UTC receipt and versioned dates. A repeated observation
+updates the receipt. A later correction appends a version. The latest version can
+contain a gap even when an earlier version had a number.
+
+Keep only the following v2 fields, in source units.
+
+| Group | Fields |
+| --- | --- |
+| calories | burnedTotal, burnedActive, burnedResting (kcal) |
+| intensityMinutes | moderate, vigorous, goal (weekly goal, minutes) |
+| stress | avgLevel, maxLevel and the total, rest, activity, uncategorized, lowStress, mediumStress and highStress durations in milliseconds |
+| bodyBattery | chargedValue, drainedValue, maxValue, minValue, latestValue |
+
+Use nonnegative int32 values, with levels limited to 100. Keep explicit null, missing,
+invalid and conflicting duplicate fields distinct. Count zero as data. A daily summary
+does not resolve an ambiguous Body Battery series or supply a wake-up value.
+The top-level status and exit code still describe the five original streams.
+`daily.status` independently reports import, offline read or failure. `complete_days`
+counts saved dates with all 20 numbers. `gaps` counts nonnumeric states per field
+on saved dates. Inspect the receipt and `saved_days` for missing dates or a skipped run.
+
 ### Garmin Personal API daily comparison (#667, stage 2a)
 
 Run `python -m healthcheck.garmin.personal_daily [--profile PATH] compare [--source-id ID]`

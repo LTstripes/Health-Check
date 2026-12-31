@@ -806,6 +806,22 @@ disable the single task. The three offline disable commands still restore legacy
 without deleting history. Review coverage, repeated imports, scheduled runs, logon and
 rollback before promoting the five streams together.
 
+For the optional [second Test wave](ARCHITECTURE.md#optional-daily-summaries-748),
+append `--daily` to both commands. Keep the fourth file with the three original files
+in subsequent private backups. Inspect `daily` separately. Omit the flag to stop
+collecting these fields without deleting the saved history.
+
+The private Windows launcher may use `scripts/garmin_test_runner.py` with the same
+fixed start and end for all triggers. An optional local recovery trigger calls
+that launcher in `recovery` mode, without waking the computer. Only the latest
+scheduled network failure or timeout qualifies, after at least a minute.
+Windows must report Internet access and the offline stream receipts must still match.
+Refusal, rate limits, other errors and rejected dates suppress recovery.
+The launcher shares one lock and marks the log position consumed before import.
+A failed recovery waits for the next regular run. Keep the append-only log and
+its sibling `.consumed` file together. Disable the recovery trigger when stopping
+the main job. Neither trigger may extend the approved Test interval.
+
 <a id="test-pilot-diagnostics"></a>
 **Reading the temporary Test reports (#667)**
 
