@@ -50,10 +50,12 @@ def _coverage(stream, days):
     }
 
 
-def _collect(profile, binding, groups, days, at, daily_rows):
+def _collect(profile, binding, groups, days, at, daily_summary):
     token = steps._exchange(profile)
     try:
-        result = steps._import(profile, binding, days[-1], at, token=token, daily_rows=daily_rows)
+        result = steps._import(
+            profile, binding, days[-1], at, token=token, daily_summary=daily_summary,
+        )
         out = {"steps": {"status": "ok", "changed_days": result["changed_days"]}}
     except PersonalError as exc:
         if exc.category == "identity_conflict":
@@ -77,22 +79,22 @@ def _run(profile, action, *, include_daily=False):
     with api.refresh_budget() as budget:
         report = {"window": [days[0], end], "status": "saved"}
         results = {}
-        daily_rows = [] if include_daily and action == "import" else None
+        daily_summary = {} if include_daily and action == "import" else None
         if action == "import":
             try:
-                results = _collect(profile, binding, groups, days, at, daily_rows)
+                results = _collect(profile, binding, groups, days, at, daily_summary)
                 states = {row["status"] for row in results.values()}
                 report["status"] = (
                     "ok" if states == {"ok"} else "failed" if states == {"error"} else "partial"
                 )
             except PersonalError as exc:
                 report.update(status="failed", stage=exc.stage, error=exc.category)
-                if daily_rows:
-                    daily_rows.clear()
+                if daily_summary:
+                    daily_summary.clear()
         if include_daily:
             if any(row.get("error") == "identity_conflict" for row in results.values()):
-                daily_rows = []
-            report["daily"] = daily.report(profile, binding, days, daily_rows)
+                daily_summary = {}
+            report["daily"] = daily.report(profile, binding, days, daily_summary)
         streams = {"steps": binding}
         for _, group, _ in groups:
             streams.update(group.streams)

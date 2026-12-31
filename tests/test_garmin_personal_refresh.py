@@ -341,3 +341,19 @@ def test_daily_no_update_from_invalid_or_conflicting_origin(batch, wire, bound):
     wire[1].extend([*replies[:2], response(hrv), *replies[3:10], *replies[11:]])
     assert batch(code=1, include_daily=True)["daily"]["status"] == "skipped"
     assert not path.exists() and not wire[1]
+
+
+@pytest.mark.parametrize(("root", "field", "value"), [
+    (True, "userProfilePk", ACCOUNT + 1), (True, "source", "foreign"),
+    (False, "userProfilePK", ACCOUNT + 1), (False, "userProfileId", True),
+])
+def test_daily_checks_envelope_and_other_profile_hints(batch, wire, bound, root, field, value):
+    summary = {"data": _daily_week()}
+    target = summary if root else summary["data"][2]
+    target[field] = value
+    replies = _week_responses()
+    replies[1] = response(summary)
+    wire[1].extend(replies)
+    result = batch(include_daily=True)
+    assert result["status"] == "ok" and result["daily"]["error"] == "identity_conflict"
+    assert not (bound[1].parent / daily.STATE).exists() and not wire[1]

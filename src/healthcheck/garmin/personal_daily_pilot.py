@@ -11,6 +11,7 @@ from healthcheck.garmin import personal_steps_pilot as steps
 from healthcheck.garmin.completed_steps_read import completion_boundary
 from healthcheck.garmin.observed_steps import _calendar_date, _unique_object
 from healthcheck.garmin.personal_api import PersonalError
+from healthcheck.garmin.personal_daily import _identity
 
 STATE = "personal_daily_pilot.json"
 GROUPS = {
@@ -107,7 +108,12 @@ def _load(path, binding):
     return state
 
 
-def _save(path, binding, days, rows, state):
+def _save(path, binding, days, summary, state):
+    accounts = set()
+    rows = summary["data"]
+    if (_identity(summary, accounts) or any(_identity(row, accounts) for row in rows)
+            or accounts != {binding.profile_pk}):
+        raise PersonalError("daily", "identity_conflict")
     received = binding.last_success_at
     projected = _project(rows)
     if set(projected) != set(days) or any(completion_boundary(d) > received for d in days):
@@ -156,18 +162,18 @@ def _coverage(state, days):
     }
 
 
-def report(profile, binding, days, rows):
-    """None reads offline. An empty list indicates an unverified or failed acquisition."""
+def report(profile, binding, days, summary):
+    """None reads offline. An empty dict indicates an unverified or failed acquisition."""
     path = profile / STATE
     try:
         state = _load(path, binding)
-        if rows:
-            state, changed = _save(path, binding, days, rows, state)
+        if summary:
+            state, changed = _save(path, binding, days, summary, state)
             coverage = _coverage(state, days)
             return dict(coverage, changed_days=changed,
                         status="partial" if coverage["gaps"] else "ok")
         coverage = _coverage(state, days) if state else {}
-        status = "skipped" if rows is not None else "saved" if state else "empty"
+        status = "skipped" if summary is not None else "saved" if state else "empty"
         return dict(coverage, status=status)
     except PersonalError as exc:
         return {"status": "error", "error": exc.category}

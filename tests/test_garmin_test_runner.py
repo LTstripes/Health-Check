@@ -94,6 +94,32 @@ def test_partial_timeout_and_manual_success(job):
 
     assert run(callback=newer) == 0 and not calls
     assert run() == 1 and calls == ["status", "import"]
+    assert [json.loads(line)["mode"] for line in log.read_bytes().splitlines()] == [
+        "scheduled", "recovery",
+    ]
+
+
+def test_interrupted_tail_cannot_swallow_next_scheduled_result(job):
+    run, calls, log = job
+    log.write_bytes(b"{")
+    assert run() == 0 and not calls
+    assert run(mode="scheduled") == 1
+    assert json.loads(log.read_bytes().splitlines()[-1])["mode"] == "scheduled"
+
+
+@pytest.mark.parametrize(("gap", "recover"), [
+    ("missing", True), ("null", True), ("conflict", False), ("invalid", False),
+])
+def test_daily_gap_does_not_mask_unrelated_timeout(job, gap, recover):
+    run, calls, log = job
+    row = _failed()
+    del row["error"]
+    row["status"] = "partial"
+    row["streams"]["spo2"].update(status="error", error="timeout")
+    row["daily"] = {"status": "partial", "gaps": {"stress.maxLevel": {gap: 1}}}
+    log.write_text(json.dumps(row))
+    run()
+    assert ("import" in calls) == recover
 
 
 def test_consumed_even_after_child_or_log_failure(job):

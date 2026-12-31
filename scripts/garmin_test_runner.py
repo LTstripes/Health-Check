@@ -53,8 +53,15 @@ def _eligible(row, start, now):
     streams = row["streams"]
     if set(streams) != STREAMS or any(v.get("rejected_days") for v in streams.values()):
         return False
-    if row.get("daily", {}).get("status") in ("partial", "error"):
-        return False
+    if "daily" in row:
+        daily = row["daily"]
+        if daily.get("status") == "partial":
+            # Missing optional fields cannot prevent recovery of a different stream.
+            gaps = daily.get("gaps")
+            if not gaps or any(not g or set(g) - {"missing", "null"} for g in gaps.values()):
+                return False
+        elif daily.get("status") not in ("ok", "skipped"):
+            return False
     errors = {item["error"] for item in (row, *streams.values()) if "error" in item}
     return bool(errors) and errors <= {"network", "timeout"}
 
@@ -100,6 +107,11 @@ def run(log, mode, start, end, now, invoke):
         row = invoke("import")
         row.update(mode=mode, started=began.isoformat(), finished=now().isoformat(),
                    elapsed_ms=round((time.monotonic() - t0) * 1000))
-        with log.open("a", encoding="utf-8") as handle:
-            handle.write(json.dumps(row, allow_nan=False) + "\n")
+        line = json.dumps(row, allow_nan=False).encode("utf-8") + b"\n"
+        with log.open("a+b") as handle:
+            if size:
+                handle.seek(-1, os.SEEK_END)
+                if handle.read(1) not in (b"\n", b"\r"):
+                    line = b"\n" + line
+            handle.write(line)
         return {"ok": 0, "partial": 2, "expired": 0}.get(row["status"], 1)
